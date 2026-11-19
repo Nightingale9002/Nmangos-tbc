@@ -1,6 +1,6 @@
 # PlayerBots 独立数据导入（TBC）
 
-当前入口为 `playerbot_data.py` 与 `tbc/manifest.json`，目标是角色数据库。不要执行旧的 bot SQL，不使用 dev SQL 编号、最大编号标记或“缺表时回退世界库”。世界库只保留原生生物、物品、地图与副本数据。
+当前入口为 `playerbot_data.py` 与 `tbc/manifest.json`，目标是角色数据库。不要执行旧的 bot SQL；本服bot增量及结构升级统一见 [模块SQL索引](<../../src/modules/PlayerBots/sql/characters/README.md>)，不使用 dev SQL 编号、最大编号标记或“缺表时回退世界库”。世界库只保留原生生物、物品、地图与副本数据。
 
 运行环境：Python 3 与 PyMySQL（`python -m pip install PyMySQL`）。口令通过 `PLAYERBOT_DB_PASSWORD` 环境变量提供，不写入参数、数据包或日志。
 
@@ -30,8 +30,8 @@ python playerbot_data.py retire-world --package tbc --characters tbccharacters -
 - `preserve`：角色、缓存、日志、观测与职责等环境状态，不把本地运行行复制给生产；原有角色库表保留，世界库独有运行表复制到角色库；原表保留到单独退役，供首次切换失败时回滚旧二进制，缺表才建空结构。
 - `seed`：名字池仅新建时填充；已有池不替换，避免角色名称与运行记录失配。
 
-包中不保存角色、账号、物品实例、背包、天赋、密码和历史备份表。装备固定清单由配套源码定义，旧 BIS 表留作兼容参考；不能用 BIS 表行数证明角色已穿装。
+包中不保存角色、账号、物品实例、背包、天赋、密码和历史备份表。装备固定清单由配套 `ai_playerbot_fixed_gear` 数据表读取、编译表仅作失败回退，配套种子见模块SQL索引；旧 BIS 表留作兼容参考；不能用 BIS 表行数证明角色已穿装。
 
-每份压缩 JSONL 都同时校验文件 SHA-256、解压行数与规范化行哈希。升级已有 `ai_playerbot_avoid_spell` 表时，先只读检查 `break_los`：缺列才执行 `migrations/20261112_avoid_spell_break_los.sql`，已有该列则跳过；新建库由 manifest 建表，不需要该迁移。导入器保留结构不一致即拒绝的规则，不会自行改生产结构。导入前验证整个包，遇错退出；需要按实际错误修复，不使用忽略错误继续执行。`export` 用于维护者从已审查环境生成下一版包，生成后必须复核差异并完成空库导入、重复导入及运行测试，才能发布。导出逐表优先角色库的结构与内容（即使该表为空），只有角色库缺表才从世界库兼容导出；同名旧副本不覆盖权威数据，`--dry-run` 可查看来源及差异提示。通用怪物仇恨表 `ai_playerbot_threat_rule` 的 `tank_rank/dps_pct/melee_only` 分别控制第N坦克上限、DPS百分比和近战坦克筛选，`tank_rank=0`关闭；适用于普通怪、精英和Boss，原 `rank/pct` 保留原坦克追仇恨语义。
+每份压缩 JSONL 都同时校验文件 SHA-256、解压行数与规范化行哈希。升级已有 `ai_playerbot_avoid_spell` 表时，先只读检查 `break_los`：缺列才执行 [break_los结构迁移](<../../src/modules/PlayerBots/sql/characters/20261112_avoid_spell_break_los.sql>)，已有该列则跳过；新建库由 manifest 建表，不需要该迁移。导入器保留结构不一致即拒绝的规则，不会自行改生产结构。导入前验证整个包，遇错退出；需要按实际错误修复，不使用忽略错误继续执行。`export` 用于维护者从已审查环境生成下一版包，生成后必须复核差异并完成空库导入、重复导入及运行测试，才能发布。导出逐表优先角色库的结构与内容（即使该表为空），只有角色库缺表才从世界库兼容导出；同名旧副本不覆盖权威数据，`--dry-run` 可查看来源及差异提示。通用怪物仇恨表 `ai_playerbot_threat_rule` 的 `tank_rank/dps_pct/melee_only` 分别控制第N坦克上限、DPS百分比和近战坦克筛选，`tank_rank=0`关闭；适用于普通怪、精英和Boss，原 `rank/pct` 保留原坦克追仇恨语义。
 
 此工具是维护工具，不在运行中的地图线程里执行迁移，不通过 `.reload` 生效。生产发布纪律和实际验证记录统一见主仓库的 `dev/KNOWN_ISSUES.md` → PlayerBots 章节。

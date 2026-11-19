@@ -12931,7 +12931,7 @@ COMPILE_DEFINITIONS ...)` **之后**；第一次按直觉 `add_definitions(-DGen
 **(5) 552 Arcatraz 的临时怪（数据修复 → 2026-11-07 已回滚）**
 Warder 清完后场上有会自己消失的 Protean 系列（动态出现，静态刷点在 x≈176~285），原先按“打分身就是送死”把它当成该跳过的怪：
 `ai_playerbot_skip_entry` 加过 552 的 20864/20865/21395（`dev/230` 数据快照），当时 r99（600s）552 死 4 → r100 死 1。
-**2026-11-07 口径纠正**：55组长窗552有448条DEATHCTX观察，20865有287条DEATHDMG致死记录；两种计数语义不同，不混成“精确死亡占比”。长期看到同entry、100%血、EVADEFIX或UNREACH，仅是状态观察，**不证明脚本怪不消失或打不死**，此前这两条根因结论撤回。站长明确分两类：脚本刷出的危险Protean应在后方安全等待其消失；debuff/法术召出的21395（英雄21609）必须及时击杀。同entry另有常驻巡逻，必须按真实刷点组/生成机制区分。按站长指令已删除本地skip_entry的20864/20865/21395三行，保留21186脚本dummy；`dev/230`种子同步，正式脚本`dev/237_回滚_552临时召唤物skip.sql`，逆操作在`dev/rollback/237_恢复_552临时召唤物skip.sql`。删除全entry跳过数据不等于允许主动拉脚本危险怪，也不等于skip表重新启用。
+**2026-11-07 口径纠正**：55组长窗552有448条DEATHCTX观察，20865有287条DEATHDMG致死记录；两种计数语义不同，不混成“精确死亡占比”。长期看到同entry、100%血、EVADEFIX或UNREACH，仅是状态观察，**不证明脚本怪不消失或打不死**，此前这两条根因结论撤回。站长明确分两类：脚本刷出的危险Protean应在后方安全等待其消失；debuff/法术召出的21395（英雄21609）必须及时击杀。同entry另有常驻巡逻，必须按真实刷点组/生成机制区分。按站长指令已删除本地skip_entry的20864/20865/21395三行，保留21186脚本dummy；`dev/230`种子同步，正式脚本现归档为`src/modules/PlayerBots/sql/characters/deprecated/回滚_552临时召唤物skip.sql.disabled`，逆操作在`src/modules/PlayerBots/sql/characters/deprecated/rollback/237_恢复_552临时召唤物skip.sql.disabled`。删除全entry跳过数据不等于允许主动拉脚本危险怪，也不等于skip表重新启用。
 注意 `DungeonRoute.h` 自 2026-10-26 起**已不加载** `ai_playerbot_skip_entry`（代码里注释保留），所以这次只是清错误数据，运行时行为不变、不需要重启或 reload。
 顺带证据：日志里 Arcatraz Defender(20857) 对 Protean Nightmare 放 `38806`（Protean Subdual）—— 它们本来就在互相打。
 - **2026-11-04 后续审计与单项修正：** 本地阶段 1 全图清 20859，阶段 2 等 25 秒，助手编写的生成器又在阶段 3 要求同一 entry，锚点 `(86,27)`，注释为 5 mobs；本图实际只有四个 20859 静态刷点且均在路线中。`DungeonRoute.h → StageTarget()` 的 `kill_entry` 要求当前阶段自己的 `stageSeen`，`count_limit` 并不是该分支的死亡配额；阶段 1 清完这些怪后，阶段 3 可能从未见过活目标而永远返回锚点。该重复要求已在本地精确删除且保留原行/回退，不重编号。900 秒五组单项验证均出现 `1→2→4`，阶段 3 未加载循环 148→0；仍五组超时、零 Boss 击杀，不能称作副本推进已全部修复。证据 `_agent_tmp/stage552_test_20261104/`，原行及回退 `_agent_tmp/stage552_fix_20261104/`。
@@ -13184,12 +13184,18 @@ boss/免疫默认值 1000/1500 未动。效果：`hold fire` 反而由 8573 涨�
 - **来源断点与迁移纪律**：230的`CREATE IF NOT EXISTS + REPLACE`不会升级旧结构或删除快照外旧行，不能称精确最终快照。234直接`ADD phase`，独立库复跑首条ALTER实测1060重复列。196目标是角色库，而云端旧runner固定默认世界库；197/232测试数据混在正式编号链。巡逻窗口建表填数只在临时`build_patrol_window.py`找到，导航块/锚点等也依赖未归档生成产物。云端标记仍为233，废弃源码目录仅余231/233两个编号文件，实际BIS却已有phase，单个最大编号不是可信应用台账。
 - **后续整理口径**：先确认本地与云端差异各自是否应保留，不能默认本地覆盖生产；再形成独立schema、选定静态数据基线、固定hash的增量补丁，并拆出本地测试/运行维护脚本。用空扩展表重建后逐表主键/字段/hash对齐，再验证复跑幂等。本轮没有擅自合并或删除历史SQL，没有生成生产同步补丁。证据、逐表CSV、三轮逐语句重放结果及来源线索归档在工作区临时区`sql_audit_20261110`；重放是PlayerBots扩展层审计，不是全套上游世界库恢复认证。
 
-**2026-11-10 独立数据导入实施（已部署，旧world表保留回退）**：`contrib/playerbot-data/playerbot_data.py → export_package()/install()/verify()` 与 `tbc/manifest.json` 替代bot编号SQL链，65张表以结构、策略、行数和压缩文件/规范化行SHA-256组成版本包。静态表事务DELETE+INSERT；运行状态不从本地复制给云端；名字池仅初始化；私人custom_strategy保留并检查冲突；备份为外部文件，不建备份表。25个旧dev bot SQL已移至`dev/deprecated/playerbot-sql/`，取消编号并改为`.sql.disabled`，历史混合世界数据不随本次迁移重放。独立空角色库首次导入、重复导入、静态表哈希与私人策略/名字池保留测试通过。首次空库测试暴露MyISAM的ROW_FORMAT=FIXED不兼容InnoDB，已去除该引擎专属选项。实际本地角色库导入65张表并校验通过，新二进制完成启动；云端已完成独立导入与二进制切换，世界旧表暂未删除以便回退。
+**2026-11-10 独立数据导入实施（已部署，旧world表保留回退）**：`contrib/playerbot-data/playerbot_data.py → export_package()/install()/verify()` 与 `tbc/manifest.json` 替代bot编号SQL链，65张表以结构、策略、行数和压缩文件/规范化行SHA-256组成版本包。静态表事务DELETE+INSERT；运行状态不从本地复制给云端；名字池仅初始化；私人custom_strategy保留并检查冲突；备份为外部文件，不建备份表。25个旧dev SQL当时取消编号并改为`.sql.disabled`；2026-11-20按归属再分到模块 `sql/characters/deprecated/`（22份bot）与 `dev/deprecated/core-sql/`（3份纯核心），历史混合世界数据不随迁移重放。独立空角色库首次导入、重复导入、静态表哈希与私人策略/名字池保留测试通过。首次空库测试暴露MyISAM的ROW_FORMAT=FIXED不兼容InnoDB，已去除该引擎专属选项。实际本地角色库导入65张表并校验通过，新二进制完成启动；云端已完成独立导入与二进制切换，世界旧表暂未删除以便回退。
 
 代码归属：模块94处bot查询及核心`InstancePullRecorder.cpp`、`PlayerNavObs.cpp`改走CharacterDatabase，旅行写入事务同步切换；`DungeonRoute.h → LoadMapRoute()`与`RandomPlayerbotMgr.cpp`的世界生物联查拆为两库只读后在C++关联。原生creature/item/conditions等仍归WorldDatabase。编译通过仅证明接线可构建，不能替代全路线/核心写入验收。
 
 最终包保留此前约定的4个云端专用boss点和8个GM优先目标，boss_spawn共234行、priority_target共144行；相同业务键采用本地修正。65表最终包空库和重复导入通过，现有列名/类型/NULL/主键预检通过云端只读检查，本地停服再次导入与哈希验证通过。运行/种子表首次从world复制、保留源表至显式退役；私人custom_strategy按name/owner/idx迁移，自增id不跨环境同步，公开策略哈希将id归零。隔离测试覆盖私人冲突事务回滚、运行状态分叉拒绝退役、所有表先检查再删除和库外备份恢复。world历史备份表和双库状态冲突仍需明确处置。19:20左右已完成生产角色库65表导入并逐表验证，运行/种子状态保留云端原值。首次源world的pull_log缺target_x/y/z和spawn_group_id四列，复制后校验拒绝继续；显式补齐角色库四列后65表全部通过。导入器补充首次复制前源表结构预检，防止未来重复同类晚失败。发布中监护曾拉起旧版，发现后使用既有`watchdog.nomangosd`维护暂停再切换；起服验收后已清除暂停。旧SQL执行器增加bot表检测并跳过编号bot SQL，修正上传CRLF后bash语法检查通过。世界旧bot表暂作回退副本保留，不再被新版bot查询使用；旧二进制及执行器备份目录`/root/bot-release-20261110-10c1437dea9e`，数据为本机库外逐表备份。最终实际云端运行MD5 `5e80329eed3e842b26f54413ed921f88`，含其他会话未提交改动，非最初冻结候选10c1437。
 
+
+**2026-11-20 SQL归属与有效性核查（替代旧dev bot路径）**：站长明确规定核心SQL留 `dev/`，本服bot SQL统一到 `src/modules/PlayerBots/sql/characters/`。49份dev bot脚本（含旧归档/回滚）迁入模块；原bot归档中的3份纯核心假人/自动门脚本留 `dev/deprecated/core-sql/`，继续禁用。独立导入工具的break_los结构迁移也归入模块。模块当前24份根目录补丁、1份手动AhBot建库脚本、30份.disabled归档，逐份结论、顺序与覆盖范围仅维护在模块 `sql/characters/README.md`；bot不再进入核心编号队列。
+
+本地MySQL9.3.0独立临时库逐份执行迁移前28份SQL并复跑，均可执行、重复内容一致，但241会重置profile、256会重置间距，语法幂等不表示保留现有手调。代码核查确认243/246/250的boss_ability已无运行时消费者，预算补丁的两只目标被代码限到20000，四份已禁用；255/258/261仍涉及英雄DB绑定、240/263部分仍有效，未误判为全部失效。AhBot脚本DROP三表，仅放manual；旧回滚179会删仍在用的优先级整表，另三份恢复过期行为，统一.disabled。遭遇分组表只缓存，不据此声称战斗拆组已生效。
+
+65表基础包离线校验通过；另外仅取其6张相关基础表，在空临时库应用迁移后24份补丁并完整复跑，内容哈希一致、profile为82/20/2/1、两只夸格米拉tactics均20/20。break_los旧迁移负对照实测1060，改为缺列才加后，缺列首跑/复跑及已有手调1的保留测试通过。两轮本地业务表前后哈希均一致、审计临时库均已删除。证据在工作区 `_agent_tmp/bot_sql_reorg_20261120/` 的inventory/migration-plan/replay-audit/fresh-baseline-audit；不把相关表链核查扩大为全部65表恢复或游戏实测。本轮未执行云端SQL、未发布二进制；其他会话正在修改的坦克分流源码不纳入此次SQL提交。
 
 **(28) 小动物全躲避：历史修补与归因纠正（2026-11-03 → 2026-11-10）**
 - 历史观察保留：狼80299打鸡80308修补前50/50次全0，加入玩家方守卫后出现4点伤害，其他小动物出现1/4点。这是现象和前后对照，不能单独证明具体分支是唯一原因。
