@@ -382,12 +382,12 @@ struct npc_grimstoneAI : public npc_escortAI
             // Reset Doors
             if (m_uiEventPhase >= 10)                       // North Gate is opened
             {
-                SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_2, true);
+                SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_2, false);
                 SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_4, true);
             }
             else if (m_uiEventPhase >= 4)                   // East Gate is opened
             {
-                SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_1, true);
+                SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_1, false);
                 SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_4, true);
             }
 
@@ -414,7 +414,7 @@ struct npc_grimstoneAI : public npc_escortAI
                         // Shortly after spawn, start walking
                         DoCastSpellIfCan(m_creature, SPELL_ASHCROMBES_TELEPORT_A, CAST_TRIGGERED);
                         DoScriptText(SAY_START_2, m_creature);
-                        SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_4, true);
+                        SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_4, false);
                         // Some of the NPCs in the crowd do cheer emote at event start
                         // we randomly select 25% of the NPCs to do this
                         m_pInstance->GetArenaCrowdGuid(m_lArenaCrowd);
@@ -467,7 +467,7 @@ struct npc_grimstoneAI : public npc_escortAI
                         DoScriptText(SAY_SUMMON_BOSS_2, m_creature);
                         m_creature->SetVisibility(VISIBILITY_ON);
                         DoCastSpellIfCan(m_creature, SPELL_ASHCROMBES_TELEPORT_A, CAST_TRIGGERED);
-                        SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_1, true);
+                        SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_1, false);
                         SetEscortPaused(false);
                         m_uiEventTimer = 0;
                         break;
@@ -504,7 +504,7 @@ struct npc_grimstoneAI : public npc_escortAI
                     case 12:
                         // Boss dead
                         m_lSummonedGUIDList.clear();
-                        SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_2, true);
+                        SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_2, false);
                         SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_3, true);
                         SetDoorStateExplicit(m_creature->GetMap(), GO_ARENA_4, true);
                         SetEscortPaused(false);

@@ -142,7 +142,7 @@ void instance_magisters_terrace::SetData(uint32 uiType, uint32 uiData)
                         pTemp->InterruptNonMeleeSpells(false);
                 }
             }
-            SetDoorStateExplicit(instance, GO_SELIN_ENCOUNTER_DOOR, false, true);
+            SetDoorStateExplicit(instance, GO_SELIN_ENCOUNTER_DOOR, uiData != IN_PROGRESS, true);
             m_auiEncounter[uiType] = uiData;
             break;
         case TYPE_VEXALLUS:
@@ -156,7 +156,7 @@ void instance_magisters_terrace::SetData(uint32 uiType, uint32 uiData)
             m_auiEncounter[uiType] = uiData;
             break;
         case TYPE_KAELTHAS:
-            SetDoorStateExplicit(instance, GO_KAEL_DOOR, true);
+            SetDoorStateExplicit(instance, GO_KAEL_DOOR, uiData != IN_PROGRESS);
             if (uiData == DONE)
                 DoToggleGameObjectFlags(GO_ESCAPE_QUEL_DANAS, GO_FLAG_NO_INTERACT, false);
             m_auiEncounter[uiType] = uiData;

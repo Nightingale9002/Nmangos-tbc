@@ -209,7 +209,7 @@ void instance_blackwing_lair::SetData(uint32 uiType, uint32 uiData)
             m_auiEncounter[uiType] = uiData;
             // Prevent the players from running back to the first room; use if the encounter is not special
             if (uiData != SPECIAL)
-                SetDoorStateExplicit(instance, GO_DOOR_RAZORGORE_EXIT, true);
+                SetDoorStateExplicit(instance, GO_DOOR_RAZORGORE_EXIT, uiData != IN_PROGRESS);
             if (uiData == DONE)
                 SetDoorStateExplicit(instance, GO_DOOR_VAELASTRASZ, true);
             break;
@@ -249,7 +249,7 @@ void instance_blackwing_lair::SetData(uint32 uiType, uint32 uiData)
             if (uiData == FAIL)
                 CleanupNefarianStage(true); // Cleanup the drakonid bones, dead drakonids count and spawners
             m_auiEncounter[uiType] = uiData;
-            SetDoorStateExplicit(instance, GO_DOOR_NEFARIAN, true);
+            SetDoorStateExplicit(instance, GO_DOOR_NEFARIAN, uiData != IN_PROGRESS);
             break;
         case TYPE_QUEST_SCEPTER:
             m_auiEncounter[uiType] = uiData;

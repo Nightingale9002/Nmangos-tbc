@@ -355,7 +355,7 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             if (data == IN_PROGRESS)
             {
                 DoTimeRunSay(RUN_START);
-                SetDoorStateExplicit(instance, GO_MASSIVE_GATE, false);
+                SetDoorStateExplicit(instance, GO_MASSIVE_GATE, true);
                 if (m_auiEncounter[TYPE_RUN_EVENT_TIME])
                     SetData(TYPE_RUN_EVENT_TIME, m_auiEncounter[TYPE_RUN_EVENT_TIME]);
                 else
@@ -420,7 +420,7 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             m_auiEncounter[type] = data;
             break;
         case TYPE_HALAZZI:
-            SetDoorStateExplicit(instance, GO_LYNX_TEMPLE_ENTRANCE, true);
+            SetDoorStateExplicit(instance, GO_LYNX_TEMPLE_ENTRANCE, data != IN_PROGRESS);
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ALTAR_TORCH_LYNX_GOD, true);
@@ -431,7 +431,7 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             m_auiEncounter[type] = data;
             break;
         case TYPE_MALACRASS:
-            SetDoorStateExplicit(instance, GO_HEXLORD_ENTRANCE, true);
+            SetDoorStateExplicit(instance, GO_HEXLORD_ENTRANCE, data != IN_PROGRESS);
             if (data == DONE)
                 if (GameObject* pDoor = GetSingleGameObjectFromStorage(GO_WOODEN_DOOR))
                     pDoor->RemoveFlag(GAMEOBJECT_FLAGS, GO_FLAG_LOCKED);

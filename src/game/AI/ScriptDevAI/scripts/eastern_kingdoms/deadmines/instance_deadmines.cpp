@@ -225,7 +225,11 @@ void instance_deadmines::Update(uint32 uiDiff)
             switch (m_uiDoorStep)
             {
                 case 0:
-                    SetDoorStateExplicit(instance, GO_IRON_CLAD_DOOR, true);
+                    if (GameObject* door = GetSingleGameObjectFromStorage(GO_IRON_CLAD_DOOR))
+                    {
+                        SetDoorStateExplicit(door, true);
+                        door->SetGoState(GO_STATE_ACTIVE_ALTERNATIVE);
+                    }
 
                     if (Creature* pMrSmite = GetSingleCreatureFromStorage(NPC_MR_SMITE))
                         DoScriptText(INST_SAY_ALARM1, pMrSmite);

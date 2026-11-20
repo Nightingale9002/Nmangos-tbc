@@ -290,14 +290,14 @@ void instance_black_temple::SetData(uint32 type, uint32 data)
             break;
         case TYPE_SUPREMUS:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_NAJENTUS_GATE, true);
+            SetDoorStateExplicit(instance, GO_NAJENTUS_GATE, data != IN_PROGRESS);
             if (data == DONE)
                 SetDoorStateExplicit(instance, GO_SUPREMUS_DOORS, true);
             break;
         case TYPE_SHADE:
             m_auiEncounter[type] = data;
             // combat door
-            SetDoorStateExplicit(instance, GO_SHADE_OF_AKAMA, true);
+            SetDoorStateExplicit(instance, GO_SHADE_OF_AKAMA, data != IN_PROGRESS);
             if (data == FAIL)
                 // Despawn channelers on fail
                 for (ObjectGuid guid : m_channelersGuidVector)
@@ -317,7 +317,7 @@ void instance_black_temple::SetData(uint32 type, uint32 data)
             break;
         case TYPE_GOREFIEND:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_GOREFIEND_DOOR, true);
+            SetDoorStateExplicit(instance, GO_GOREFIEND_DOOR, data != IN_PROGRESS);
             if (data == DONE)
                 DoOpenPreMotherDoor();
             break;
@@ -386,15 +386,15 @@ void instance_black_temple::SetData(uint32 type, uint32 data)
             if (m_auiEncounter[type] == data)
                 return;
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_COUNCIL_DOOR, true);
+            SetDoorStateExplicit(instance, GO_COUNCIL_DOOR, data != IN_PROGRESS);
             if (data == DONE)
                 DoTeleportAkamaIfCan();
             break;
         case TYPE_ILLIDAN:
             if (data == IN_PROGRESS && GetData(TYPE_COUNCIL) != DONE)
                 BanPlayersIfNoGm("Player engaged Illidan without killing council and Gamemaster being present in instance.");
-            SetDoorStateExplicit(instance, GO_ILLIDAN_DOOR_R, false);
-            SetDoorStateExplicit(instance, GO_ILLIDAN_DOOR_L, false);
+            SetDoorStateExplicit(instance, GO_ILLIDAN_DOOR_R, data != IN_PROGRESS);
+            SetDoorStateExplicit(instance, GO_ILLIDAN_DOOR_L, data != IN_PROGRESS);
             m_auiEncounter[type] = data;
             if (data == FAIL)
             {

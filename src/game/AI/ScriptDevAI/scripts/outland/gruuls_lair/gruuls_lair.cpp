@@ -81,7 +81,7 @@ void instance_gruuls_lair::SetData(uint32 uiType, uint32 uiData)
             m_auiEncounter[uiType] = uiData;
             break;
         case TYPE_GRUUL_EVENT:
-            SetDoorStateExplicit(instance, GO_PORT_GRONN_2, true);
+            SetDoorStateExplicit(instance, GO_PORT_GRONN_2, uiData != IN_PROGRESS);
             m_auiEncounter[uiType] = uiData;
             break;
     }

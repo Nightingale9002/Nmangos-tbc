@@ -112,7 +112,7 @@ void instance_mechanar::SetData(uint32 type, uint32 data)
             break;
         case TYPE_SEPETHREA:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_NETHERMANCER_DOOR, true);
+            SetDoorStateExplicit(instance, GO_NETHERMANCER_DOOR, data != IN_PROGRESS);
             break;
         case TYPE_BRIDGEEVENT:
             m_auiEncounter[type] = data;

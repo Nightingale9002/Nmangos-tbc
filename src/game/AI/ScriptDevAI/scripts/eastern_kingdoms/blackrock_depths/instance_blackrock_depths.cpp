@@ -260,7 +260,7 @@ void instance_blackrock_depths::SetData(uint32 uiType, uint32 uiData)
             if (uiData == m_auiEncounter[3])
                 break;
             // Combat door
-            SetDoorStateExplicit(instance, GO_TOMB_ENTER, true);
+            SetDoorStateExplicit(instance, GO_TOMB_ENTER, uiData != IN_PROGRESS);
             // Start the event
             if (uiData == IN_PROGRESS)
                 DoCallNextDwarf();

@@ -164,7 +164,7 @@ void instance_scholomance::SetData(uint32 uiType, uint32 uiData)
             if (m_auiEncounter[uiType] != FAIL && uiData == IN_PROGRESS)
                 return;
             m_auiEncounter[uiType] = uiData;
-            SetDoorStateExplicit(instance, GO_GATE_KIRTONOS, false);
+            SetDoorStateExplicit(instance, GO_GATE_KIRTONOS, uiData != IN_PROGRESS);
             break;
         case TYPE_RATTLEGORE:
             m_auiEncounter[uiType] = uiData;
@@ -176,7 +176,7 @@ void instance_scholomance::SetData(uint32 uiType, uint32 uiData)
             break;
         case TYPE_RAS_FROSTWHISPER:
             m_auiEncounter[uiType] = uiData;
-            SetDoorStateExplicit(instance, GO_GATE_RAS, true);
+            SetDoorStateExplicit(instance, GO_GATE_RAS, uiData != IN_PROGRESS);
             break;
         case TYPE_MALICIA:                                  // TODO this code can be simplified, when it is known which event-ids correspond to which room
             m_auiEncounter[uiType] = uiData;

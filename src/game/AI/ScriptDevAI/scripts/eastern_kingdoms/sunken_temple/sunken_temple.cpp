@@ -280,8 +280,8 @@ void instance_sunken_temple::SetData(uint32 uiType, uint32 uiData)
             }
 
             // Use combat doors
-            SetDoorStateExplicit(instance, GO_HAKKAR_DOOR_1, true);
-            SetDoorStateExplicit(instance, GO_HAKKAR_DOOR_2, true);
+            SetDoorStateExplicit(instance, GO_HAKKAR_DOOR_1, uiData != IN_PROGRESS);
+            SetDoorStateExplicit(instance, GO_HAKKAR_DOOR_2, uiData != IN_PROGRESS);
 
             m_auiEncounter[uiType] = uiData;
 

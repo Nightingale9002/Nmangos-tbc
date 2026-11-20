@@ -76,7 +76,7 @@ void instance_stratholme::DoOpenSlaughterhouseDoor(bool open)
 {
     if (open != m_isSlaughterDoorOpen)
     {
-        SetDoorStateExplicit(instance, GO_ZIGGURAT_DOOR_4, true);
+        SetDoorStateExplicit(instance, GO_ZIGGURAT_DOOR_4, open);
         m_isSlaughterDoorOpen = open;
     }
 }
@@ -386,7 +386,7 @@ void instance_stratholme::SetData(uint32 type, uint32 data)
                     if (Creature* ysida = GetSingleCreatureFromStorage(NPC_YSIDA))
                     {
                         DoScriptText(SAY_EPILOGUE, ysida);
-                        SetDoorStateExplicit(instance, GO_YSIDA_CAGE, true);
+                        DoUseDoorOrButton(GO_YSIDA_CAGE); // Preserve the template auto-close timer.
                         ysida->GetMotionMaster()->MovePoint(0, stratholmeLocation[8].x, stratholmeLocation[8].y, stratholmeLocation[8].z);
                         ysida->SetFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP);
                     }
@@ -1177,7 +1177,7 @@ void instance_stratholme::Update(uint32 diff)
                 if (Creature* ysida = GetSingleCreatureFromStorage(NPC_YSIDA))
                 {
                     ysida->GetMotionMaster()->MovePoint(0, stratholmeLocation[8].x, stratholmeLocation[8].y, stratholmeLocation[8].z);
-                    SetDoorStateExplicit(instance, GO_YSIDA_CAGE, true);
+                    DoUseDoorOrButton(GO_YSIDA_CAGE); // Preserve the template auto-close timer.
                 }
 
                 DoOrSimulateScriptTextForThisInstance(SAY_ANNOUNCE_RUN_FAIL, NPC_BARON);

@@ -262,12 +262,9 @@ void instance_arcatraz::SetData(uint32 type, uint32 data)
                 DespawnGuids(m_skyrissEventMobsGuids);
 
                 // Reset these objects, because they doesn't reset automatically
-                if (GameObject* go = GetSingleGameObjectFromStorage(GO_POD_BETA))
-                    go->ResetDoorOrButton();
-                if (GameObject* go = GetSingleGameObjectFromStorage(GO_POD_OMEGA))
-                    go->ResetDoorOrButton();
-                if (GameObject* go = GetSingleGameObjectFromStorage(GO_SEAL_SPHERE))
-                    go->ResetDoorOrButton();
+                SetDoorStateExplicit(instance, GO_POD_BETA, false);
+                SetDoorStateExplicit(instance, GO_POD_OMEGA, false);
+                SetDoorStateExplicit(instance, GO_SEAL_SPHERE, true);
             }
             if (data == IN_PROGRESS)
             {
@@ -296,35 +293,35 @@ void instance_arcatraz::SetData(uint32 type, uint32 data)
             break;
         case TYPE_WARDEN_1:
             if (data == IN_PROGRESS)
-                SetDoorStateExplicit(instance, GO_POD_ALPHA, false);
+                SetDoorStateExplicit(instance, GO_POD_ALPHA, true);
             if (data == DONE)
                 StartNextDialogueText(YELL_MELLICHAR_RELEASE2);
             m_auiEncounter[type] = data;
             break;
         case TYPE_WARDEN_2:
             if (data == IN_PROGRESS)
-                SetDoorStateExplicit(instance, GO_POD_BETA, false);
+                SetDoorStateExplicit(instance, GO_POD_BETA, true);
             if (data == DONE)
                 StartNextDialogueText(YELL_MELLICHAR_RELEASE3);
             m_auiEncounter[type] = data;
             break;
         case TYPE_WARDEN_3:
             if (data == IN_PROGRESS)
-                SetDoorStateExplicit(instance, GO_POD_DELTA, false);
+                SetDoorStateExplicit(instance, GO_POD_DELTA, true);
             if (data == DONE)
                 StartNextDialogueText(YELL_MELLICHAR_RELEASE4);
             m_auiEncounter[type] = data;
             break;
         case TYPE_WARDEN_4:
             if (data == IN_PROGRESS)
-                SetDoorStateExplicit(instance, GO_POD_GAMMA, false);
+                SetDoorStateExplicit(instance, GO_POD_GAMMA, true);
             if (data == DONE)
                 StartNextDialogueText(YELL_MELLICHAR_RELEASE5);
             m_auiEncounter[type] = data;
             break;
         case TYPE_WARDEN_5:
             if (data == IN_PROGRESS)
-                SetDoorStateExplicit(instance, GO_POD_OMEGA, false);
+                SetDoorStateExplicit(instance, GO_POD_OMEGA, true);
             m_auiEncounter[type] = data;
             break;
     }

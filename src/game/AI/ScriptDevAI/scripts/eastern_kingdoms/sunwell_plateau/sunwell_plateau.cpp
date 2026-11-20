@@ -398,7 +398,7 @@ void instance_sunwell_plateau::SetData(uint32 type, uint32 data)
                 ResetTimer(ACTION_MURU_DOOR, 10000);
             if (data == DONE)
             {
-                SetDoorStateExplicit(instance, GO_MURU_EXIT_GATE, false);
+                SetDoorStateExplicit(instance, GO_MURU_EXIT_GATE, true);
                 SpawnKiljaeden();
             }
             else if (data == IN_PROGRESS)

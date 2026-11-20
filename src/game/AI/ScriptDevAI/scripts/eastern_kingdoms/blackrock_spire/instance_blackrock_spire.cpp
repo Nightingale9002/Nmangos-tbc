@@ -210,7 +210,7 @@ void instance_blackrock_spire::SetData(uint32 uiType, uint32 uiData)
             if (m_auiEncounter[uiType] == uiData)
                 break;
             // Combat door
-            SetDoorStateExplicit(instance, GO_DOORS, true);
+            SetDoorStateExplicit(instance, GO_DOORS, uiData != IN_PROGRESS);
             // Respawn all incarcerators and reset the runes on FAIL
             if (uiData == FAIL)
             {
@@ -247,7 +247,7 @@ void instance_blackrock_spire::SetData(uint32 uiType, uint32 uiData)
             if (m_auiEncounter[uiType] == uiData)
                 break;
             // Combat door
-            SetDoorStateExplicit(instance, GO_GYTH_ENTRY_DOOR, true);
+            SetDoorStateExplicit(instance, GO_GYTH_ENTRY_DOOR, uiData != IN_PROGRESS);
             // Start event
             if (uiData == IN_PROGRESS)
                 StartNextDialogueText(SAY_NEFARIUS_INTRO_1);
@@ -637,7 +637,7 @@ void instance_blackrock_spire::DoSendNextStadiumWave()
             }
         }
 
-        SetDoorStateExplicit(instance, GO_GYTH_COMBAT_DOOR, true);
+        DoUseDoorOrButton(GO_GYTH_COMBAT_DOOR); // Preserve the template auto-close timer.
     }
     // All waves are cleared - start Gyth intro
     else if (m_uiStadiumWaves == MAX_STADIUM_WAVES)
@@ -658,7 +658,7 @@ void instance_blackrock_spire::DoSendNextStadiumWave()
         // Set this to 2, because Rend will be summoned later during the fight
         m_uiStadiumMobsAlive = 2;
 
-        SetDoorStateExplicit(instance, GO_GYTH_COMBAT_DOOR, true);
+        DoUseDoorOrButton(GO_GYTH_COMBAT_DOOR); // Preserve the template auto-close timer.
     }
 
     ++m_uiStadiumWaves;

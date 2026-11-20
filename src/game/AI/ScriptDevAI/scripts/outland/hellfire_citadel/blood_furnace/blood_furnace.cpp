@@ -177,7 +177,7 @@ void instance_blood_furnace::SetData(uint32 type, uint32 data)
                 return;
 
             // Combat door; the exit door is opened in event
-            SetDoorStateExplicit(instance, GO_DOOR_BROGGOK_FRONT, true);
+            SetDoorStateExplicit(instance, GO_DOOR_BROGGOK_FRONT, data != IN_PROGRESS);
             if (data == IN_PROGRESS)
             {
                 if (Creature* broggok = GetSingleCreatureFromStorage(NPC_BROGGOK))

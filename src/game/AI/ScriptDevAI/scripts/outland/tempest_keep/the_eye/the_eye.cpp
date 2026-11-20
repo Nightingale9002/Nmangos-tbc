@@ -128,16 +128,13 @@ void instance_the_eye::SetData(uint32 uiType, uint32 uiData)
             // Don't set the same data twice
             if (m_auiEncounter[uiType] == uiData)
                 break;
-            SetDoorStateExplicit(instance, GO_ARCANE_DOOR_HORIZ_3, true);
-            SetDoorStateExplicit(instance, GO_ARCANE_DOOR_HORIZ_4, true);
+            SetDoorStateExplicit(instance, GO_ARCANE_DOOR_HORIZ_3, uiData != IN_PROGRESS);
+            SetDoorStateExplicit(instance, GO_ARCANE_DOOR_HORIZ_4, uiData != IN_PROGRESS);
             if (uiData == FAIL)
             {
-                if (GameObject* pGo = GetSingleGameObjectFromStorage(GO_KAEL_STATUE_LEFT))
-                    pGo->ResetDoorOrButton();
-                if (GameObject* pGo = GetSingleGameObjectFromStorage(GO_KAEL_STATUE_RIGHT))
-                    pGo->ResetDoorOrButton();
-                if (GameObject* pGo = GetSingleGameObjectFromStorage(GO_BRIDGE_WINDOW))
-                    pGo->ResetDoorOrButton();
+                SetDoorStateExplicit(instance, GO_KAEL_STATUE_LEFT, false);
+                SetDoorStateExplicit(instance, GO_KAEL_STATUE_RIGHT, false);
+                SetDoorStateExplicit(instance, GO_BRIDGE_WINDOW, false);
 
                 // despawn the advisors
                 for (unsigned int aAdvisor : aAdvisors)

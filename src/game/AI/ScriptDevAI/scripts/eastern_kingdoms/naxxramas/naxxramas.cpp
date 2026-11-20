@@ -429,7 +429,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
                 SetDoorStateExplicit(instance, GO_ARAC_ANUB_GATE, true);
             break;
         case TYPE_FAERLINA:
-            SetDoorStateExplicit(instance, GO_ARAC_FAER_WEB, true);
+            SetDoorStateExplicit(instance, GO_ARAC_FAER_WEB, data != IN_PROGRESS);
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ARAC_FAER_DOOR, true);
@@ -439,7 +439,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
             break;
         case TYPE_MAEXXNA:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_ARAC_MAEX_INNER_DOOR, true);
+            SetDoorStateExplicit(instance, GO_ARAC_MAEX_INNER_DOOR, data != IN_PROGRESS);
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ARAC_EYE_RAMP, true);
@@ -451,7 +451,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
             break;
         case TYPE_NOTH:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_PLAG_NOTH_ENTRY_DOOR, true);
+            SetDoorStateExplicit(instance, GO_PLAG_NOTH_ENTRY_DOOR, data != IN_PROGRESS);
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_PLAG_NOTH_EXIT_DOOR, true);
@@ -471,7 +471,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
             break;
         case TYPE_LOATHEB:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_PLAG_LOAT_DOOR, true);
+            SetDoorStateExplicit(instance, GO_PLAG_LOAT_DOOR, data != IN_PROGRESS);
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_PLAG_EYE_RAMP, true);
@@ -494,7 +494,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
                     SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, false, true);
                     break;
                 case SPECIAL:
-                    SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, false);
+                    SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, true);
                     for (auto& spectralGuid : m_spectralSideList)
                     {
                         if (Creature* spectral = instance->GetCreature(spectralGuid))
@@ -507,17 +507,15 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
                     }
                     break;
                 case FAIL:
-                    if (m_auiEncounter[type] == IN_PROGRESS)
-                        SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, true);
+                    SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, true);
                     SetDoorStateExplicit(instance, GO_MILI_GOTH_ENTRY_GATE, true);
                     break;
                 case DONE:
                     SetDoorStateExplicit(instance, GO_MILI_GOTH_ENTRY_GATE, true);
                     SetDoorStateExplicit(instance, GO_MILI_GOTH_EXIT_GATE, true);
                     SetDoorStateExplicit(instance, GO_MILI_HORSEMEN_DOOR, true);
-                    // Open the central gate if Gothik is defeated before doing so
-                    if (m_auiEncounter[type] == IN_PROGRESS)
-                        SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, true);
+                    // Explicit opening also handles a kill before the central gate phase.
+                    SetDoorStateExplicit(instance, GO_MILI_GOTH_COMBAT_GATE, true);
                     StartNextDialogueText(NPC_THANE);
                     break;
             }
@@ -548,7 +546,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
                 }
             }
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_MILI_HORSEMEN_DOOR, true);
+            SetDoorStateExplicit(instance, GO_MILI_HORSEMEN_DOOR, data != IN_PROGRESS);
             // Despawn Horsemen's spirit on FAIL or DONE
             std::vector<uint32> entries = {NPC_SPIRIT_OF_BLAUMEUX, NPC_SPIRIT_OF_MOGRAINE, NPC_SPIRIT_OF_KORTHAZZ, NPC_SPIRIT_OF_ZELIREK};
             for (uint32 entry : entries)
@@ -642,7 +640,7 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
             break;
         case TYPE_KELTHUZAD:
             m_auiEncounter[type] = data;
-            SetDoorStateExplicit(instance, GO_KELTHUZAD_EXIT_DOOR, false, true);
+            SetDoorStateExplicit(instance, GO_KELTHUZAD_EXIT_DOOR, data != IN_PROGRESS, true);
             if (data == IN_PROGRESS)
             {
                 DoUseDoorOrButton(GO_KELTHUZAD_TRIGGER);
@@ -652,14 +650,10 @@ void instance_naxxramas::SetData(uint32 type, uint32 data)
             }
             if (data == FAIL)
             {
-                if (GameObject* window = GetSingleGameObjectFromStorage(GO_KELTHUZAD_WINDOW_1))
-                    window->ResetDoorOrButton();
-                if (GameObject* window = GetSingleGameObjectFromStorage(GO_KELTHUZAD_WINDOW_2))
-                    window->ResetDoorOrButton();
-                if (GameObject* window = GetSingleGameObjectFromStorage(GO_KELTHUZAD_WINDOW_3))
-                    window->ResetDoorOrButton();
-                if (GameObject* window = GetSingleGameObjectFromStorage(GO_KELTHUZAD_WINDOW_4))
-                    window->ResetDoorOrButton();
+                SetDoorStateExplicit(instance, GO_KELTHUZAD_WINDOW_1, false);
+                SetDoorStateExplicit(instance, GO_KELTHUZAD_WINDOW_2, false);
+                SetDoorStateExplicit(instance, GO_KELTHUZAD_WINDOW_3, false);
+                SetDoorStateExplicit(instance, GO_KELTHUZAD_WINDOW_4, false);
                 if (GameObject* trigger = GetSingleGameObjectFromStorage(GO_KELTHUZAD_TRIGGER))
                 {
                     trigger->SetRespawnTime(5);

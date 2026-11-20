@@ -282,7 +282,7 @@ void instance_temple_of_ahnqiraj::SetData(uint32 type, uint32 data)
                 return;
 
             m_encounter[type] = data;
-            SetDoorStateExplicit(instance, GO_TWINS_ENTER_DOOR, true);
+            SetDoorStateExplicit(instance, GO_TWINS_ENTER_DOOR, data != IN_PROGRESS);
             if (data == DONE)
                 SetDoorStateExplicit(instance, GO_TWINS_EXIT_DOOR, true);
             break;

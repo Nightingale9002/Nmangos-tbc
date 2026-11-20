@@ -95,7 +95,7 @@ void instance_scarlet_monastery::OnObjectSpawn(GameObject* go)
 {
     if (go->GetEntry() == GO_CHAPEL_DOOR)
         if (GetData(TYPE_ASHBRINGER_EVENT) == IN_PROGRESS)
-            SetDoorStateExplicit(instance, GO_CHAPEL_DOOR, false);
+            SetDoorStateExplicit(instance, GO_CHAPEL_DOOR, true);
 }
 
 void instance_scarlet_monastery::SetData(uint32 uiType, uint32 uiData)
@@ -103,7 +103,8 @@ void instance_scarlet_monastery::SetData(uint32 uiType, uint32 uiData)
     if (uiType == TYPE_MOGRAINE_AND_WHITE_EVENT)
     {
         if (uiData == IN_PROGRESS)
-            SetDoorStateExplicit(instance, GO_WHITEMANE_DOOR, false, true);
+            // IN_PROGRESS begins at Mograine fake death: let Whitemane enter.
+            SetDoorStateExplicit(instance, GO_WHITEMANE_DOOR, true);
         if (uiData == FAIL)
             {
                 Creature* pWhitemane = GetSingleCreatureFromStorage(NPC_WHITEMANE);
@@ -118,7 +119,7 @@ void instance_scarlet_monastery::SetData(uint32 uiType, uint32 uiData)
                     pWhitemane->ForcedDespawn();
                     pMograine->SetRespawnDelay(30, true);
                     pMograine->ForcedDespawn();
-                    SetDoorStateExplicit(instance, GO_WHITEMANE_DOOR, true);
+                    SetDoorStateExplicit(instance, GO_WHITEMANE_DOOR, false, true);
                     m_auiEncounter[0] = NOT_STARTED;
                     return;
                 }
@@ -126,7 +127,7 @@ void instance_scarlet_monastery::SetData(uint32 uiType, uint32 uiData)
                 {
                     pWhitemane->SetRespawnDelay(30, true);
                     pWhitemane->ForcedDespawn();
-                    SetDoorStateExplicit(instance, GO_WHITEMANE_DOOR, true);
+                    SetDoorStateExplicit(instance, GO_WHITEMANE_DOOR, false, true);
                     m_auiEncounter[0] = uiData;
                     return;
                 }
@@ -144,7 +145,7 @@ void instance_scarlet_monastery::SetData(uint32 uiType, uint32 uiData)
     {
         if (uiData == IN_PROGRESS)
         {
-            SetDoorStateExplicit(instance, GO_CHAPEL_DOOR, false);
+            SetDoorStateExplicit(instance, GO_CHAPEL_DOOR, true);
 
             Creature* whitemane = GetSingleCreatureFromStorage(NPC_WHITEMANE, true);
             if (whitemane && whitemane->IsAlive() && !whitemane->IsInCombat())
