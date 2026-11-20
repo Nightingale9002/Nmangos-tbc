@@ -12279,6 +12279,8 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 
 2026-11-20 馆长按站长确认的原地开战口径调整。`EncounterSpread.h → Slot()/BuildMeleeLatticePlan()` 以馆长在承伤坦克身边停稳的实际位置为中心。主坦和两名近战占三角形顶点，外圈沿 `GroundPacking.h → LatticeAroundTriangle()` 推广，并核对地形、路线、射程和至少一名治疗的覆盖。`EncounterSpread.h → BuildGroundLayouts()` 与 `PartyPositionCoordinator.h → Compute()/ApplyTacticalSpread()` 的分散求解先筛有限格点。为星界光芒 30235 补齐隐式首目标选择后，`Spell.cpp → FilterTargetMap()` 按既有 10 码跳跃距离过滤后续目标。WSL 构建及13组离线回归通过。原地实战30格、228次检查分出10席，10人均到位，最小计划间距11.48码。全员到位时记录148组光芒玩家伤害，同源同帧0组命中多人。两名近战均收到治疗，输出战士命中馆长5次，盗贼仍因仇恨门未命中。其余副本的通用分散改动待游戏实测。
 
+2026-11-20 补充第 N 仇恨口径。`AttackAction.cpp → WaitingForTankThreat()` 对 `tank_rank > 1` 同时检查第一坦克的原开火门槛与第 N 坦克的 100% 上限。第 N 坦克需要已有正仇恨，输出达到该上限时停手。`AttackAction.cpp → ShouldControlThreat()` 复用 `BossBurstControl.h → Evocation()`，馆长实际唤醒期间开放该目标的输出仇恨门，唤醒结束后恢复判定。`EncounterSpread.h → InSecondaryTankRange()/BuildMeleeLatticePlan()` 给馆长副坦预留在技能射程内的独立位置，`DpsFsm.cpp → TickTankFsm()` 用远程技能建立副坦仇恨。最终 WSL 构建成功，13 项阈值回归与补齐模拟接口的 241 项离线检查通过。最终馆长本地实战记录战士副坦约 1999 仇恨，两名近战各命中馆长 12、4 次。两轮均在实际唤醒前团灭，唤醒放行通过离线检查。最终轮另有四组同源同帧多人光芒命中记录，站位期间零跳电仍需确认。
+
 
 2026-11-10 猎人在队伍里持续近战：`DpsFsm.cpp → EvalHunter()`仅有超35码Approach，无射击死区距离修正；`HunterEnsureAutoShot()`在8码内直接退出，职业状态Recover/Burst/Aoe又能早于距离分支，导致贴脸后没有可靠恢复射击路径。新增`HunterCorrectRange()`在TickInner机制避让之后、普通技能/GCD之前独立处理；8–35码内停近战挥击并清CHASE/FOLLOW残留，不覆盖已有机制MovePoint；圈内/超射程以0.75码径向候选求最近可射击安全点，留0.75码射程余量，校验地形/LOS/危险路径/未参战怪路径，750ms重寻路节流；移动不删除idle生成器，pet继续独立战斗。6823首次构建因武器查询参数数量失败，按Player.h三参数接口修正；6824最终本地WSL构建exit0，md5=82e393ec2b3b74fcc87e80c0321e3f54，未运行或部署；不证明装备/弹药缺失等其他原因已排除。
 
