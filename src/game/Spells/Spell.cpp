@@ -3565,6 +3565,12 @@ SpellCastResult Spell::cast(bool skipCheck)
         return SPELL_FAILED_ERROR; // currently not propagating right error here but it should not be needed
     }
 
+    if (!CheckBotTargets())
+    {
+        StopCast(SPELL_FAILED_NOT_READY);
+        return SPELL_FAILED_NOT_READY;
+    }
+
     spellModController.SetSuccess();
 
     if (Unit* unitCaster = dynamic_cast<Unit*>(m_trueCaster))
@@ -5103,6 +5109,8 @@ void Spell::CastTriggerSpells()
     for (SpellInfoList::const_iterator si = m_TriggerSpells.begin(); si != m_TriggerSpells.end(); ++si)
     {
         Spell* spell = new Spell(m_trueCaster, (*si), TRIGGERED_OLD_TRIGGERED, m_originalCasterGUID);
+        spell->m_botNewTriggeredAction = !m_IsTriggeredSpell && m_spellInfo->speed <= 0.0f
+            && !IsChanneledSpell(m_spellInfo);
         spell->SpellStart(&m_targets);                      // use original spell original targets
     }
 }
@@ -5120,6 +5128,36 @@ Unit* Spell::GetPrefilledUnitTargetOrUnitTarget(SpellEffectIndex effIndex) const
             return m_trueCaster->GetMap()->GetUnit(itr.targetGUID);
 
     return m_targets.getUnitTarget();
+}
+
+// Admission uses the engine's real cone/chain/destination target selection. This
+// runs once before emission, never on missile impact or existing aura ticks.
+bool Spell::CheckBotTargets()
+{
+    if (!m_caster || !m_caster->GetControllingPlayer() || m_triggeredByAuraSpell
+        || (m_IsTriggeredSpell && !m_botNewTriggeredAction && (!m_triggeredBySpellInfo || m_triggeredBySpellInfo->speed > 0.0f
+            || IsChanneledSpell(m_triggeredBySpellInfo))) || !BotTargetGateProvider()) return true;
+    auto gate = BotTargetGateProvider();
+    for (auto const& info : m_UniqueTargetInfo)
+    {
+        Unit* target = m_caster->GetMap()->GetUnit(info.targetGUID);
+        if (target && !gate(m_caster, m_spellInfo, target, info.effectMask,
+            info.targetGUID == m_targets.getUnitTargetGuid())) return false;
+    }
+    // Persistent ground effects have no unit list at creation. Preview their
+    // initial footprint using the same engine area selector and modified radius.
+    for (uint32 i = 0; i < MAX_EFFECT_INDEX; ++i)
+    {
+        if (m_spellInfo->Effect[i] != SPELL_EFFECT_PERSISTENT_AREA_AURA) continue;
+        float radius = GetSpellRadius(sSpellRadiusStore.LookupEntry(m_spellInfo->EffectRadiusIndex[i]));
+        if (Player* controller = m_caster->GetSpellModOwner())
+            controller->ApplySpellMod(m_spellInfo->Id, SPELLMOD_RADIUS, radius);
+        UnitList targets;
+        FillAreaTargets(targets, radius, 0.f, PUSH_DEST_CENTER, SPELL_TARGETS_AOE_ATTACKABLE);
+        for (Unit* target : targets)
+            if (!gate(m_caster, m_spellInfo, target, uint8(1 << i), false)) return false;
+    }
+    return true;
 }
 
 SpellCastResult Spell::CheckCast(bool strict)

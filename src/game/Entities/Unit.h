@@ -1332,6 +1332,9 @@ class Unit : public WorldObject
          *                           temporary charge targets must leave it unchanged.
          * @return True if an attack was initiated, false otherwise
          */
+        using BotAttackGate = bool (*)(Unit*, Unit*);
+        static BotAttackGate& BotAttackGateProvider()
+        { static BotAttackGate provider = nullptr; return provider; }
         bool Attack(Unit* victim, bool meleeAttack, bool updateThreatVictim = true);
         /**
          * Called when we are attacked by someone in someway, might be when a fear runs out and
