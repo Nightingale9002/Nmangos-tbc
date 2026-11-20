@@ -8748,6 +8748,9 @@ void Unit::SetInCombatState(bool PvP, Unit* enemy)
         }
 
         m_damageByOthers = 0;
+        // NPC damage and tap loss belong to this combat, not the creature's lifetime.
+        m_damageByNpcs = 0;
+        m_tapStolenByNpc = false;
 
         // clear stand state if set in addon - else script has to do it on its own
         CreatureDataAddon const* cainfo = creature->GetCreatureAddon();
@@ -9412,6 +9415,9 @@ void Unit::SetDeathState(DeathState s)
     }
     else if (s == JUST_ALIVED)
     {
+        // Clear the previous life before Creature restores creator-owned loot.
+        m_damageByNpcs = 0;
+        m_tapStolenByNpc = false;
         RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SKINNABLE);  // clear skinnable for creature and player (at battleground)
         ScheduleAINotify(GetTypeId() == TYPEID_UNIT ? sWorld.getConfig(CONFIG_UINT32_CREATURE_RESPAWN_AGGRO_DELAY) : 0, true);
     }
