@@ -8371,8 +8371,18 @@ void Spell::FilterTargetMap(UnitList& filterUnitList, SpellTargetFilterScheme sc
         }
         case SCHEME_CLOSEST_CHAIN:
         {
+            if (filterUnitList.empty())
+                break;
             Unit* unitTarget = m_targets.getUnitTarget();
-            if (filterUnitList.empty() || filterUnitList.front() != unitTarget)
+            if (m_spellInfo->Id == 30235 && filterUnitList.front() != unitTarget)
+            {
+                // Arcing Sear starts at the nearest enemy of the flare. Its
+                // implicit target mode collects candidates without setting a
+                // primary target, so select the first hop before pruning jumps.
+                filterUnitList.sort(TargetDistanceOrderNear(m_trueCaster));
+                unitTarget = filterUnitList.front();
+            }
+            if (filterUnitList.front() != unitTarget)
                 break;
             UnitList newList;
             newList.push_back(unitTarget);
