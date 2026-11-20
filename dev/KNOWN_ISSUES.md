@@ -12288,6 +12288,10 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 
 转火口径按站长12:15澄清：**有效骷髅仍是最高集火**，自动prio5不覆盖它；坦克救场/接漏怪和稳全怪优先于骷髅。`DpsFsm.cpp → TryPriorityFivePreempt()/TickInner()`在读条/GCD/决策节流前更新目标，清旧施法/追逐并同步宠物；扫描60码，未交战普通怪仍限近身15码，活动prio5引导装置不要求普通victim，同档自动目标保持但不再整场每目标只抢一次。17954优先级表已为5；激活脚本移除UNINTERACTIBLE并引导31543，无victim及旧30/15码筛选属于漏候选条件，不能将全部现场失败归因于优先级表。`Creature.cpp → InitEntry()`保留正常Entry，英雄模板20631不导致该人工表查漏。`TankTargetValue.cpp → FindTargetForTankStrategy::CheckAttacker()/IsBetter()/TankTargetValue::Calculate()`先比较救援/接怪职责再tier/距离，其他坦克正常承伤不当救场；`DpsFsm.cpp → TickTankFsm()`先评估救场，非必需常驻维护不抢救援GCD，必要形态仍由Prep先完成。
 
+**2026-11-20 骷髅集火时的坦克追击。** `DpsFsm.cpp → TickTankFsm()/TryTankSkullApproach()` 将已接战的骷髅追击排在日常维护和仇恨循环之前，保命、救场、接漏怪、必需姿态和机制走位仍优先。追击坦克已经选中或正在承接的队伍骷髅，使用现有目标准入与安全落点。目标超出近处接怪扫描时依然可在视野内追击。`TankApproach()` 按目标记录追击节流，换标可以立即尝试。只有确认该目标的移动路径已启动或仍在运行才报告追击成功。`[TANK-APPROACH]` 增加 `skull` 和 `started`，区分骷髅追击、落点可用和移动实际启动。
+
+源码核对发现维护先行、近处扫描为空和移动提交未起步均可造成停步。现有现场日志缺少标记和移动回执，尚不能认定每次停步的成因。30 项抽取生产函数的离线检查通过，覆盖资格、换标、移动拒绝和职责顺序。WSL `Ubuntu-20.04` 使用当前工作树完整构建 `mangosd` 通过，构建包含其他会话保留的未提交改动，MD5 `04ddfaf23e9df2538345c024e5380d7b`。尚无本轮游戏实测。
+
 `PlayerbotAI.cpp → BotSpellReflectionRisk()/CanCastSpell()/CastSpellBody()/UpdateAI()`按核心IsReflectableSpell、正负效果和GetReflectChance(当前学派)拦截反射技能，并在反射光环出现时中断尚在读条/引导的受影响技能；自身/友方增益、不匹配学派、不可反射技能不因该闸被禁。31534实测模板为100%反射光环28。`UpdateAI()`另在非真人、脱战、不传送时清除非当前地图的个人副本绑定，使旧个人CD不挡下一轮；不解绑正占用地图、不重置/删除共享实例，也不清队伍绑定。
 
 本批最终本地构建6d578bbc0204b7b6922b0a5158b74a8b，WSL exit0、11份目标源码与WSL构建树逐份hash一致、目标源码diff --check通过。80个逐字抽取生产函数用例通过ASan/UBSan：逃离8、牺牲5、prio5抢占11、光环半径7、反射6、近战正面7、pull7、绑定6、修理3、坦克排序5、坦克拦截/双坦筛选/生存次序15；另3个负对照确认旧30码、整场只抢一次和骷髅同档阻塞会触发预期断言。依赖用stub，不等同真实副本实战。最终只读审查发现并已修正FSM路径另坦克未排除、待决拦截压过保命两个缺口；`TickTankFsm()/TankInterceptPending()/TankRescueIntercept()`三处统一保护其他坦克，先计算危急状态、清拦截待决，再选Survival；战士保命均不可用且非防御姿态时回防御姿态。复核两项均resolved，未编造实地数据。18086本地主改版本实测：火毁90秒45casts，烧尽27、分流3、暗影箭0、牺牲1；战斗贼45秒23casts，影袭17、剔骨2、切割2，81melee，确认技能循环可执行。最后路线复用地板复核/其他坦克保护仅构建和函数检查；未在蒸汽地窟原位验收蒸馏器、21694绕圈或连续移动观感，不将局部检查扩大为全副本通过。旧本地进程退出再次出现历史Dead Reference，属既有退出生命周期问题。云端只读，无部署/重启/reload/数据库写入，无commit/push。
