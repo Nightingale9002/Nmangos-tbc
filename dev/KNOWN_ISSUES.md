@@ -12281,6 +12281,8 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 
 2026-11-20 补充第 N 仇恨口径。`AttackAction.cpp → WaitingForTankThreat()` 对 `tank_rank > 1` 同时检查第一坦克的原开火门槛与第 N 坦克的 100% 上限。第 N 坦克需要已有正仇恨，输出达到该上限时停手。`AttackAction.cpp → ShouldControlThreat()` 复用 `BossBurstControl.h → Evocation()`，馆长实际唤醒期间开放该目标的输出仇恨门，唤醒结束后恢复判定。`EncounterSpread.h → InSecondaryTankRange()/BuildMeleeLatticePlan()` 给馆长副坦预留在技能射程内的独立位置，`DpsFsm.cpp → TickTankFsm()` 用远程技能建立副坦仇恨。最终 WSL 构建成功，13 项阈值回归与补齐模拟接口的 241 项离线检查通过。最终馆长本地实战记录战士副坦约 1999 仇恨，两名近战各命中馆长 12、4 次。两轮均在实际唤醒前团灭，唤醒放行通过离线检查。最终轮另有四组同源同帧多人光芒命中记录，站位期间零跳电仍需确认。
 
+2026-11-20 四种星界光芒 17096、19781、19782、19783 设为 `prio -1`。`DpsFsm.cpp → TryCuratorFocus()/TankInterceptPending()/TankRescueCharge()/TankChargeOpener()` 与 `DungeonRouteActions.cpp → RepositionUnreachableTarget()` 复用 `PossibleAttackTargetsValue.cpp → AllowsTarget()`。首次迁移带入光芒的历史输出仇恨豁免，重跑重设光芒优先级并保留已调整的 `no_threat_wait`。独立临时库首次迁移和重跑验证通过，本地角色库读回四项均为 -1。57 项离线回归与 WSL 完整构建通过。普通馆长本地实战中两坦对光芒合计 0 次主动选敌、追击、单体施法和普攻，奉献及顺劈可波及；输出选中过四种光芒并击杀 7 只。全场仍记录 14 组同源同帧伤害命中多名玩家，160 秒后团灭。
+
 
 2026-11-10 猎人在队伍里持续近战：`DpsFsm.cpp → EvalHunter()`仅有超35码Approach，无射击死区距离修正；`HunterEnsureAutoShot()`在8码内直接退出，职业状态Recover/Burst/Aoe又能早于距离分支，导致贴脸后没有可靠恢复射击路径。新增`HunterCorrectRange()`在TickInner机制避让之后、普通技能/GCD之前独立处理；8–35码内停近战挥击并清CHASE/FOLLOW残留，不覆盖已有机制MovePoint；圈内/超射程以0.75码径向候选求最近可射击安全点，留0.75码射程余量，校验地形/LOS/危险路径/未参战怪路径，750ms重寻路节流；移动不删除idle生成器，pet继续独立战斗。6823首次构建因武器查询参数数量失败，按Player.h三参数接口修正；6824最终本地WSL构建exit0，md5=82e393ec2b3b74fcc87e80c0321e3f54，未运行或部署；不证明装备/弹药缺失等其他原因已排除。
 
@@ -13117,7 +13119,7 @@ boss/免疫默认值 1000/1500 未动。效果：`hold fire` 反而由 8573 涨�
 - `PossibleAttackTargetsValue.cpp → LoadPriorityTargets()/SetPriorityRank()/NoThreatWait()` 共用加锁快照；旧库缺列按0读，失败或缺表保留上一快照，成功空表清空快照。移除线程私有优先级缓存；命令同步写成功才发布内存值，旧无符号库拒绝负值写入。`.bot prio 0` 只清优先级，保留独立开关。
 - `AttackAction.cpp → ShouldControlThreat()/WaitingForTankThreat()`、`ThreatValues.cpp → Calculate()` 与 `DpsFsm.cpp → EvalThreat()/WarlockThreatOk()/WarlockSeedThreatSafe()` 共用逐目标规则，混合AOE不会因主目标豁免而放过其他怪。`TargetCastAdmission.h → Allows()` 先检查禁令，再检查准备和仇恨。
 - 核心 `Unit.cpp → Attack()/UpdateMeleeAttackingState()` 和 `Spell.cpp → CheckBotTargets()` 通过模块回调覆盖自主宠物、嘲讽和实际命中名单。锥形、弹跳、地面中心交给引擎选目标，持续地面技能首次创建用同一引擎范围选择器预检。检查位于扣资源和SpellGo之前；不在飞行弹道落地/既有光环跳伤时重查，立即触发的新子技能保留检查。当前目标被禁后撤销旧攻击和追击，再走正常重选。
-- 迁移在模块 `sql/characters/20261120_signed_target_rules.sql`，需已有基础优先级表；旧六项与光芒名单只在首次补列时迁移，重跑保留后续手调开关。独立临时库首次与重跑一致，有符号读写、rank6、埃兰优先级、邪蹄其他行、清零保留开关等8组检查通过；业务表哈希不变，临时库已清理。生产函数抽取离线回归36项行为、21项加载写入通过，包含埃兰豁免仍受准备准入。
+- 迁移在模块 `sql/characters/20261120_signed_target_rules.sql`，需已有基础优先级表；首次补列时迁移旧六项及光芒的仇恨豁免，四种光芒配置为 -1。重跑恢复光芒优先级，保留后续手调开关。独立临时库首次与重跑一致，有符号读写、rank6、埃兰优先级、邪蹄其他行、清零保留开关等8组检查通过；业务表哈希不变，临时库已清理。生产函数抽取离线回归36项行为、21项加载写入通过，包含埃兰豁免仍受准备准入。
 
 编译、游戏验收边界：本地WSL Ubuntu-20.04在/root/nb-build执行make -j12 mangosd完整构建通过；构建使用当前工作树，包含其他会话保留的未提交改动。没有新增游戏实测，不以离线函数测试证明游戏内锥形/弹跳实际范围、邪蹄嘲讽计数或埃兰实战行为。未执行云端SQL、发布、重启、reload或push。
 
