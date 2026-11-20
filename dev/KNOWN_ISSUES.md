@@ -11086,7 +11086,7 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 旧包已验证备份到 `/root/binary-release-20261120-movement/mangosd.previous.20261120_021421.ba8eed88c6067cbd4647386d1b754c46`，MD5 `ba8eed88c6067cbd4647386d1b754c46`；回退须沿用原零真人、优雅停服、安装校验与健康验收流程，不直接覆盖运行中二进制。证据保存在 `_agent_tmp/movement_release_20261120/` 的源码清单、构建日志、前后状态、`deployment-result.json` 和 `verification.json`。本轮证明提交/推送、发布及服务健康；**未新增副本战斗或客户端实测，不能据此认定全部移动行为已游戏验收**。
 
-### 2026-11-20 卡拉赞主动移动约束（本地实现/编译，未部署）
+### 2026-11-20 ~ 21 卡拉赞策略、主动移动约束与原地转向
 
 站长确认先做移动约束。本轮新增 `EncounterMovementLock.h → FlameWreath()`：通过埃兰30004读条或同队实际29946光环锁住map532同实例bot的主动移动；共享 `MotionMaster → CanChangeMovement()/UpdateMotion()` 和 `MoveSplineInit → Launch()` 作为准入，原生Native以及击退/拉人/下落等强制移动保持可用；主动位移技能在 `Spell → CheckCast()` 被拒绝。埃兰旧 `stay` 策略不再承担硬锁。
 
@@ -11095,6 +11095,20 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 `EncounterPositioning.h → TickExplosionBand()` 接入埃兰29973和王子30852：按DBC真实半径加3码安全余量，采用“出圈→外等→技能结束回位”。摩摩尔既有 `TickMurmurBand()` 去掉读条结束后的固定延时和错误的回拉，已经在安全区外只保持不动。王子通过 `CreatureAI → GetSpellCastForecast()` 读取原生 `CombatActions` 计时器；Enfeeble后的5秒重排、阶段3的10秒首发和后续30秒周期均随脚本真实计时，不复制另一套Boss冷却。
 
 离线证据：`ExplosionMovementPolicyTest.cpp` 4920项通过；`EncounterMovementLockTest.py` 19项生产头文件检查通过；`bot_spell_forecast.py` 13项真实 `TimerAI.cpp` 计时器检查通过；原有 `BossPullGeometryTest.cpp` 31579项通过；最终WSL `mangosd` 链接达到100%。ASan在一次把多个测试与WSL调用串联的脚本中反复输出`DEADLYSIGNAL`，单独设置 `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1` 重跑计时器测试通过；该异常按测试运行环境记录，不据此宣称ASan全套稳定。未进行卡拉赞/暗影迷宫真实副本战斗验收，未部署、未重启、未reload、未写云端数据库、未push；真实验收仍需确认花环期间无主动位移、埃兰魔爆结算前持续出圈、王子按时间轴及时撤离及结束后回位。
+
+#### 2026-11-21 共用移动规则与艾兰转向崩溃修复
+
+**替代说明**：上述 `EncounterMovementLock.h → FlameWreath()` 是11月20日实现记录。站长要求火环使用与其他机制一致的移动策略后，Boss/施法/光环绑定集中到既有 `EncounterSpreadPolicy.h → MovementLockRules()`，执行层改为通用 `EncounterMovementLock.h → Active()`；执行函数不再识别艾兰或火环编号，仍按同队、同实例的原生读条及真实光环禁位移。没有新增按Boss拆分的头文件。
+
+本轮策略还包括：绿野仙踪保留已有prio击杀顺序，恐惧狮子、指定一个DPS用火焰法术攻击稻草人、聚怪由战斗引擎处理；罗密欧与朱丽叶在同场阶段以血量高者为目标，使用5个百分点滞回防止频繁转火；艾兰远程/治疗使用门口方向35码固定站位，射程不足技能跳过，火球/寒冰箭最后1秒才允许打断、奥术飞弹只允许起手读条打断，水元素设置优先击杀和仇恨豁免。人工骷髅仍高于自动机制焦点。这些是实现范围，不能与整场战斗验收混称。
+
+初次十队100人原生战斗两次触发 `ComputePosition(): Initialized()`，GDB实际栈为 `DpsFsm.cpp → CastChecked()/DispatchHealFsm()` → `Unit.cpp → SetFacingToObject()/UpdateSplinePosition()` → `MoveSpline.cpp → ComputePosition()`。`MoveSplineInit.cpp → Launch()` 在位移锁生效时提前返回，转向调用却无条件更新空轨迹。修复将无路径纯转向与位移区分，两个 `Unit → SetFacingTo()/SetFacingToObject()` 均只在Launch成功后更新、结束轨迹；火环期间实际位移继续受共用规则约束，没有删除轨迹断言。
+
+验证：核心生产方法提取夹具49项ASan/UBSan通过；共用规则22项UBSan通过，规则测试ASan两次出现`DEADLYSIGNAL`且未计通过。WSL整服make返回0、目标100%，18份相关C++文件D盘/WSL规范化SHA256一致；完整符号MD5 `6a4ae54ce1e64d6012b634a16331f7bb`，发布产物 `cbd6d678c3367ff06f7bcad89e252739`。
+
+修复后十队100人均完成就绪并进入原生战斗，600秒上限按单调计时，服务无断言/崩溃，清理后正常退出0。原生采样窗口记录34次火环成功包、82次29946成功包；保守锁内窗口记录495次零位移纯转向、1328次施法成功包和253166治疗增量。全运行期9队83个角色实际触发禁动，518个锁区间闭合、1576个快照均moving=0、284个多样本区间坐标漂移均0、位移路径包0；145个保留转向包符号化命中旧崩溃路径并成功发出转向包。全运行期的额外火环包含终局后清理等待，不混计为主战斗窗口覆盖；第六队未覆盖火环。
+
+**验证边界**：战斗结果为2队团灭、8队超时/重置、0击杀，最佳采样血量22.50%，35码站位偏差尚未修复。第三队观测到4个水元素召唤成功包以及4次水元素导致的bot死亡，没有证明控杀成功。崩溃及火环禁位移/允许原地转向的回归通过，不能据此称艾兰整体策略通过。100人已全部存活、脱战、回到实例外。工作区遗留的 `PossibleAttackTargetsValue.cpp → LoadPriorityTargets()/SetIgnoreMode()/IgnoreModeOf()/AllowsTarget()` 声明/循环作用域及即时缓存更新修复经核对后单独提交；发布产物本已包含该工作区内容，整理未改变C++。证据保留在 `_agent_tmp/aran_crash_fix_20261121/` 的构建、源码清单及原生报表，旧崩溃栈在 `_agent_tmp/aran_test_20261121/attempt5/`。
 
 
 
