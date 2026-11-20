@@ -135,6 +135,7 @@ void MotionMaster::RefreshBotMotion()
 bool MotionMaster::CanChangeMovement()
 {
     if (!m_botMovementEnabled || m_requestedOwner == MovementOwner::Native) return true;
+    if (IsBotMovementLocked()) return false;
     RefreshBotMotion();
     // Core effects and control loss are not bot positioning decisions.
     if (!m_owner->IsInWorld() || (m_owner->IsPlayer() && static_cast<Player*>(m_owner)->IsBeingTeleported())
@@ -295,6 +296,30 @@ void MotionMaster::UpdateMotion(uint32 diff)
 {
     MovementScope native(*this, MovementOwner::Native);
     RefreshBotMotion();
+    bool const locked = IsBotMovementLocked();
+    if (locked != m_botLockObserved)
+    {
+        m_botLockObserved = locked;
+        sLog.outError("[BOT-MOVE-LOCK] guid=%u map=%u inst=%u locked=%u x=%.3f y=%.3f z=%.3f",
+            m_owner->GetGUIDLow(), m_owner->GetMapId(), m_owner->GetInstanceId(), uint32(locked),
+            m_owner->GetPositionX(), m_owner->GetPositionY(), m_owner->GetPositionZ());
+    }
+    if (locked && !empty())
+    {
+        MovementGeneratorType const type = top()->GetMovementGeneratorType();
+        bool const forced = m_ownedGenerator != top() && (type == EFFECT_MOTION_TYPE || type == FALL_MOTION_TYPE
+            || type == TAXI_MOTION_TYPE || type == CONFUSED_MOTION_TYPE
+            || type == FLEEING_MOTION_TYPE || type == TIMED_FLEEING_MOTION_TYPE
+            || m_owner->hasUnitState(UNIT_STAT_PROPELLED));
+        if (!forced)
+        {
+            if (m_owner->IsMoving() || !m_owner->movespline->Finalized())
+                m_owner->InterruptMoving(true);
+            if (type != IDLE_MOTION_TYPE) { Clear(false, true); MoveIdle(); }
+            m_owner->clearUnitState(UNIT_STAT_CHASE | UNIT_STAT_FOLLOW | UNIT_STAT_CHASE_MOVE | UNIT_STAT_FOLLOW_MOVE);
+            return;
+        }
+    }
     if (m_owner->hasUnitState(UNIT_STAT_CAN_NOT_MOVE))
         return;
 

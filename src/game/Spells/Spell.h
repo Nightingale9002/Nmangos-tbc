@@ -499,6 +499,9 @@ class Spell
         void TakeReagents();
         void TakeCastItem();
 
+        using BotCastGate = bool (*)(Unit*, SpellEntry const*, Item*, Unit*);
+        static BotCastGate& BotCastGateProvider()
+        { static BotCastGate provider = nullptr; return provider; }
         SpellCastResult CheckCast(bool strict);
 
         // handlers

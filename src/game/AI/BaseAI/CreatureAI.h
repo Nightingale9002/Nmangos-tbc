@@ -30,6 +30,8 @@ class CreatureAI : public UnitAI
         explicit CreatureAI(Creature* creature, uint32 combatActions);
 
         virtual void Reset();
+        // Optional authoritative script timeline, milliseconds until cast start.
+        virtual bool GetSpellCastForecast(uint32 /*spell*/, uint32& /*remaining*/) const { return false; }
 
         virtual void OnRemoveFromWorld() {}
 

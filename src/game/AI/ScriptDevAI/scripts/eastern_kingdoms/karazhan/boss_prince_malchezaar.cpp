@@ -181,6 +181,12 @@ struct boss_malchezaarAI : public CombatAI
         }
     }
 
+    bool GetSpellCastForecast(uint32 spell, uint32& remaining) const override
+    {
+        return spell == SPELL_SHADOW_NOVA && m_creature->IsInCombat()
+            && GetCombatActionRemaining(MALCHEZAAR_SHADOW_NOVA, remaining);
+    }
+
     void ExecuteAction(uint32 action) override
     {
         switch (action)

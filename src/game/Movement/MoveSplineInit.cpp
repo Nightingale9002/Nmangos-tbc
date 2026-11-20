@@ -24,6 +24,7 @@
 #include "Entities/Creature.h"
 #include "Log/Log.h"
 #include "World/World.h"
+#include "MotionGenerators/MotionMaster.h"
 #include "MotionGenerators/PfDebug.h"
 #include "MotionGenerators/PfProbe.h"
 #include "Maps/TransportSystem.h"
@@ -58,6 +59,9 @@ namespace Movement
 
     int32 MoveSplineInit::Launch()
     {
+        if (!unit.GetMotionMaster()->IsNativeMovementRequest()
+            && unit.GetMotionMaster()->IsBotMovementLocked())
+            return 0;
         if (m_pathRejected)
         {
             Stop(true);

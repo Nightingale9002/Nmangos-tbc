@@ -11086,7 +11086,15 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 旧包已验证备份到 `/root/binary-release-20261120-movement/mangosd.previous.20261120_021421.ba8eed88c6067cbd4647386d1b754c46`，MD5 `ba8eed88c6067cbd4647386d1b754c46`；回退须沿用原零真人、优雅停服、安装校验与健康验收流程，不直接覆盖运行中二进制。证据保存在 `_agent_tmp/movement_release_20261120/` 的源码清单、构建日志、前后状态、`deployment-result.json` 和 `verification.json`。本轮证明提交/推送、发布及服务健康；**未新增副本战斗或客户端实测，不能据此认定全部移动行为已游戏验收**。
 
-### 2026-11-14 工作区整理与无人队列候选
+### 2026-11-20 卡拉赞主动移动约束（本地实现/编译，未部署）
+
+站长确认先做移动约束。本轮新增 `EncounterMovementLock.h → FlameWreath()`：通过埃兰30004读条或同队实际29946光环锁住map532同实例bot的主动移动；共享 `MotionMaster → CanChangeMovement()/UpdateMotion()` 和 `MoveSplineInit → Launch()` 作为准入，原生Native以及击退/拉人/下落等强制移动保持可用；主动位移技能在 `Spell → CheckCast()` 被拒绝。埃兰旧 `stay` 策略不再承担硬锁。
+
+`EncounterPositioning.h → TickExplosionBand()` 接入埃兰29973和王子30852：按DBC真实半径加3码安全余量，采用“出圈→外等→技能结束回位”。摩摩尔既有 `TickMurmurBand()` 去掉读条结束后的固定延时和错误的回拉，已经在安全区外只保持不动。王子通过 `CreatureAI → GetSpellCastForecast()` 读取原生 `CombatActions` 计时器；Enfeeble后的5秒重排、阶段3的10秒首发和后续30秒周期均随脚本真实计时，不复制另一套Boss冷却。
+
+离线证据：`ExplosionMovementPolicyTest.cpp` 4920项通过；`EncounterMovementLockTest.py` 19项生产头文件检查通过；`bot_spell_forecast.py` 13项真实 `TimerAI.cpp` 计时器检查通过；原有 `BossPullGeometryTest.cpp` 31579项通过；最终WSL `mangosd` 链接达到100%。ASan在一次把多个测试与WSL调用串联的脚本中反复输出`DEADLYSIGNAL`，单独设置 `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1` 重跑计时器测试通过；该异常按测试运行环境记录，不据此宣称ASan全套稳定。未进行卡拉赞/暗影迷宫真实副本战斗验收，未部署、未重启、未reload、未写云端数据库、未push；真实验收仍需确认花环期间无主动位移、埃兰魔爆结算前持续出圈、王子按时间轴及时撤离及结束后回位。
+
+
 
 站长授权整理本地并在无人窗口部署。本轮整合工作树内主动跑步/合法跟随速度、邀请与职责介绍、激活命令、任意队友战斗协助、拾取/逃生/召回、反噬驱散及统一回撤、法师/防骑与反馈限频、真人-bot交易限制，并追加本章引用的副本人数修复。根目录12个临时/误重定向文件保留原件归档和SHA256清单。无新增SQL或配置迁移，不更改03:00提醒、04:06维护及现有显式配置，不执行git push。
 
@@ -13303,6 +13311,14 @@ boss/免疫默认值 1000/1500 未动。效果：`hold fire` 反而由 8573 涨�
 **背景（站长口径）**：DPS 不做"优先级循环表"，改成**有限状态机**；每个专精把**最高等级技能**和**饰品**都放进去；
 每次测 2 分钟、做 1 目标 / 5 目标两种场景；状态机要把**自己的血量和资源、目标血量、技能释放状态**都当转移条件；
 "自动射击时间"本身是猎人的一个重要状态；最后要能**离线自动调优**（脚本改参数 → 跑假人 → 按 DPS 择优）。
+
+**2026-11-20 奥冰填充、全职业免疫准入与Boss爆发（本地实现，待游戏验收）**：本段取代“任意权重可当伤害比较”和“馆长无光芒即开爆发”的旧口径。`DpsFsm.cpp → PickFill()/FillExpectedDamage()` 按实际已学rank、核心法伤系数/天赋修正、目标承伤、暴击/抗性和当前施法/GCD占用时间估计有效伤害；飞弹计全引导伤害与时间，默认权重归一为1，只保留显式调优覆盖。长窗口不再因灼烧的任意权重被短读条放大而压过寒冰箭，短窗仍按实际可放下的候选选择。该估计不掷随机数，伤害/承伤系数接口增加默认保持原行为的 `finalUse` 参数，预览显式false，不消耗有限次数增益。
+
+按站长追加要求，免疫准入覆盖**所有职业FSM**：`SpellTargetAdmission.h → CanAffect()` 统一检查目标全法术/学校及实时伤害免疫；`DpsFsm.cpp → CastChecked()/FsmCast()/FsmAreaCanAffect()` 覆盖名字/策略表、直接ID/原生施法及坐标AOE。判定在实际施法前完成；友方治疗、自身增益保持合法；AOE依据真实范围内可命中目标决定，不能因主目标免疫就忽略其他合法目标。奥冲免疫时 `TickArcaneFsm()` 清当前计划并选可命中的填充，不全局禁止奥术；换目标后仍按当前目标判断。
+
+`BossBurstPolicy.h → Decide()` 与 `BossBurstControl.h → ForEncounter()/Evocation()/AllowCast()` 统一三态Inherit/Hold/Release：馆长交战但不在30254实际读条/引导/光环窗口时Hold，实际唤醒Release，离开本场景Inherit。依据同实例、己方实际交战Boss判定，转火残余光芒也不会绕过；清光芒目标优先级保留，无光芒不能替代唤醒。`Spell.cpp → CheckCast()` 注册门覆盖FSM/引擎主动施法及输出饰品、急速/毁灭类药水，含非GCD入口；回蓝/回血、治疗职责及资源急救不属于进攻冷却。防御等级饰品不按输出等级处理。
+
+离线验证：`dev/tests/arcane_fill_policy.cpp` 直接调用生产评分公式508项；`dev/tests/curator_burst_policy.cpp` 直接调用生产三态592项；`dev/tests/bot_output_fixture.py` 编译真实控制头及提取的实际 `FillExpectedDamage()/FsmAreaCanAffect()/FsmCast()`，明确mock单位/DBC/地图，238项含UBSan检查通过，覆盖唤醒读条/引导/光环、光芒转火、治疗/回蓝/输出物品、模板与运行时免疫及AOE全免疫/混合目标。最终独立回归238/508/592项全部通过，完整WSL `mangosd` 构建退出0，最终产物MD5 `d1725041106961e76753bec42c69c066`；证据保留在本地 `_agent_tmp/arcane_burst_final_20261120/`。该二进制按完整当前工作树构建，包含原有未提交改动；本轮提交按代码块隔离。**以上不等于40/0/21真实装备的DPS测量或全职业副本实战；仍需游戏日志确认对馆长纯奥术尝试为0、对光芒仍可奥术、长窗口主填充与爆发只落实际唤醒窗口。未部署、未reload、未改云端、未push。**
 
 #### 1) 代码结构
 

@@ -5124,6 +5124,20 @@ Unit* Spell::GetPrefilledUnitTargetOrUnitTarget(SpellEffectIndex effIndex) const
 
 SpellCastResult Spell::CheckCast(bool strict)
 {
+    if (m_caster && !m_IsTriggeredSpell && BotCastGateProvider()
+        && !BotCastGateProvider()(m_caster, m_spellInfo, m_CastItem, m_targets.getUnitTarget()))
+        return SPELL_FAILED_NOT_READY;
+    if (m_caster && m_caster->GetMotionMaster()->IsBotMovementLocked())
+        for (uint32 i = 0; i < MAX_EFFECT_INDEX; ++i)
+            switch (m_spellInfo->Effect[i])
+            {
+                case SPELL_EFFECT_LEAP: case SPELL_EFFECT_LEAP_BACK:
+                case SPELL_EFFECT_CHARGE: case SPELL_EFFECT_CHARGE_DEST:
+                case SPELL_EFFECT_TELEPORT_UNITS: case SPELL_EFFECT_TELEPORT_UNITS_FACE_CASTER:
+                case SPELL_EFFECT_PULL: case SPELL_EFFECT_PULL_TOWARDS: case SPELL_EFFECT_PULL_TOWARDS_DEST:
+                    return SPELL_FAILED_MOVING;
+                default: break;
+            }
     // check cooldowns to prevent cheating (ignore passive spells, that client side visual only)
     if (!m_ignoreCooldowns && !m_spellInfo->HasAttribute(SPELL_ATTR_PASSIVE)
             && !m_trueCaster->IsSpellReady(*m_spellInfo, m_CastItem ? m_CastItem->GetProto() : nullptr))

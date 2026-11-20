@@ -186,6 +186,15 @@ class CombatActions : public TimerManager
             DelayCombatAction(index, timer.count());
         }
 
+        bool GetCombatActionRemaining(uint32 index, uint32& remaining) const
+        {
+            if (index >= m_actionReadyStatus.size()) return false;
+            if (m_actionReadyStatus[index]) { remaining = 0; return true; }
+            auto const it = m_combatActions.find(index);
+            if (it == m_combatActions.end() || it->second.disabled) return false;
+            remaining = it->second.timer;
+            return true;
+        }
         inline void SetActionReadyStatus(uint32 index, bool state) { m_actionReadyStatus[index] = state; }
         inline bool GetActionReadyStatus(uint32 index) { return m_actionReadyStatus[index]; }
 

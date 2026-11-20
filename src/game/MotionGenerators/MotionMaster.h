@@ -122,6 +122,12 @@ class MotionMaster : private std::stack<MovementGenerator*>
             MovementOwner previous;
         };
 
+        using BotMovementLock = bool (*)(Unit*);
+        static BotMovementLock& BotMovementLockProvider()
+        { static BotMovementLock provider = nullptr; return provider; }
+        bool IsBotMovementLocked() const
+        { return m_botMovementEnabled && BotMovementLockProvider() && BotMovementLockProvider()(m_owner); }
+        bool IsNativeMovementRequest() const { return m_requestedOwner == MovementOwner::Native; }
         void BeginBotMovementUpdate();
         void ResetBotMovement();
         bool CanChangeMovement();
@@ -215,6 +221,7 @@ class MotionMaster : private std::stack<MovementGenerator*>
         bool ContinueBotRequest(std::vector<float> const& request);
         void RecordBotRequest(std::vector<float> request);
         bool m_botMovementEnabled = false;
+        bool m_botLockObserved = false;
         MovementOwner m_requestedOwner = MovementOwner::Native;
         MovementOwnership m_movementOwnership;
         MovementGenerator* m_ownedGenerator = nullptr;
