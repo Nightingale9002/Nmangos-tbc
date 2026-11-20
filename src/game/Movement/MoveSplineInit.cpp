@@ -59,7 +59,10 @@ namespace Movement
 
     int32 MoveSplineInit::Launch()
     {
-        if (!unit.GetMotionMaster()->IsNativeMovementRequest()
+        // A facing-only request has no displacement for a movement policy to
+        // forbid. Requests with a path remain subject to the movement lock.
+        bool const facingOnly = args.path.empty() && args.flags.isFacing();
+        if (!facingOnly && !unit.GetMotionMaster()->IsNativeMovementRequest()
             && unit.GetMotionMaster()->IsBotMovementLocked())
             return 0;
         if (m_pathRejected)

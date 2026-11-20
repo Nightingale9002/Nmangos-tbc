@@ -5039,7 +5039,8 @@ void Unit::SetFacingTo(float ori)
     if (GenericTransport* transport = GetTransport())
         transport->CalculatePassengerOrientation(ori);
     init.SetFacing(ori);
-    init.Launch();
+    if (!init.Launch())
+        return;
     // orientation change is in-place
     UpdateSplinePosition();
     EndSpline();
@@ -5053,7 +5054,8 @@ void Unit::SetFacingToObject(WorldObject* object)
 
     Movement::MoveSplineInit init(*this);
     init.SetFacing(object);
-    init.Launch();
+    if (!init.Launch())
+        return;
     // orientation change is in-place
     UpdateSplinePosition();
     EndSpline();
