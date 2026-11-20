@@ -12283,6 +12283,8 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 
 2026-11-20 四种星界光芒 17096、19781、19782、19783 设为 `prio -1`。`DpsFsm.cpp → TryCuratorFocus()/TankInterceptPending()/TankRescueCharge()/TankChargeOpener()` 与 `DungeonRouteActions.cpp → RepositionUnreachableTarget()` 复用 `PossibleAttackTargetsValue.cpp → AllowsTarget()`。首次迁移带入光芒的历史输出仇恨豁免，重跑重设光芒优先级并保留已调整的 `no_threat_wait`。独立临时库首次迁移和重跑验证通过，本地角色库读回四项均为 -1。57 项离线回归与 WSL 完整构建通过。普通馆长本地实战中两坦对光芒合计 0 次主动选敌、追击、单体施法和普攻，奉献及顺劈可波及；输出选中过四种光芒并击杀 7 只。全场仍记录 14 组同源同帧伤害命中多名玩家，160 秒后团灭。
 
+2026-11-20 开场满血满蓝复测。旧样本等巡逻期间补野性印记和韧会消耗法力。第一次施法产生的法力缺口也会触发旧版激活判定。`DruidTriggers.h → InnervateTrigger::IsTargetValid()` 按实际比例判断低蓝，修正整数除法将任意未满蓝算作 0% 的错误。`SimMechanicProbe.h → NativeScene()` 的本地巡逻验证由开怪坦克单独发起原生拉怪，其余九人继续等待。馆长盯住开怪坦克且坦克有正仇恨后放行。WSL 构建与 61 项离线用例通过。本地实战开怪前十人满血，有法力条的角色满蓝。37 秒样本内治疗喝蓝 0 次，无玩家阵亡。馆长先普攻输出战士，防骑约 3 秒后以 733.4 仇恨接管。
+
 
 2026-11-10 猎人在队伍里持续近战：`DpsFsm.cpp → EvalHunter()`仅有超35码Approach，无射击死区距离修正；`HunterEnsureAutoShot()`在8码内直接退出，职业状态Recover/Burst/Aoe又能早于距离分支，导致贴脸后没有可靠恢复射击路径。新增`HunterCorrectRange()`在TickInner机制避让之后、普通技能/GCD之前独立处理；8–35码内停近战挥击并清CHASE/FOLLOW残留，不覆盖已有机制MovePoint；圈内/超射程以0.75码径向候选求最近可射击安全点，留0.75码射程余量，校验地形/LOS/危险路径/未参战怪路径，750ms重寻路节流；移动不删除idle生成器，pet继续独立战斗。6823首次构建因武器查询参数数量失败，按Player.h三参数接口修正；6824最终本地WSL构建exit0，md5=82e393ec2b3b74fcc87e80c0321e3f54，未运行或部署；不证明装备/弹药缺失等其他原因已排除。
 
