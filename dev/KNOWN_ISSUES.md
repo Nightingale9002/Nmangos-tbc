@@ -11090,6 +11090,8 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 站长确认先做移动约束。本轮新增 `EncounterMovementLock.h → FlameWreath()`：通过埃兰30004读条或同队实际29946光环锁住map532同实例bot的主动移动；共享 `MotionMaster → CanChangeMovement()/UpdateMotion()` 和 `MoveSplineInit → Launch()` 作为准入，原生Native以及击退/拉人/下落等强制移动保持可用；主动位移技能在 `Spell → CheckCast()` 被拒绝。埃兰旧 `stay` 策略不再承担硬锁。
 
+2026-11-20 补充站长确认的先后顺序。烈焰花环是主动移动硬锁，暴风雪和奥爆的避让在硬锁解除后按当时的区域和读条重新判断。`Unit.cpp → Update()` 先调用 `MotionMaster.cpp → ApplyBotMovementLock()`，在锁定生效的同一帧停掉已开始的追击、跟随或走位，再决定是否推进路线。白名单服务器强制移动仍按正常路线更新。生产花环判定头文件的19项离线检查通过，提取生产锁定逻辑与调用顺序的回归验证了正在走的路线在加锁帧停止、强制位移可继续以及解除后恢复。花环与暴风雪重叠仍需实战验收。
+
 `EncounterPositioning.h → TickExplosionBand()` 接入埃兰29973和王子30852：按DBC真实半径加3码安全余量，采用“出圈→外等→技能结束回位”。摩摩尔既有 `TickMurmurBand()` 去掉读条结束后的固定延时和错误的回拉，已经在安全区外只保持不动。王子通过 `CreatureAI → GetSpellCastForecast()` 读取原生 `CombatActions` 计时器；Enfeeble后的5秒重排、阶段3的10秒首发和后续30秒周期均随脚本真实计时，不复制另一套Boss冷却。
 
 离线证据：`ExplosionMovementPolicyTest.cpp` 4920项通过；`EncounterMovementLockTest.py` 19项生产头文件检查通过；`bot_spell_forecast.py` 13项真实 `TimerAI.cpp` 计时器检查通过；原有 `BossPullGeometryTest.cpp` 31579项通过；最终WSL `mangosd` 链接达到100%。ASan在一次把多个测试与WSL调用串联的脚本中反复输出`DEADLYSIGNAL`，单独设置 `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1` 重跑计时器测试通过；该异常按测试运行环境记录，不据此宣称ASan全套稳定。未进行卡拉赞/暗影迷宫真实副本战斗验收，未部署、未重启、未reload、未写云端数据库、未push；真实验收仍需确认花环期间无主动位移、埃兰魔爆结算前持续出圈、王子按时间轴及时撤离及结束后回位。

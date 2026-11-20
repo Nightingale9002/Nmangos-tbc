@@ -149,6 +149,7 @@ class MotionMaster : private std::stack<MovementGenerator*>
         const_iterator begin() const { return Impl::c.begin(); }
         const_iterator end() const { return Impl::c.end(); }
 
+        bool ApplyBotMovementLock();
         void UpdateMotion(uint32 diff);
         void Clear(bool reset = true, bool all = false)
         {

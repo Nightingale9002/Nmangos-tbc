@@ -292,10 +292,9 @@ MotionMaster::~MotionMaster()
     }
 }
 
-void MotionMaster::UpdateMotion(uint32 diff)
+bool MotionMaster::ApplyBotMovementLock()
 {
-    MovementScope native(*this, MovementOwner::Native);
-    RefreshBotMotion();
+    if (!m_botMovementEnabled) return false;
     bool const locked = IsBotMovementLocked();
     if (locked != m_botLockObserved)
     {
@@ -306,6 +305,8 @@ void MotionMaster::UpdateMotion(uint32 diff)
     }
     if (locked && !empty())
     {
+        MovementScope native(*this, MovementOwner::Native);
+        RefreshBotMotion();
         MovementGeneratorType const type = top()->GetMovementGeneratorType();
         bool const forced = m_ownedGenerator != top() && (type == EFFECT_MOTION_TYPE || type == FALL_MOTION_TYPE
             || type == TAXI_MOTION_TYPE || type == CONFUSED_MOTION_TYPE
@@ -317,9 +318,16 @@ void MotionMaster::UpdateMotion(uint32 diff)
                 m_owner->InterruptMoving(true);
             if (type != IDLE_MOTION_TYPE) { Clear(false, true); MoveIdle(); }
             m_owner->clearUnitState(UNIT_STAT_CHASE | UNIT_STAT_FOLLOW | UNIT_STAT_CHASE_MOVE | UNIT_STAT_FOLLOW_MOVE);
-            return;
+            return true;
         }
     }
+    return false;
+}
+
+void MotionMaster::UpdateMotion(uint32 diff)
+{
+    MovementScope native(*this, MovementOwner::Native);
+    RefreshBotMotion();
     if (m_owner->hasUnitState(UNIT_STAT_CAN_NOT_MOVE))
         return;
 

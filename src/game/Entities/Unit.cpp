@@ -561,8 +561,12 @@ void Unit::Update(const uint32 diff)
             SetSwim(false);
     }
 
-    UpdateSplineMovement(diff);
-    i_motionMaster.UpdateMotion(diff);
+    // Stop an active bot spline before it advances on the frame a lock begins.
+    if (!i_motionMaster.ApplyBotMovementLock())
+    {
+        UpdateSplineMovement(diff);
+        i_motionMaster.UpdateMotion(diff);
+    }
 
     if (AI() && IsAlive())
     {
