@@ -3804,6 +3804,15 @@ if (remaining > sizeof(sAuthLogonChallengeBody))
 
 另有确定时序需排查：NEW_WORLD(map0)之后、ACK之前仍发INIT_WORLD_STATES(map532)，随后ACK完成才有map0世界状态。源码`CharacterHandler.cpp → WorldSession::HandlePlayerLogin()`在回退TeleportTo发起后无条件继续`SendInitialPacketsAfterAddToMap(false)`；后者UpdateZone仍读取旧map。该交错与需要登录回退才出现的代理异常相符，但未证明它导致物品对象更新失败，不能据此贸然改时序或宣称代理根因。Sugar源码历史位置D:/heitu/workspace/sugar本机仍不存在，仅有本机tools/sugar-proxy运行目录；进一步定案需对应代理对象创建/换图/更新代码或其输出抓包。原始及解码证据保存在本地_agent_tmp/bot_release_20261110的cloud_login_0944.pkt、login_instance_packet_timeline.json、login_item_verified_decode.json；禁止把包含其他会话数据的原始pkt公开提交。
 
+### 2026-11-21 瓦斯琪护盾生成器在 2.5.3 点击无反应
+
+- 复现时，毒蛇神殿（地图 `548`）中，瓦斯琪已进入中央无敌的第二阶段，点击者背包有污染之核（`31088`）。站长实测 2.5.3 点击生成器无反应，2.4.3 可正常使用。
+- 抓包显示服务端收到 16 次 `CMSG_CAST_SPELL`，包体均为 18 字节，解出法术 `351153`、目标掩码 `0x800` 和生成器 `185051`，刚好读完包体。`Server.log` 同时记录 `WORLD: unknown spell id 351153`，本地 `spell_template` 也没有该 ID。`SpellHandler.cpp` → `HandleCastSpellOpcode()` 在法术查表时提前返回，尚未进入污染之核的物品使用流程。参见本章阿弗鲁宝珠案例，其 2.5.3 请求使用的 `29764` 在另一处被拦截。
+- 本地修复已在 `SpellHandler.cpp` → `BuildVashjGeneratorUseItemPacket()` 加入 `351153` 的兼容处理，范围是地图 `548` 的四座生成器（`185051`–`185054`）。玩家须在交互距离内，生成器须可交互，且玩家须随身携带真实的 `31088`。按该物品提供的 `3366` 使用槽交回 `HandleUseItemOpcode()`，沿用锁 `1718` 的钥匙校验与物品消耗。2026-11-21 抓包结论取代早期的「按通用 `3366` 选错钥匙」假设。
+- 真实包体及源码接入的 7 项静态检查通过。C++ 行为用例未运行，完整构建因本地 WSL I/O 故障中断。修复后待实测 2.5.3 四座逐一关闭、每座只消耗一个核并计数一次、四座全关后进入第三阶段，以及 2.4.3 对照。
+- 法术清单来自本机 2.5.3.42328 客户端。从 CASC 提取 11 张 DB2，按同版本定义解码。`SpellName` 去重后有 28,588 个 ID，其中 274 个未出现在当日本地核心的 `spell_template`，对应 `SpellEffect` 的 368 行。清单基于原始客户端表，运行时热修尚未叠加。`351153` 与 `3366` 同名「打开」，两者的效果类型分别为 `33` 和 `59`。其余差异仍需按具体交互抓包确认。
+- 解码结果和拒绝日志见工作区 `_agent_tmp/npc_immunity_review_20261121/` 下的 `vashj_packet_evidence.json` 和 `vashj_rejection_log_excerpt.txt`。法术清单、效果明细、原始 DB2 及表校验清单见本地 [2.5.3.42328 法术 ID 备份](../../_agent_tmp/253_spell_id_inventory_build_42328.zip)。
+
 ## [机制] 飞行/出租车（taxi）总账 — 2026-09-17 ~ 2026-09-24（本章合并自 6 章：[机制] 客户端 2.5.3：点飞行经常提示"离空运站太远"（ERR_TAXITOOFARAWAY）— 2026-09-17 已修（待推云）、[机制] 飞行路线「会走不同路径」的机制排查 —— 2026-09-23（纯分析，**未改任何东西**）、[机制] 「未知的服务器错误」= `ERR_TAXIUNSPECIFIEDSERVERERROR`：它只在"一个航段都没建成"时发出 —— 2026-09-24（诊断日志已加，**行为未改**）、追加：飞行日志改回**可开关**（2026-09-24 站长：复现穿模时没有弹出日志）、【关键机制】飞行中"客户端上报移动被服务端接受" —— 绕过 DBC 航线的真正入口（2026-09-24 定位）、飞行穿模追查（2026-09-24 夜）：云端日志实测 + 提交考古 + 探针升级）
 
 > **合章说明（2026-10-16）**：本章由 6 个旧章合并；旧结论一律保留，被后续推翻/取代的已就地标注。
