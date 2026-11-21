@@ -15557,19 +15557,20 @@ dps=820.9  casts=34  top=27209:32(暗影箭) 712:1(召唤魅魔) 18788:1(恶魔�
 | 命令 | 语义 |
 |---|---|
 | `.添加 <中文专精>` | 招募。例：`.添加 防战`、`.添加 奶骑`、`.添加 暗牧`、`.添加 熊T` |
+| `.添加 10p` | GM 专用。真人担任第 3 小队的团队队长。按十人测试标准阵容补齐第 1、2 小队，每队五个机器人。 |
 | `.添加`（裸命令） | 打印用法 + **28 个 profile 的完整中文名**（`BotSpecializationHelp()`） |
 | `.添加 状态` | 看当前等待中的招募在准备哪个专精 |
 | `.添加 取消` | 取消；**迟到的登录结果不会再入队** |
 | `.切天赋 <同职业中文专精>` | 对**选中**的本队专用 bot 做完整切换（`PlayerbotMgr.cpp → HandleBotSpecializationCommand()`） |
 
-两个根命令都是 `SEC_PLAYER` 且 `allowConsole=false`；没有 GM 绕过，也没有解禁 `add/alt/self/delete`。
+两个根命令都是 `SEC_PLAYER` 且 `allowConsole=false`。`.添加 10p` 在招募入口和候选登录时另核 `SEC_GAMEMASTER`。普通专精招募沿用现有权限闸门。
 `PlayerbotAIConfig::Initialize()` 只把 `添加,切天赋` 加进**默认**白名单；管理员显式配了 `AiPlayerbot.PlayerCommandWhitelist` 时仍以其为准
 （需把两个键补进显式名单；`mangosd.conf.dist.in` 没有内置此项，默认安装走代码默认值即可用）。
 `hasStringAbbr()` 的 `tolower` 实参转 `unsigned char`（UTF-8 负 char 的 UB），英文缩写/大小写语义不变。
 
 #### 二、谁能招募、选中谁（`BotRecruitment.cpp → RecruitBot()`）
 
-- 发起人：**普通五人队队长**（或单人）；本人存活、脱战、未飞行/传送、不在 BG/arena、无待接受邀请；队伍非团队且**有空位**（`PartyReady()`）。
+- 2026-11-21 起，单人、五人队队长或团队队长可发起招募。本人须存活、脱战、未飞行或传送、身处战场与竞技场之外且无待接受邀请。队伍容量按核心 `Group::IsFull()` 检查。五人小队转团队后，可继续使用普通专精招募。
 - 候选一次 SQL 查完再内存复核：**同职业、同等级、同阵营**；`online=0`；只来自 `sPlayerbotAIConfig.randomBotAccounts`
   （专用随机账号池，并排除发起人自己的账号 ⇒ **不抢玩家小号**）；无 `group_member` 行；不在 `ai_playerbot_random_bots` 的 `add` 轮换池
   （`GetBots()` 的真实口径折进同一条 SQL）；不是任何在线 `Player`、不 pending、不被本进程管理、不被 `RecruitmentState` 预留、
@@ -15596,7 +15597,7 @@ dps=820.9  casts=34  top=27209:32(暗影箭) 712:1(召唤魅魔) 18788:1(恶魔�
 2. 复查 `specQuarantine` 与 `SimScenario` 占用（同 world thread，缓存即权威，覆盖 DB 异步未落窗口）；
 3. `ApplyBotSpecialization()` **完整 helper** 成功；
 4. **重新**核 master（准备期间可能换队/离线）；
-5. 普通 `PlayerbotSecurity` 的 INVITE 门 → 核心 `HandleGroupInviteOpcode()`；核 leader、非 raid、`<5` 人；
+5. 普通 `PlayerbotSecurity` 的 INVITE 门 → 核心 `HandleGroupInviteOpcode()`。核对队长和当前组队类型的空位。
 6. 核心 `HandleGroupAcceptOpcode()`；**accept 之后**才从本次邀请的那个 `Group` 读真实 id（单人队长的组是 accept 里才 `Group::Create()` 的，accept 前恒 0），
    再确认 `bot->GetGroup() == offered == master->GetGroup()`；
 7. **2026-11-11 本地修订（取代旧版仅 `SetMaster()` / `+follow` 的独立初始化）**：普通邀请和专精招募都调用 `PlayerbotAI::InitializeGroupBehavior()`；先绑定实际主人，再重建各引擎默认策略、恢复默认移动、取消 LFG/BG、重置运行状态并继承 AI 队长队形。`ResetStrategies()` 自身已有专精 pin 的 `EnforceBotSpecializationStrategies()`，不会因换主人丢掉已校验的角色。
