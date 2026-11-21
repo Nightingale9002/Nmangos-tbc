@@ -1,0 +1,278 @@
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+using uint8 = uint8_t;
+using uint32 = uint32_t;
+using uint64 = uint64_t;
+using int32 = int32_t;
+@ENUMS@
+
+// Minimal transport stubs. The production target reader/writer below executes
+// against real bytes; new compatibility admission/selection is never mirrored.
+struct ObjectGuid {
+    uint64 value = 0;
+    struct PackedReader { ObjectGuid& guid; };
+    struct PackedWriter { uint64 value; };
+    PackedReader ReadAsPacked() { return {*this}; }
+    PackedWriter WriteAsPacked() const { return {value}; }
+};
+struct ByteBuffer {
+    std::vector<uint8> bytes;
+    size_t pos = 0;
+    template<class T, typename = std::enable_if_t<std::is_arithmetic<T>::value>>
+    ByteBuffer& operator<<(T value) {
+        uint64 raw = 0; std::memcpy(&raw, &value, sizeof(T));
+        for (size_t byte = 0; byte != sizeof(T); ++byte) bytes.push_back(uint8(raw >> (byte * 8)));
+        return *this;
+    }
+    template<class T, typename = std::enable_if_t<std::is_arithmetic<T>::value>>
+    ByteBuffer& operator>>(T& value) {
+        if (pos + sizeof(T) > bytes.size()) throw std::runtime_error("truncated fixture packet");
+        uint64 raw = 0;
+        for (size_t byte = 0; byte != sizeof(T); ++byte) raw |= uint64(bytes[pos++]) << (byte * 8);
+        std::memcpy(&value, &raw, sizeof(T)); return *this;
+    }
+    ByteBuffer& operator<<(ObjectGuid guid) { return *this << guid.value; }
+    ByteBuffer& operator<<(ObjectGuid::PackedWriter guid) {
+        uint8 mask = 0;
+        for (uint8 byte = 0; byte != 8; ++byte) if (uint8(guid.value >> (byte * 8))) mask |= uint8(1 << byte);
+        *this << mask;
+        for (uint8 byte = 0; byte != 8; ++byte) if (mask & (1 << byte)) *this << uint8(guid.value >> (byte * 8));
+        return *this;
+    }
+    ByteBuffer& operator>>(ObjectGuid::PackedReader guid) {
+        uint8 mask; *this >> mask; guid.guid.value = 0;
+        for (uint8 byte = 0; byte != 8; ++byte) if (mask & (1 << byte)) {
+            uint8 value; *this >> value; guid.guid.value |= uint64(value) << (byte * 8);
+        }
+        return *this;
+    }
+    ByteBuffer& operator<<(std::string const& value) {
+        bytes.insert(bytes.end(), value.begin(), value.end()); bytes.push_back(0); return *this;
+    }
+    ByteBuffer& operator>>(std::string& value) {
+        value.clear(); uint8 byte;
+        do { *this >> byte; if (byte) value += char(byte); } while (byte);
+        return *this;
+    }
+    size_t rpos() const { return pos; }
+    size_t size() const { return bytes.size(); }
+};
+struct WorldPacket : ByteBuffer {
+    uint32 opcode;
+    explicit WorldPacket(uint32 opcode, size_t = 0) : opcode(opcode) {}
+};
+struct ByteBufferException : std::runtime_error {
+    ByteBufferException(bool, size_t, size_t, size_t) : std::runtime_error("invalid fixture coordinate") {}
+};
+namespace MaNGOS { bool IsValidMapCoord(float, float, float) { return true; } }
+struct Position { float x = 0.f, y = 0.f, z = 0.f; };
+struct Player;
+struct WorldObject {
+    ObjectGuid guid;
+    ObjectGuid::PackedWriter GetPackGUID() const { return guid.WriteAsPacked(); }
+};
+struct Unit : WorldObject { TypeID GetTypeId() const { return TYPEID_PLAYER; } };
+struct ItemPrototype {
+    struct ItemSpell { int32 SpellId = 0; uint32 SpellTrigger = ITEM_SPELLTRIGGER_ON_USE; };
+    ItemSpell Spells[MAX_ITEM_PROTO_SPELLS];
+};
+struct Item : WorldObject {
+    uint32 entry = 31088;
+    uint8 bag = 22, slot = 7;
+    ItemPrototype proto;
+    ItemPrototype const* GetProto() const { return &proto; }
+    uint8 GetBagSlot() const { return bag; }
+    uint8 GetSlot() const { return slot; }
+    ObjectGuid GetObjectGuid() const { return guid; }
+};
+struct GameObjectFieldsToken {};
+constexpr GameObjectFieldsToken GAMEOBJECT_FLAGS;
+struct GameObject : WorldObject {
+    uint32 entry = 185051, map = 548, flags = 0;
+    bool spawned = true, usable = true, inRange = true;
+    uint32 GetEntry() const { return entry; }
+    uint32 GetMapId() const { return map; }
+    bool IsSpawned() const { return spawned; }
+    bool HasFlag(GameObjectFieldsToken, uint32 flag) const { return flags & flag; }
+    bool CanUseNow(Player*) const { return usable; }
+    bool IsAtInteractDistance(Player*) const { return inRange; }
+};
+struct Player : Unit {
+    bool self = true, teleport = false;
+    Item* core = nullptr;
+    std::map<uint64, GameObject*> objects;
+    bool IsSelfMover() const { return self; }
+    bool IsBeingTeleported() const { return teleport; }
+    Item* GetItemByEntry(uint32 entry) const { return core && core->entry == entry ? core : nullptr; }
+};
+struct SpellCastTargets;
+struct SpellCastTargetsReader { SpellCastTargets& targets; Unit* caster; };
+struct SpellCastTargets {
+    uint32 m_targetMask = 0;
+    Unit* m_unitTarget = nullptr;
+    GameObject* m_GOTarget = nullptr;
+    Item* m_itemTarget = nullptr;
+    ObjectGuid m_unitTargetGUID, m_GOTargetGUID, m_CorpseTargetGUID, m_itemTargetGUID;
+    Position m_srcPos, m_destPos;
+    std::string m_strTarget;
+    GameObject* getGOTarget() const { return m_GOTarget; }
+    SpellCastTargetsReader ReadForCaster(Unit* caster) { return {*this, caster}; }
+    void Update(Unit* caster) {
+        Player* player = static_cast<Player*>(caster);
+        auto found = player->objects.find(m_GOTargetGUID.value);
+        m_GOTarget = found == player->objects.end() ? nullptr : found->second;
+    }
+    void read(ByteBuffer&, Unit*);
+    void write(ByteBuffer&) const;
+};
+ByteBuffer& operator>>(ByteBuffer& data, SpellCastTargetsReader reader) {
+    reader.targets.read(data, reader.caster); return data;
+}
+@TARGET_IO@
+@HELPER@
+
+struct SpellEntry { uint32 Id; };
+struct SpellTemplate {
+    std::vector<uint32> lookups;
+    SpellEntry opening{3366};
+    template<class T> T const* LookupEntry(uint32 id) {
+        lookups.push_back(id); return id == 3366 ? &opening : nullptr;
+    }
+} sSpellTemplate;
+struct Spell {
+    static std::vector<SpellCastResult> results;
+    static void SendCastResult(Player*, SpellEntry const* spell, uint8, SpellCastResult result) {
+        if (spell->Id != 3366) throw std::runtime_error("wrong rejection spell");
+        results.push_back(result);
+    }
+};
+std::vector<SpellCastResult> Spell::results;
+struct WorldSession {
+    Player* _player;
+    unsigned uses = 0;
+    uint32 usedOpcode = 0;
+    std::vector<uint8> usedBytes;
+    explicit WorldSession(Player* player) : _player(player) {}
+    // Delegation observer; existing handler internals are deliberately outside
+    // this fixture. They keep production item checks and consumption behavior.
+    void HandleUseItemOpcode(WorldPacket& packet) {
+        ++uses; usedOpcode = packet.opcode; usedBytes = packet.bytes;
+    }
+    void HandleCastSpellOpcode(WorldPacket& recvPacket) {
+@PACKET_HEADER@
+@BRANCH@
+        SpellEntry const* spellInfo = sSpellTemplate.LookupEntry<SpellEntry>(spellId);
+        (void)spellInfo;
+    }
+};
+
+std::vector<uint8> const observed = {@OBSERVED@};
+constexpr uint64 observedGuid = 0xf11002d2db539e5aULL;
+unsigned checks = 0;
+void Check(bool condition, char const* message) {
+    ++checks; if (!condition) throw std::runtime_error(message);
+}
+WorldPacket Request(std::vector<uint8> bytes) {
+    WorldPacket packet(CMSG_CAST_SPELL); packet.bytes = std::move(bytes); return packet;
+}
+WorldPacket Variant(uint32 entry, uint32 spell = 351153) {
+    WorldPacket packet(CMSG_CAST_SPELL);
+    uint64 guid = (observedGuid & ~(uint64(0xffffff) << 24)) | (uint64(entry) << 24);
+    packet << spell << uint8(1) << uint32(TARGET_FLAG_GAMEOBJECT) << ObjectGuid{guid}.WriteAsPacked();
+    return packet;
+}
+struct Scenario {
+    Item core;
+    Player player;
+    GameObject go;
+    explicit Scenario(uint32 entry = 185051) {
+        core.guid.value = 0x40000000a1b2c3d4ULL; // Synthetic item identity.
+        core.proto.Spells[0] = {3366, ITEM_SPELLTRIGGER_ON_EQUIP};
+        core.proto.Spells[3] = {3366, ITEM_SPELLTRIGGER_ON_USE};
+        player.core = &core;
+        go.entry = entry;
+        go.guid.value = (observedGuid & ~(uint64(0xffffff) << 24)) | (uint64(entry) << 24);
+        player.objects[go.guid.value] = &go;
+    }
+};
+void ResetObservers() { sSpellTemplate.lookups.clear(); Spell::results.clear(); }
+std::vector<uint8> ExpectedUse(Scenario const& s, WorldPacket const& request, uint8 index) {
+    WorldPacket expected(CMSG_USE_ITEM);
+    expected << s.core.bag << s.core.slot << index << uint8(1) << s.core.guid;
+    expected.bytes.insert(expected.bytes.end(), request.bytes.begin() + 5, request.bytes.end());
+    return expected.bytes;
+}
+void RunChecks() {
+    Check(Variant(185051).bytes == observed, "observed 18-byte request is the actual regression input");
+    for (uint32 entry = 185051; entry <= 185054; ++entry) {
+        Scenario s(entry); ResetObservers();
+        WorldPacket request = entry == 185051 ? Request(observed) : Variant(entry);
+        WorldSession session(&s.player); session.HandleCastSpellOpcode(request);
+        Check(session.uses == 1 && session.usedOpcode == CMSG_USE_ITEM, "all four generators delegate to legacy item use");
+        Check(session.usedBytes == ExpectedUse(s, request, 3), "legacy bytes contain actual item bag/slot/index/count/full GUID and original target");
+        Check(sSpellTemplate.lookups.empty() && Spell::results.empty(), "351153 never reaches ordinary spell lookup on success");
+    }
+    for (unsigned failure = 0; failure != 11; ++failure) {
+        Scenario s; ResetObservers(); WorldPacket request = Request(observed);
+        SpellCastResult expected = SPELL_FAILED_BAD_TARGETS;
+        switch (failure) {
+            case 0: s.player.core = nullptr; expected = SPELL_FAILED_ITEM_GONE; break;
+            case 1: s.go.entry = 185050; break;
+            case 2: s.go.flags = GO_FLAG_NO_INTERACT; break;
+            case 3: s.go.inRange = false; expected = SPELL_FAILED_OUT_OF_RANGE; break;
+            case 4: s.player.self = false; break;
+            case 5: s.player.teleport = true; break;
+            case 6: s.go.map = 1; break;
+            case 7: s.go.spawned = false; break;
+            case 8: s.go.usable = false; break;
+            case 9: s.go.flags = GO_FLAG_IN_USE; expected = SPELL_FAILED_CHEST_IN_USE; break;
+            case 10: s.player.objects.clear(); break;
+        }
+        WorldSession session(&s.player); session.HandleCastSpellOpcode(request);
+        Check(session.uses == 0 && Spell::results == std::vector<SpellCastResult>{expected},
+              "invalid state cannot bypass legacy admission/delegate item use");
+        Check(sSpellTemplate.lookups == std::vector<uint32>{3366}, "failed compatibility request reports legacy spell and never looks up 351153");
+    }
+    {
+        Scenario s; ResetObservers();
+        // Exercise helper with the parsed-target API to avoid inventing missing
+        // coordinate payload for this intentionally unsupported mixed mask.
+        SpellCastTargets targets; targets.m_targetMask = TARGET_FLAG_GAMEOBJECT | TARGET_FLAG_SOURCE_LOCATION;
+        targets.m_GOTarget = &s.go; WorldPacket use(CMSG_USE_ITEM);
+        Check(BuildVashjGeneratorUseItemPacket(&s.player, targets, 1, use) == SPELL_FAILED_BAD_TARGETS
+              && use.bytes.empty(), "mixed target masks do not enter compatibility path");
+    }
+    {
+        Scenario s; s.core.bag = INVENTORY_SLOT_BAG_0; s.core.slot = 31;
+        s.core.proto.Spells[3].SpellId = 12345;
+        s.core.proto.Spells[1] = {3366, ITEM_SPELLTRIGGER_ON_USE};
+        ResetObservers(); WorldPacket request = Request(observed);
+        WorldSession session(&s.player); session.HandleCastSpellOpcode(request);
+        Check(session.uses == 1 && session.usedBytes == ExpectedUse(s, request, 1), "item location and prototype index are not hardcoded");
+        s.core.proto.Spells[1].SpellTrigger = ITEM_SPELLTRIGGER_ON_EQUIP;
+        ResetObservers(); WorldSession noUse(&s.player); request = Request(observed); noUse.HandleCastSpellOpcode(request);
+        Check(noUse.uses == 0 && Spell::results == std::vector<SpellCastResult>{SPELL_FAILED_BAD_TARGETS},
+              "core must actually provide on-use 3366");
+    }
+    {
+        Scenario s; ResetObservers(); WorldPacket request = Variant(185051, 3366);
+        auto original = request.bytes; WorldSession session(&s.player); session.HandleCastSpellOpcode(request);
+        Check(session.uses == 0 && sSpellTemplate.lookups == std::vector<uint32>{3366}
+              && request.bytes == original && request.rpos() == 5, "ordinary 243 spell request stays on original lookup path");
+    }
+}
+int main() {
+    try {
+        RunChecks();
+        std::cout << "VashjGenerator: " << checks << " production checks passed\n";
+    } catch (std::exception const& error) {
+        std::cerr << "VashjGenerator failed check " << checks << ": " << error.what() << '\n'; return 1;
+    }
+}

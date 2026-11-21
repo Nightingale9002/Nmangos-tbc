@@ -30,6 +30,41 @@
 #include "Spells/SpellAuras.h"
 #include "Loot/LootMgr.h"
 
+static SpellCastResult BuildVashjGeneratorUseItemPacket(Player* player, SpellCastTargets const& targets, uint8 castCount, WorldPacket& useItemPacket)
+{
+    if (!player->IsSelfMover() || player->IsBeingTeleported() || targets.m_targetMask != TARGET_FLAG_GAMEOBJECT)
+        return SPELL_FAILED_BAD_TARGETS;
+
+    GameObject* go = targets.getGOTarget();
+    if (!go || go->GetMapId() != 548 || go->GetEntry() < 185051 || go->GetEntry() > 185054 || !go->IsSpawned())
+        return SPELL_FAILED_BAD_TARGETS;
+
+    // Vashj enables these generators at phase two and disables each one after use.
+    if (go->HasFlag(GAMEOBJECT_FLAGS, GO_FLAG_NO_INTERACT) || !go->CanUseNow(player))
+        return SPELL_FAILED_BAD_TARGETS;
+    if (go->HasFlag(GAMEOBJECT_FLAGS, GO_FLAG_IN_USE))
+        return SPELL_FAILED_CHEST_IN_USE;
+    if (!go->IsAtInteractDistance(player))
+        return SPELL_FAILED_OUT_OF_RANGE;
+
+    Item* core = player->GetItemByEntry(31088);
+    if (!core)
+        return SPELL_FAILED_ITEM_GONE;
+
+    ItemPrototype const* proto = core->GetProto();
+    for (uint8 index = 0; index < MAX_ITEM_PROTO_SPELLS; ++index)
+    {
+        if (proto->Spells[index].SpellId != 3366 || proto->Spells[index].SpellTrigger != ITEM_SPELLTRIGGER_ON_USE)
+            continue;
+
+        useItemPacket << core->GetBagSlot() << core->GetSlot() << index << castCount << core->GetObjectGuid();
+        targets.write(useItemPacket);
+        return SPELL_CAST_OK;
+    }
+
+    return SPELL_FAILED_BAD_TARGETS;
+}
+
 void WorldSession::HandleUseItemOpcode(WorldPacket& recvPacket)
 {
     uint8 bagIndex, slot;
@@ -344,6 +379,21 @@ void WorldSession::HandleCastSpellOpcode(WorldPacket& recvPacket)
 
     DEBUG_LOG("WORLD: CMSG_CAST_SPELL, spellId - %u, cast_count: %u data length = " SIZEFMTD,
               spellId, cast_count, recvPacket.size());
+
+    // The captured 2.5.3 generator click requests this client-only spell with a
+    // normal GO target. Reuse the legacy core item-use path, including its checks.
+    if (spellId == 351153)
+    {
+        SpellCastTargets targets;
+        recvPacket >> targets.ReadForCaster(_player);
+        WorldPacket useItemPacket(CMSG_USE_ITEM, 32);
+        SpellCastResult result = BuildVashjGeneratorUseItemPacket(_player, targets, cast_count, useItemPacket);
+        if (result == SPELL_CAST_OK)
+            HandleUseItemOpcode(useItemPacket);
+        else if (SpellEntry const* opening = sSpellTemplate.LookupEntry<SpellEntry>(3366))
+            Spell::SendCastResult(_player, opening, cast_count, result);
+        return;
+    }
 
     SpellEntry const* spellInfo = sSpellTemplate.LookupEntry<SpellEntry>(spellId);
     if (!spellInfo)
