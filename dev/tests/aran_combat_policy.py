@@ -73,7 +73,7 @@ source = r'''
 using uint8 = uint8_t;
 using uint32 = uint32_t;
 using uint64 = uint64_t;
-struct ObjectGuid {
+struct ObjectGuid { void Clear() { *this = ObjectGuid(); }
     uint32 value = 0;
     ObjectGuid() = default;
     ObjectGuid(uint32 value) : value(value) {}
@@ -393,7 +393,7 @@ namespace ai { namespace encounterposition { namespace mechanics {
     using ::mechanics::MeleeGroundSlot;
     using ::mechanics::MoveToPoint;
 } } }
-struct BotMem { int spec=0;uint32 lastDecisionMs=100;ObjectGuid aranFocus; };
+struct BotMem { int spec=0;uint32 lastDecisionMs=100;ObjectGuid encounterFocus; };
 bool IsMeleeSpec(int spec) { return spec==1; }
 @FOCUS@
 @COLLECT_AOE@
@@ -498,8 +498,8 @@ void testFocus() {
     { Fixture f;check(f.focus(),"encounter focus handled");check(f.bot.victim==&f.water,"in-range water selected");
       check(!f.bot.lastMelee,"ranged attack stays ranged");
       check(f.ai.context.targets["current target"]==f.water.guid && f.ai.context.targets["attack target"]==f.water.guid,"AI target bookkeeping");
-      f.water.x=31;check(f.focus(),"old water range rechecked");check(f.bot.victim==&f.boss,"old out-of-range water falls back to boss");
-      f.water.x=25;f.focus();f.water.los=false;f.focus();check(f.bot.victim==&f.boss,"old water LOS rechecked"); }
+      f.water.x=31;check(f.focus(),"old water range rechecked");check(f.bot.victim==&f.water,"last eligible water remains selected for movement");
+      f.water.x=25;f.focus();f.water.los=false;f.focus();check(f.bot.victim==&f.water,"last eligible water stays selected across LOS loss"); }
     // Both actors can initially reach two adds. Long-range actor's cache must
     // not make the short-range actor inherit a farther selection on next tick.
     { Fixture f;f.water.x=35;f.water.anchorDistance=1;f.alternate.allowed=true;f.alternate.x=20;f.alternate.anchorDistance=2;
@@ -507,6 +507,11 @@ void testFocus() {
       f.focus();check(f.bot.victim==&f.alternate,"short-range actor selects its reachable water");
       f.focus();check(f.bot.victim==&f.alternate,"short-range cache stable");
       TryEncounterAddFocus(&f.peerAI,&f.peerMemory);check(f.peer.victim==&f.water,"per-actor caches remain independent"); }
+    { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.map.policyBoss=nullptr;
+      f.bot.manual=&f.boss;f.water.x=35;
+      check(f.focus(),"Illhoof chain claims the target");check(f.bot.victim==&f.water,"chain preempts boss mark even outside range");
+      f.water.alive=false;
+      check(!f.focus() && f.memory.encounterFocus == ObjectGuid(),"dead chain releases encounter focus"); }
     { Fixture f;f.water.x=90;f.memory.spec=1;f.bot.role=1;f.focus();
       check(f.bot.victim==&f.water && f.bot.lastMelee,"melee selects distant water for melee chase"); }
     for (bool safe : {false,true}) { Fixture f;f.memory.spec=1;f.bot.role=1;
@@ -521,15 +526,16 @@ void testFocus() {
       if(reason==0)f.water.allowed=false;if(reason==1)f.water.immune=true;if(reason==2)f.water.attackable=false;
       if(reason==3)f.water.entry=999;if(reason==4)f.water.urgent=false;
       f.focus();check(f.bot.victim==&f.boss,"target admission and priority preserved"); }
-    { Fixture f;f.water.los=false;f.focus();check(f.bot.victim==&f.boss,"LOS required for a fresh water selection"); }
+    { Fixture f;f.water.los=false;f.alternate.allowed=true;f.alternate.x=20;f.focus();check(f.bot.victim==&f.alternate,"in-LOS water has priority"); }
     { Fixture f;f.water.x=35;f.bot.rangeMod=6;f.focus();check(f.bot.victim==&f.water,"spell range talent modifier applied"); }
     { Fixture f;Item weapon;weapon.proto.RangedModRange=150;f.bot.weapon=&weapon;
       sServerFacade.spells[101].attributes=SPELL_ATTR_USES_RANGED_SLOT;f.water.x=44;f.focus();
       check(f.bot.victim==&f.water,"ranged weapon range modifier applied"); }
-    { Fixture f;sServerFacade.ranges[101]={8,30,0};f.water.x=7;f.focus();check(f.bot.victim==&f.boss,"ranged minimum range respected"); }
+    { Fixture f;sServerFacade.ranges[101]={8,30,0};f.water.x=7;f.alternate.allowed=true;f.alternate.x=20;f.focus();check(f.bot.victim==&f.alternate,"ranged minimum range respected"); }
     for (float range : {20,30,40}) for (float distance : {19.9f,20.f,20.1f,29.9f,30.f,30.1f,39.9f,40.f,40.1f}) {
-      Fixture f;sServerFacade.ranges[101].maxRange=range;f.water.x=distance;f.focus();
-      check(f.bot.victim==(distance<=range ? static_cast<Unit*>(&f.water) : &f.boss),"per-spell range boundary"); }
+      Fixture f;sServerFacade.ranges[101].maxRange=range;f.water.x=distance;f.water.anchorDistance=1;
+      f.alternate.allowed=true;f.alternate.x=20;f.alternate.anchorDistance=2;f.focus();
+      check(f.bot.victim==(distance<=range ? static_cast<Unit*>(&f.water) : &f.alternate),"per-spell range boundary"); }
     for (int reason=0;reason<9;++reason) { Fixture f;
       if(reason==0)f.bot.known[101].state=PLAYERSPELL_REMOVED;
       if(reason==1)f.bot.known[101].disabled=true;
@@ -540,7 +546,7 @@ void testFocus() {
       if(reason==6)sServerFacade.ranges[101].Flags=SPELL_RANGE_FLAG_MELEE;
       if(reason==7)sServerFacade.ranges.erase(101);
       if(reason==8)sServerFacade.spells.erase(101);
-      f.focus();check(f.bot.victim==&f.boss,"unavailable/non-offensive range cannot admit water"); }
+      f.focus();check(f.bot.victim==&f.water,"last eligible water remains the movement target without a ready range"); }
     { Fixture f;sServerFacade.spells[101].direct=false;sServerFacade.spells[101].periodic=true;
       f.focus();check(f.bot.victim==&f.water,"periodic damage spell range accepted"); }
     { Fixture f;SpellEntry offensive{200,0};SpellEntry helpful{201,0};helpful.positive=true;
@@ -576,7 +582,7 @@ void testMeleeGround() {
     f.map.routeMode=0;ground.radius=100;
     check(plan() && affected,"Blizzard covering all melee points returns hold");
     close(slot.x,f.bot.x,"no-safe ground fallback holds inside melee");
-    f.focus();check(f.bot.victim==&f.boss,"no-safe physical plan falls back to boss attack");
+    f.focus();check(f.bot.victim==&f.boss,"affected melee holds at boss when the ground route is unsafe");
     f.bot.x=6;check(!plan() && affected,"affected actor outside melee receives no outbound slot");
     ground.radius=1;f.bot.x=2;
     for(int invalid : {0,1,2,3,4,5,6}) {
