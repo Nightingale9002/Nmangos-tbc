@@ -20,6 +20,7 @@
 #include <string>
 #include <sstream>
 #include "VMapManager2.h"
+#include "CapsuleSweep.h"
 #include "MapTree.h"
 #include "ModelInstance.h"
 #include "WorldModel.h"
@@ -298,6 +299,27 @@ namespace VMAP
     get the hit position and return true if we hit something
     otherwise the result pos will be the dest pos
     */
+    void VMapManager2::sweepCapsule(uint32 mapId, CapsuleSweep const& sweep, float& fraction)
+    {
+        if (!isLineOfSightCalcEnabled())
+            return;
+
+        Vector3 const& start = sweep.lowerCenter;
+        Vector3 const end = start + sweep.displacement;
+        EnsureMapLoaded(mapId, start.x, start.y, end.x, end.y);
+        auto const tree = GetMapTree(mapId);
+        if (tree == iInstanceMapTrees.end())
+            return;
+
+        auto toInternal = [this](Vector3 const& point)
+        {
+            return convertPositionToInternalRep(point.x, point.y, point.z);
+        };
+        CapsuleSweep const internal{toInternal(start), toInternal(sweep.upperCenter),
+            {-sweep.displacement.x, -sweep.displacement.y, sweep.displacement.z}, sweep.radius};
+        tree->second->sweepCapsule(internal, fraction);
+    }
+
     bool VMapManager2::getObjectHitPos(unsigned int mapId, float x1, float y1, float z1, float x2, float y2, float z2, float& rx, float& ry, float& rz, float pModifyDist)
     {
         bool result = false;

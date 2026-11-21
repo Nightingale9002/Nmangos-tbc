@@ -245,6 +245,17 @@ class RegularGrid2D
                 node->intersectPoint(point, intersectCallback);
         }
 
+        template<class Callback>
+        void intersectBox(AABox const& box, Callback&& visit)
+        {
+            Cell const low = Cell::ComputeCell(box.low().x, box.low().y);
+            Cell const high = Cell::ComputeCell(box.high().x, box.high().y);
+            for (int x = std::max(0, low.x); x <= std::min<int>(high.x, CELL_NUMBER - 1); ++x)
+                for (int y = std::max(0, low.y); y <= std::min<int>(high.y, CELL_NUMBER - 1); ++y)
+                    if (Node* node = nodes[x][y])
+                        node->intersectBox(box, visit);
+        }
+
         // Optimized verson of intersectRay function for rays with vertical directions
         template<typename RayCallback>
         void intersectZAllignedRay(const Ray& ray, RayCallback& intersectCallback, float& max_dist)

@@ -112,4 +112,15 @@ class BIHWrap
             MDLCallback<IsectCallback> temp_cb(intersectCallback, m_objects.getCArray(), m_objects.size());
             m_tree.intersectPoint(p, temp_cb);
         }
+
+        template<class Callback>
+        void intersectBox(AABox const& box, Callback& visit)
+        {
+            balance();
+            m_tree.intersectBox(box, [&](uint32 index)
+            {
+                if (auto const* object = m_objects[index])
+                    visit(*object);
+            });
+        }
 };

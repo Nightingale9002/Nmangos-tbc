@@ -48,6 +48,7 @@
 #include "Movement/MoveSplineInit.h"
 #include "Movement/BotGroundMovement.h"
 #include "Movement/BotKnockbackCollision.h"
+#include "vmap/CapsuleSweep.h"
 #include "Movement/MoveSpline.h"
 #include "Entities/CreatureLinkingMgr.h"
 #include "Tools/Formulas.h"
@@ -11823,19 +11824,32 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             float const vz  = std::max(0.1f, verticalSpeed);
             float const vxy = std::max(0.1f, horizontalSpeed);
             Map* const map = GetMap();
+            uint32 const displayId = GetMountID() ? GetMountID() : GetDisplayId();
+            auto const* display = sCreatureDisplayInfoStore.LookupEntry(displayId);
+            auto const* model = display ? sCreatureModelDataStore.LookupEntry(display->ModelId) : nullptr;
+            float const scale = model ? GetObjectScale() * model->Scale * display->scale : 1.f;
+            float const height = model && model->CollisionHeight > 0.f && !GetMountID()
+                ? scale * model->CollisionHeight : GetCollisionHeight();
+            float const width = model && model->CollisionWidth > 0.f ? scale * model->CollisionWidth : DEFAULT_COLLISION_WIDTH;
+            float const radius = 0.5f * std::min(width, height);
+            auto const sweep = [map, height, radius](Movement::KnockbackLanding const& from, Movement::KnockbackLanding const& to)
+            {
+                return map->SweepCapsule({{from.x, from.y, from.z + radius},
+                    {from.x, from.y, from.z + height - radius}, {to.x - from.x, to.y - from.y, to.z - from.z}, radius});
+            };
             Movement::KnockbackLanding const landing = Movement::TraceKnockbackLanding(
-                GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, GetCollisionHeight(),
-                [&](float x, float y, float z, float& endX, float& endY, float& endZ)
-                { return map->GetHitPosition(x, y, z, endX, endY, endZ, -0.1f); });
+                GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, sweep);
             float const terrainZ = map->GetTerrain()->GetHeightStatic(landing.x, landing.y, landing.z, false);
-            auto const floor = Movement::FindKnockbackSupport(landing, terrainZ, GetCollisionHeight(),
+            auto floor = Movement::FindKnockbackSupport(landing, terrainZ, height,
                 [map](float x, float y, float z, float& endX, float& endY, float& endZ)
                 { return map->GetHitPosition(x, y, z, endX, endY, endZ, 0.0f); });
+            if (floor && *floor > landing.z && sweep(landing, {landing.x, landing.y, *floor, false}) < 1.f)
+                floor.reset();
             float const targetZ = floor.value_or(landing.z);
             float const maxH = vz * vz / (2.0f * GRAVITY);
-            sLog.outError("[BOT-KNOCKBACK] %s from(%.3f,%.3f,%.3f) -> (%.3f,%.3f,%.3f) v=(%.1f,%.1f) maxH=%.1f blocked=%u traceZ=%.3f supported=%u",
+            sLog.outError("[BOT-KNOCKBACK] %s from(%.3f,%.3f,%.3f) -> (%.3f,%.3f,%.3f) v=(%.1f,%.1f) maxH=%.1f blocked=%u traceZ=%.3f supported=%u capsule=(%.3f,%.3f)",
                           botPlayer->GetGuidStr().c_str(), GetPositionX(), GetPositionY(), GetPositionZ(),
-                          landing.x, landing.y, targetZ, vxy, vz, maxH, uint32(landing.blocked), landing.z, uint32(floor.has_value()));
+                          landing.x, landing.y, targetZ, vxy, vz, maxH, uint32(landing.blocked), landing.z, uint32(floor.has_value()), radius, height);
             // An unsupported endpoint starts native falling when the air move ends.
             botPlayer->GetMotionMaster()->MoveJump(landing.x, landing.y, targetZ, vxy, maxH, EVENT_JUMP, floor.has_value());
             return;

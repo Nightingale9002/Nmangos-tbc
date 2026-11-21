@@ -36,6 +36,7 @@
 #include "MapRefManager.h"
 #include "Server/DBCEnums.h"
 #include "VMapFactory.h"
+#include "vmap/CapsuleSweep.h"
 #include "MotionGenerators/MoveMap.h"
 #include "Chat/Chat.h"
 #include "Weather/Weather.h"
@@ -3222,6 +3223,14 @@ bool Map::IsInLineOfSight(float srcX, float srcY, float srcZ, float destX, float
 {
     return VMAP::VMapFactory::createOrGetVMapManager()->isInLineOfSight(GetId(), srcX, srcY, srcZ, destX, destY, destZ, ignoreM2Model)
            && m_dyn_tree.isInLineOfSight(srcX, srcY, srcZ, destX, destY, destZ, ignoreM2Model);
+}
+
+float Map::SweepCapsule(VMAP::CapsuleSweep const& sweep) const
+{
+    float fraction = 1.f;
+    VMAP::VMapFactory::createOrGetVMapManager()->sweepCapsule(GetId(), sweep, fraction);
+    m_dyn_tree.sweepCapsule(sweep, fraction);
+    return fraction;
 }
 
 /**

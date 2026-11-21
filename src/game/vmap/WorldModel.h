@@ -33,6 +33,8 @@ namespace VMAP
     struct GroupLocationInfo;
     struct LocationInfo;
 
+    struct CapsuleSweep;
+
     class MeshTriangle
     {
         public:
@@ -87,6 +89,7 @@ namespace VMAP
             void setMeshData(std::vector<Vector3>& vert, std::vector<MeshTriangle>& tri);
             void setLiquidData(WmoLiquid*& liquid) { iLiquid = liquid; liquid = nullptr; }
             bool IntersectRay(const G3D::Ray& ray, float& distance, bool stopAtFirstHit, bool ignoreM2Model = false, bool frontFacesOnly = false) const;
+            void SweepCapsule(CapsuleSweep const& sweep, float& fraction) const;
             bool IsInsideObject(const Vector3& pos, const Vector3& down, float& z_dist) const;
             bool GetLiquidLevel(const Vector3& pos, float& liqHeight) const;
             uint32 GetLiquidType() const;
@@ -119,6 +122,7 @@ namespace VMAP
             void setGroupModels(std::vector<GroupModel>& models);
             void setRootWmoID(uint32 id) { RootWMOID = id; }
             bool IntersectRay(const G3D::Ray& ray, float& distance, bool stopAtFirstHit, bool ignoreM2Model = false, bool frontFacesOnly = false) const;
+            void SweepCapsule(CapsuleSweep const& sweep, float& fraction) const;
             bool IntersectPoint(const G3D::Vector3& p, const G3D::Vector3& down, float& dist, AreaInfo& info) const;
             bool GetLocationInfo(const G3D::Vector3& p, const G3D::Vector3& down, float& dist, GroupLocationInfo& info) const;
             bool writeFile(const std::string& filename);

@@ -31,6 +31,8 @@ This is the minimum interface to the VMapMamager.
 
 namespace VMAP
 {
+    struct CapsuleSweep;
+
     enum VMAPLoadResult
     {
         VMAP_LOAD_RESULT_ERROR,
@@ -68,6 +70,7 @@ namespace VMAP
             test if we hit an object. return true if we hit one. rx,ry,rz will hold the hit position or the dest position, if no intersection was found
             return a position, that is pReduceDist closer to the origin
             */
+            virtual void sweepCapsule(uint32 mapId, CapsuleSweep const& sweep, float& fraction) = 0;
             virtual bool getObjectHitPos(unsigned int pMapId, float x1, float y1, float z1, float x2, float y2, float z2, float& rx, float& ry, float& rz, float pModifyDist) = 0;
             /**
             send debug commands

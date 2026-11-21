@@ -17,6 +17,7 @@
  */
 
 #include "ModelInstance.h"
+#include "CapsuleSweep.h"
 #include "WorldModel.h"
 #include "MapTree.h"
 #include "VMapDefinitions.h"
@@ -60,6 +61,12 @@ namespace VMAP
             pMaxDist = distance;
         }
         return hit;
+    }
+
+    void ModelInstance::sweepCapsule(CapsuleSweep const& sweep, float& fraction) const
+    {
+        if (iModel && iBound.intersects(sweep.Bounds(fraction)))
+            iModel->SweepCapsule(sweep.ToLocal(iPos, iInvRot, iInvScale), fraction);
     }
 
     void ModelInstance::intersectPoint(const G3D::Vector3& p, AreaInfo& info) const

@@ -17,6 +17,7 @@
  */
 
 #include "MapTree.h"
+#include "CapsuleSweep.h"
 #include "ModelInstance.h"
 #include "VMapManager2.h"
 #include "VMapDefinitions.h"
@@ -169,6 +170,14 @@ namespace VMAP
     When moving from pos1 to pos2 check if we hit an object. Return true and the position if we hit one
     Return the hit pos or the original dest pos
     */
+
+    void StaticMapTree::sweepCapsule(CapsuleSweep const& sweep, float& fraction) const
+    {
+        iTree.intersectBox(sweep.Bounds(fraction), [&](uint32 index)
+        {
+            iTreeValues[index].sweepCapsule(sweep, fraction);
+        });
+    }
 
     bool StaticMapTree::getObjectHitPos(const Vector3& pPos1, const Vector3& pPos2, Vector3& pResultHitPos, float pModifyDist) const
     {

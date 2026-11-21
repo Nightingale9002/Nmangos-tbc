@@ -24,6 +24,7 @@
 #include "Entities/GameObject.h"
 #include "World/World.h"
 #include "GameObjectModel.h"
+#include "CapsuleSweep.h"
 #include "Server/DBCStores.h"
 #include "ModelInstance.h"
 
@@ -139,6 +140,12 @@ GameObjectModel* GameObjectModel::construct(const GameObject* const pGo)
     }
 
     return mdl;
+}
+
+void GameObjectModel::sweepCapsule(VMAP::CapsuleSweep const& sweep, float& fraction) const
+{
+    if (collision_enabled && iBound.intersects(sweep.Bounds(fraction)))
+        iModel->SweepCapsule(sweep.ToLocal(iPos, iInvRot, iInvScale), fraction);
 }
 
 bool GameObjectModel::intersectRay(const G3D::Ray& ray, float& MaxDist, bool StopAtFirstHit, bool ignoreM2Model) const

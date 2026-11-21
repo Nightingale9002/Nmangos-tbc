@@ -31,6 +31,7 @@
 namespace VMAP
 {
     class WorldModel;
+    struct CapsuleSweep;
 }
 
 
@@ -61,6 +62,7 @@ class GameObjectModel
         void disable() { collision_enabled = false;}
         void enable(bool enabled) { collision_enabled = enabled;}
 
+        void sweepCapsule(VMAP::CapsuleSweep const& sweep, float& fraction) const;
         bool intersectRay(const G3D::Ray& ray, float& MaxDist, bool StopAtFirstHit, bool ignoreM2Model) const;
 
         static GameObjectModel* construct(const GameObject* const pGo);

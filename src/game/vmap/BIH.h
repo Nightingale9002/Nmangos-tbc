@@ -339,6 +339,44 @@ class BIH
             }
         }
 
+        template<class Callback>
+        void intersectBox(AABox const& box, Callback&& visit) const
+        {
+            if (objects.empty() || !bounds.intersects(box))
+                return;
+
+            int stack[MAX_STACK_SIZE];
+            int pending = 0;
+            stack[pending++] = 0;
+            while (pending)
+            {
+                int const node = stack[--pending];
+                uint32 const packed = tree[node];
+                uint32 const axis = packed >> 30;
+                uint32 const offset = packed & 0x1fffffff;
+                if (axis == 3)
+                {
+                    for (uint32 i = 0; i < tree[node + 1]; ++i)
+                        visit(objects[offset + i]);
+                    continue;
+                }
+
+                float const left = intBitsToFloat(tree[node + 1]);
+                float const right = intBitsToFloat(tree[node + 2]);
+                if (packed & (1u << 29))
+                {
+                    if (box.high()[axis] >= left && box.low()[axis] <= right)
+                        stack[pending++] = offset;
+                    continue;
+                }
+
+                if (box.low()[axis] <= left)
+                    stack[pending++] = offset;
+                if (box.high()[axis] >= right)
+                    stack[pending++] = offset + 3;
+            }
+        }
+
         bool writeToFile(FILE* wf) const;
         bool readFromFile(FILE* rf);
 

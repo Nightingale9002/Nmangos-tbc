@@ -29,6 +29,7 @@
 namespace VMAP
 {
     class WorldModel;
+    struct CapsuleSweep;
     struct AreaInfo;
     struct LocationInfo;
 
@@ -67,6 +68,7 @@ namespace VMAP
             ModelInstance(): iInvScale(0), iModel(nullptr) {}
             ModelInstance(const ModelSpawn& spawn, WorldModel* model);
             void setUnloaded() { iModel = nullptr; }
+            void sweepCapsule(CapsuleSweep const& sweep, float& fraction) const;
             bool intersectRay(const G3D::Ray& pRay, float& pMaxDist, bool pStopAtFirstHit, bool ignoreM2Model = false, bool frontFacesOnly = false) const;
             void intersectPoint(const G3D::Vector3& p, AreaInfo& info) const;
             bool GetLocationInfo(const G3D::Vector3& p, LocationInfo& info) const;

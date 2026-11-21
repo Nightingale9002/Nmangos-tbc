@@ -119,6 +119,7 @@ namespace VMAP
             /**
             fill the hit pos and return true, if an object was hit
             */
+            void sweepCapsule(uint32 mapId, CapsuleSweep const& sweep, float& fraction) override;
             bool getObjectHitPos(unsigned int pMapId, float x1, float y1, float z1, float x2, float y2, float z2, float& rx, float& ry, float& rz, float pModifyDist) override;
             float getHeight(unsigned int pMapId, float x, float y, float z, float maxSearchDist) override;
 

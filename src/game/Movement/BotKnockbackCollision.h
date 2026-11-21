@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
 
 namespace Movement
@@ -40,16 +39,14 @@ namespace Movement
         return floor;
     }
 
-    // Sweep the body along the ballistic displacement, rather than raycasting
-    // only the final ground segment. The callback resolves real map geometry
-    // and moves its destination to just before the first collision.
-    template<class Trace>
+    // Each callback returns the first contact fraction along that arc segment.
+    template<class Sweep>
     KnockbackLanding TraceKnockbackLanding(float x, float y, float z, float angle,
-        float horizontalSpeed, float verticalSpeed, float bodyHeight, Trace&& trace)
+        float horizontalSpeed, float verticalSpeed, Sweep&& sweep)
     {
         float constexpr gravity = 19.291105f;
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(angle)
-            || !std::isfinite(horizontalSpeed) || !std::isfinite(verticalSpeed) || !std::isfinite(bodyHeight))
+            || !std::isfinite(horizontalSpeed) || !std::isfinite(verticalSpeed))
             return {x, y, z, true};
         float const horizontal = std::max(0.1f, horizontalSpeed);
         float const vertical = std::max(0.1f, verticalSpeed);
@@ -62,20 +59,14 @@ namespace Movement
             float const time = flight * float(step) / float(steps);
             KnockbackLanding next{x + dx * time, y + dy * time,
                 z + vertical * time - 0.5f * gravity * time * time, false};
-            KnockbackLanding nearest = next;
-            float nearestDistance = 1.0e30f;
-            for (float offset : {0.25f, std::max(0.5f, bodyHeight * 0.9f)})
+            float const contact = sweep(previous, next);
+            if (contact < 1.f)
             {
-                float hitX = next.x, hitY = next.y, hitZ = next.z + offset;
-                if (!trace(previous.x, previous.y, previous.z + offset, hitX, hitY, hitZ)) continue;
-                hitZ -= offset;
-                float const hx = hitX - previous.x, hy = hitY - previous.y, hz = hitZ - previous.z;
-                float const distance = hx * hx + hy * hy + hz * hz;
-                if (distance >= nearestDistance) continue;
-                nearestDistance = distance;
-                nearest = {hitX, hitY, hitZ, true};
+                float const dx = next.x - previous.x, dy = next.y - previous.y, dz = next.z - previous.z;
+                float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
+                float const safe = length > 0.f ? std::max(0.f, contact - 0.1f / length) : 0.f;
+                return {previous.x + dx * safe, previous.y + dy * safe, previous.z + dz * safe, true};
             }
-            if (nearest.blocked) return nearest;
             previous = next;
         }
         return previous;

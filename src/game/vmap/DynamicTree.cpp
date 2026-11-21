@@ -17,6 +17,7 @@
  */
 
 #include "DynamicTree.h"
+#include "CapsuleSweep.h"
 #include "Log/Log.h"
 #include "Util/Timer.h"
 #include "BIHWrap.h"
@@ -187,6 +188,14 @@ bool DynamicMapTree::getIntersectionTime(const G3D::Ray& ray, const Vector3& end
     return callback.didHit();
 }
 //=========================================================
+
+void DynamicMapTree::sweepCapsule(VMAP::CapsuleSweep const& sweep, float& fraction) const
+{
+    impl.intersectBox(sweep.Bounds(fraction), [&](GameObjectModel const& object)
+    {
+        object.sweepCapsule(sweep, fraction);
+    });
+}
 
 bool DynamicMapTree::getObjectHitPos(float x1, float y1, float z1, float x2, float y2, float z2, float& rx, float& ry, float& rz, float pModifyDist) const
 {

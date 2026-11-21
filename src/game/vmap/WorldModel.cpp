@@ -17,6 +17,7 @@
  */
 
 #include "WorldModel.h"
+#include "CapsuleSweep.h"
 // [2026-10-17] <unistd.h>/sysconf 只有 POSIX 有 —— MSVC（本地 Windows 构建）不提供，
 // 因此诊断打点里这唯一的两处 Linux 依赖必须显式守卫；Linux 行为逐字不变。
 #if defined(__linux__)
@@ -435,6 +436,15 @@ namespace VMAP
         return callback.hit;
     }
 
+    void GroupModel::SweepCapsule(CapsuleSweep const& sweep, float& fraction) const
+    {
+        meshTree.intersectBox(sweep.Bounds(fraction), [&](uint32 index)
+        {
+            MeshTriangle const& triangle = triangles[index];
+            SweepCapsuleTriangle(sweep, {vertices[triangle.idx0], vertices[triangle.idx1], vertices[triangle.idx2]}, fraction);
+        });
+    }
+
     bool GroupModel::IsInsideObject(const Vector3& pos, const Vector3& down, float& z_dist) const
     {
         if (triangles.empty() || !iBound.contains(pos))
@@ -498,6 +508,17 @@ namespace VMAP
         WModelRayCallBack isc(groupModels, frontFacesOnly);
         groupTree.intersectRay(ray, isc, distance, stopAtFirstHit, ignoreM2Model);
         return isc.hit;
+    }
+
+    void WorldModel::SweepCapsule(CapsuleSweep const& sweep, float& fraction) const
+    {
+        if (groupModels.size() == 1)
+            groupModels.front().SweepCapsule(sweep, fraction);
+        else
+            groupTree.intersectBox(sweep.Bounds(fraction), [&](uint32 index)
+            {
+                groupModels[index].SweepCapsule(sweep, fraction);
+            });
     }
 
     class WModelAreaCallback
