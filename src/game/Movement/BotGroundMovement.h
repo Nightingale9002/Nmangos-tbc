@@ -36,7 +36,8 @@ namespace Movement
 #endif
     }
 
-    inline bool GroundBotFloorZ(Unit& unit, float x, float y, float z, float maxDrop, float& floor)
+    inline bool GroundBotFloorZ(Unit& unit, float x, float y, float z, float maxDrop, float& floor,
+        float probeAboveFeet = 2.0f)
     {
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || maxDrop <= 0.0f)
             return false;
@@ -47,7 +48,7 @@ namespace Movement
         // Stop at the ADT when it is below us; in a cave the ADT is overhead,
         // so use the core's maximum fall range to find the first actual floor.
         float hitZ = floor > INVALID_HEIGHT ? floor : std::max(z - maxDrop, float(INVALID_HEIGHT));
-        if (unit.GetMap()->GetHitPosition(x, y, z + 2.0f, hitX, hitY, hitZ, 0.0f))
+        if (unit.GetMap()->GetHitPosition(x, y, z + probeAboveFeet, hitX, hitY, hitZ, 0.0f))
         {
             if (!std::isfinite(hitZ) || hitZ > z)
                 return false;

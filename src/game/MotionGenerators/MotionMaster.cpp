@@ -53,6 +53,35 @@ namespace
     constexpr float g_moveFallMinFallDistance = 0.5f;
 }
 
+class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
+{
+    public:
+        KnockbackAirMovement(Movement::MoveSplineInit& spline, uint32 id, float x, float y, float z)
+            : EffectMovementGenerator(spline, id), m_destination(x, y, z) {}
+
+        bool Update(Unit& owner, uint32 const& diff) override
+        {
+            if (EffectMovementGenerator::Update(owner, diff))
+                return true;
+
+            m_arrived = std::abs(owner.GetPositionX() - m_destination.x) < 0.01f &&
+                std::abs(owner.GetPositionY() - m_destination.y) < 0.01f &&
+                std::abs(owner.GetPositionZ() - m_destination.z) < 0.01f;
+            return false;
+        }
+
+        void Finalize(Unit& owner) override
+        {
+            EffectMovementGenerator::Finalize(owner);
+            if (m_arrived)
+                owner.GetMotionMaster()->StartFall(ObjectGuid(), 0, true);
+        }
+
+    private:
+        G3D::Vector3 const m_destination;
+        bool m_arrived = false;
+};
+
 inline bool isStatic(MovementGenerator* mv)
 {
     return (mv == &si_idleMovement);
@@ -834,7 +863,8 @@ void MotionMaster::MoveDistract(uint32 timer)
 // [2026-10-19] 跳跃/跃迁：TBC 分支只有声明没有实现（MoveJump/MoveJumpFacing），
 //   这里补一个最小实现：沿直线（不寻路）以 fall 样条移动到落点。
 //   用途：路线跳点（DungeonRoute.h → TryRouteLink）、bot 跟随主人跳下楼层。
-void MotionMaster::MoveJump(float x, float y, float z, float horizontalSpeed, float max_height, uint32 id/* = EVENT_JUMP*/)
+void MotionMaster::MoveJump(float x, float y, float z, float horizontalSpeed, float max_height, uint32 id,
+    bool fallingSpline)
 {
     if (!CanChangeMovement()) return;
     (void)max_height;   // 该分支 MoveSplineInit 没有 parabolic 参数，先按"下落样条"处理
@@ -849,8 +879,13 @@ void MotionMaster::MoveJump(float x, float y, float z, float horizontalSpeed, fl
     init.SetWalk(false);
     init.SetVelocity(horizontalSpeed > 0.1f ? horizontalSpeed : 8.0f);
     init.MoveTo(x, y, z, false);   // 跳跃走直线，不生成寻路
-    init.SetFall();
-    Mutate(new EffectMovementGenerator(init, id, false));
+    if (fallingSpline)
+    {
+        init.SetFall();
+        Mutate(new EffectMovementGenerator(init, id, false));
+    }
+    else
+        Mutate(new KnockbackAirMovement(init, id, x, y, z));
 }
 
 void MotionMaster::MoveCharge(float x, float y, float z, float speed, uint32 id/* = EVENT_CHARGE*/)
@@ -893,17 +928,28 @@ void MotionMaster::MoveCharge(Unit& target, float speed, uint32 id/* = EVENT_CHA
 
 bool MotionMaster::MoveFall(ObjectGuid guid/* = ObjectGuid()*/, uint32 relayId/* = 0*/)
 {
+    return StartFall(guid, relayId, false);
+}
+
+bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback)
+{
     MovementScope native(*this, MovementOwner::Native);
     const float x = m_owner->GetPositionX(), y = m_owner->GetPositionY(), z = m_owner->GetPositionZ();
 
     // Clientless ground players need the first actual floor BELOW their feet;
     // the general height API may choose the outdoor ADT above a cave.
     bool const groundBot = Movement::GroundBotMaySettle(*m_owner);
+    if (fromKnockback && !groundBot)
+        return false;
+
     float tz;
     if (groundBot)
     {
+        // The collision trace already clipped the Bot under any ceiling. Probing
+        // from above its feet here can start on the other side of that ceiling.
+        float const probeAboveFeet = fromKnockback ? 0.0f : 2.0f;
         if (m_owner->IsRooted() ||
-            !Movement::GroundBotFloorZ(*m_owner, x, y, z, MAX_FALL_DISTANCE, tz) ||
+            !Movement::GroundBotFloorZ(*m_owner, x, y, z, MAX_FALL_DISTANCE, tz, probeAboveFeet) ||
             m_owner->GetTerrain()->IsInWater(x, y, tz))
             return false;
     }

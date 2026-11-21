@@ -11822,30 +11822,23 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             float constexpr GRAVITY = 19.291105f;           // 客户端重力（码/s^2）
             float const vz  = std::max(0.1f, verticalSpeed);
             float const vxy = std::max(0.1f, horizontalSpeed);
+            Map* const map = GetMap();
             Movement::KnockbackLanding const landing = Movement::TraceKnockbackLanding(
                 GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, GetCollisionHeight(),
                 [&](float x, float y, float z, float& endX, float& endY, float& endZ)
-                { return GetMap()->GetHitPosition(x, y, z, endX, endY, endZ, -0.1f); });
-            float const tx = landing.x, ty = landing.y;
-            float const floorProbe = landing.blocked ? landing.z + 0.5f : GetPositionZ() + 5.0f;
-            float tz = GetMap()->GetHeight(tx, ty, floorProbe);
-            if (landing.blocked && tz > landing.z + 0.1f)
-            {
-                // GetHeight searches above its probe as well. A head collision
-                // must not turn that overhead surface into a new landing floor.
-                float floorX = tx, floorY = ty, floorZ = landing.z - MAX_FALL_DISTANCE;
-                if (GetMap()->GetHitPosition(tx, ty, landing.z + 0.1f, floorX, floorY, floorZ, 0.0f)) tz = floorZ;
-                else tz = INVALID_HEIGHT_VALUE;
-            }
-            if (tz > INVALID_HEIGHT)
-            {
-                float const maxH = vz * vz / (2.0f * GRAVITY);
-                sLog.outError("[BOT-KNOCKBACK] %s from(%.1f,%.1f,%.1f) -> (%.1f,%.1f,%.1f) v=(%.1f,%.1f) maxH=%.1f blocked=%u",
-                              botPlayer->GetGuidStr().c_str(), GetPositionX(), GetPositionY(), GetPositionZ(),
-                              tx, ty, tz, vxy, vz, maxH, uint32(landing.blocked));
-                botPlayer->GetMotionMaster()->MoveJump(tx, ty, tz, vxy, maxH, EVENT_JUMP);
-                return;
-            }
+                { return map->GetHitPosition(x, y, z, endX, endY, endZ, -0.1f); });
+            float const terrainZ = map->GetTerrain()->GetHeightStatic(landing.x, landing.y, landing.z, false);
+            auto const floor = Movement::FindKnockbackSupport(landing, terrainZ, GetCollisionHeight(),
+                [map](float x, float y, float z, float& endX, float& endY, float& endZ)
+                { return map->GetHitPosition(x, y, z, endX, endY, endZ, 0.0f); });
+            float const targetZ = floor.value_or(landing.z);
+            float const maxH = vz * vz / (2.0f * GRAVITY);
+            sLog.outError("[BOT-KNOCKBACK] %s from(%.3f,%.3f,%.3f) -> (%.3f,%.3f,%.3f) v=(%.1f,%.1f) maxH=%.1f blocked=%u traceZ=%.3f supported=%u",
+                          botPlayer->GetGuidStr().c_str(), GetPositionX(), GetPositionY(), GetPositionZ(),
+                          landing.x, landing.y, targetZ, vxy, vz, maxH, uint32(landing.blocked), landing.z, uint32(floor.has_value()));
+            // An unsupported endpoint starts native falling when the air move ends.
+            botPlayer->GetMotionMaster()->MoveJump(landing.x, landing.y, targetZ, vxy, maxH, EVENT_JUMP, floor.has_value());
+            return;
         }
     }
 #endif

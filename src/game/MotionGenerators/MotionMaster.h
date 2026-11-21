@@ -194,7 +194,8 @@ class MotionMaster : private std::stack<MovementGenerator*>
         void MoveCharge(float x, float y, float z, float speed, uint32 id = EVENT_CHARGE);
         void MoveCharge(Unit& target, float speed, uint32 id = EVENT_CHARGE);
         bool MoveFall(ObjectGuid guid = ObjectGuid(), uint32 relayId = 0);
-        void MoveJump(float x, float y, float z, float horizontalSpeed, float max_height, uint32 id = EVENT_JUMP);
+        void MoveJump(float x, float y, float z, float horizontalSpeed, float max_height, uint32 id = EVENT_JUMP,
+            bool fallingSpline = true);
         void MoveJumpFacing(float x, float y, float z, float o, float horizontalSpeed, float max_height, uint32 id = EVENT_JUMP);
 
         MovementGeneratorType GetCurrentMovementGeneratorType() const;
@@ -217,6 +218,8 @@ class MotionMaster : private std::stack<MovementGenerator*>
         void UnMarkFollowMovegens();
 
     private:
+        class KnockbackAirMovement;
+        bool StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback);
         void RefreshBotMotion();
         void ForgetBotMotion();
         bool ContinueBotRequest(std::vector<float> const& request);

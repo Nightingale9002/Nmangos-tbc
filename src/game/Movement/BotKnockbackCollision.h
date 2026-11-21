@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 
 namespace Movement
 {
@@ -12,6 +13,32 @@ namespace Movement
         float x, y, z;
         bool blocked;
     };
+
+    // Allow for a slight gap between navmesh feet and the collision floor.
+    // A larger drop is handled by native falling after the horizontal move.
+    template<class Trace>
+    std::optional<float> FindKnockbackSupport(KnockbackLanding const& landing, float terrainZ,
+        float bodyHeight, Trace&& trace)
+    {
+        float const top = landing.z + 0.5f;
+        float const bottom = landing.z - 2.0f;
+        float hitX = landing.x, hitY = landing.y, hitZ = bottom;
+        std::optional<float> floor;
+        if (std::isfinite(terrainZ) && terrainZ >= bottom && terrainZ <= top)
+            floor = terrainZ;
+        if (trace(landing.x, landing.y, top, hitX, hitY, hitZ)
+            && hitZ >= bottom && hitZ <= top && (!floor || hitZ > *floor))
+            floor = hitZ;
+        if (!floor)
+            return std::nullopt;
+
+        hitX = landing.x;
+        hitY = landing.y;
+        hitZ = *floor + bodyHeight;
+        if (trace(landing.x, landing.y, *floor + 0.05f, hitX, hitY, hitZ))
+            return std::nullopt;
+        return floor;
+    }
 
     // Sweep the body along the ballistic displacement, rather than raycasting
     // only the final ground segment. The callback resolves real map geometry
