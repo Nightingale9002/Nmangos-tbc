@@ -3,6 +3,7 @@
  * Please see the included DOCS/LICENSE.TXT for more information */
 
 #include "AI/ScriptDevAI/include/sc_common.h"
+#include "AI/BaseAI/SpellImmunity.h"
 #include "Entities/Item.h"
 #include "Spells/Spell.h"
 #include "Server/WorldPacket.h"
@@ -99,6 +100,9 @@ SpellEntry const* ScriptedAI::SelectSpell(Unit* target, int32 school, int32 mech
 
         // This spell doesn't exist
         if (!tempSpellInfo)
+            continue;
+
+        if (AI::IsSpellIneffectiveForAI(m_creature, target, tempSpellInfo))
             continue;
 
         // Targets and Effects checked first as most used restrictions

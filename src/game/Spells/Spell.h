@@ -600,6 +600,7 @@ class Spell
         // Trigger flag system
         bool m_IsTriggeredSpell;
         bool m_ignoreHitResult;
+        bool m_ignoreAIImmunity;
         bool m_ignoreCastTime;
         bool m_ignoreUnselectableTarget;
         bool m_ignoreUnattackableTarget;

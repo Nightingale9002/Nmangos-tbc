@@ -59,6 +59,7 @@ enum CanCastResult
     CAST_FAIL_EVADE             = 10,
     CAST_FAIL_CAST_PREVENTED    = 11,
     CAST_FAIL_MISCELLANEOUS     = 12,
+    CAST_FAIL_IMMUNE            = 13,
 };
 
 enum CastFlags
@@ -513,6 +514,7 @@ class UnitAI : public CombatActions
 
         void SetRangedMode(bool state, float distance, RangeModeType type);
         void SetCurrentRangedMode(bool state);
+        void UpdateSpellImmunityCombat();
 
         bool GetCurrentRangedMode() { return m_currentRangedMode; }
 
@@ -606,6 +608,8 @@ class UnitAI : public CombatActions
         RangeModeType m_rangedModeSetting;
         float m_chaseDistance;
         bool m_currentRangedMode;
+        bool m_spellImmunityMelee;                         // Temporary melee while all main spells are ineffective
+        bool m_spellImmunityRestoreRanged;
         std::unordered_set<uint32> m_mainSpells;
         std::unordered_set<uint32> m_distanceSpells;
         uint32 m_mainSpellId;

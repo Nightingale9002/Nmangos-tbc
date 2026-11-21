@@ -1,0 +1,407 @@
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <list>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <typeindex>
+#include <vector>
+using uint8 = uint8_t;
+using uint32 = uint32_t;
+using int32 = int32_t;
+
+@ENUMS@
+
+// Data/accessor stubs: production code supplies every immunity and AI decision.
+struct WorldObject {};
+struct SpellEntry {
+    uint32 Id = 0, Mechanic = 0, Dispel = 0, MaxAffectedTargets = 0;
+    uint32 PreventionType = SPELL_PREVENTION_TYPE_SILENCE;
+    uint32 powerType = POWER_MANA, testPowerCost = 10;
+    SpellSchoolMask school = SPELL_SCHOOL_MASK_FROST;
+    uint32 Effect[MAX_EFFECT_INDEX] = {};
+    uint32 EffectImplicitTargetA[MAX_EFFECT_INDEX] = {};
+    uint32 EffectImplicitTargetB[MAX_EFFECT_INDEX] = {};
+    uint32 EffectChainTarget[MAX_EFFECT_INDEX] = {};
+    uint32 EffectTriggerSpell[MAX_EFFECT_INDEX] = {};
+    uint32 EffectApplyAuraName[MAX_EFFECT_INDEX] = {};
+    uint32 EffectMechanic[MAX_EFFECT_INDEX] = {};
+    uint32 EffectRadiusIndex[MAX_EFFECT_INDEX] = {};
+    int32 EffectMiscValue[MAX_EFFECT_INDEX] = {};
+    bool positiveEffects[MAX_EFFECT_INDEX] = {};
+    std::map<std::type_index, uint32> attributes;
+    template<class T> bool HasAttribute(T bit) const {
+        auto found = attributes.find(typeid(T));
+        return found != attributes.end() && (found->second & uint32(bit));
+    }
+    template<class T> void SetAttribute(T bit) { attributes[typeid(T)] |= uint32(bit); }
+};
+struct Modifier { uint32 m_miscvalue = 0; };
+struct Aura {
+    SpellEntry const* spell = nullptr;
+    Modifier modifier;
+    SpellEffectIndex effect = EFFECT_INDEX_0;
+    bool positive = false;
+    bool IsPositive() const { return positive; }
+    SpellEntry const* GetSpellProto() const { return spell; }
+    SpellEffectIndex GetEffIndex() const { return effect; }
+    Modifier const* GetModifier() const { return &modifier; }
+};
+using AuraList = std::list<Aura*>;
+struct SpellImmune { uint32 type; Aura const* aura; };
+using SpellImmuneList = std::list<SpellImmune>;
+struct Unit;
+struct UnitFieldsToken {};
+constexpr UnitFieldsToken UNIT_FIELD_FLAGS;
+struct MotionMaster {
+    unsigned chases = 0;
+    float lastDistance = -1.f;
+    Unit* lastVictim = nullptr;
+    void MoveChase(Unit* victim, float distance, float, bool, bool) {
+        ++chases; lastDistance = distance; lastVictim = victim;
+    }
+};
+struct Unit : WorldObject {
+    bool alive = true, creature = true, playerControlled = false, combat = true;
+    bool friendly = false, canReact = true, casting = false, immobilized = false, inMelee = false;
+    bool ignoreRanged = false, ready = true;
+    uint32 states = 0, flags = 0, health = 100, power = 100;
+    unsigned meleeStarts = 0, meleeStops = 0;
+    Unit* victim = nullptr;
+    MotionMaster motion;
+    SpellImmuneList m_spellImmune[MAX_SPELL_IMMUNITY];
+    std::map<uint32, AuraList> auras;
+    std::set<uint32> extraAuraTypes;
+    std::set<uint32> unavailableSpells;
+    bool IsAlive() const { return alive; }
+    bool IsCreature() const { return creature; }
+    bool IsControlledByPlayer() const { return playerControlled; }
+    bool IsInCombat() const { return combat; }
+    bool SelectHostileTarget() const { return combat && victim; }
+    Unit* GetVictim() const { return victim; }
+    bool CanAttackSpell(Unit* target, SpellEntry const*) const { return !target->friendly; }
+    bool HasAuraType(uint32 type) const {
+        auto found = auras.find(type);
+        return extraAuraTypes.count(type) || (found != auras.end() && !found->second.empty());
+    }
+    AuraList const& GetAurasByType(uint32 type) const {
+        static const AuraList empty;
+        auto found = auras.find(type);
+        return found == auras.end() ? empty : found->second;
+    }
+    bool CanReactInCombat() const { return canReact; }
+    bool HasFlag(UnitFieldsToken, uint32 flag) const { return flags & flag; }
+    bool hasUnitState(uint32 state) const { return states & state; }
+    bool IsNonMeleeSpellCasted(bool) const { return casting; }
+    bool IsImmobilizedState() const { return immobilized; }
+    bool IsRooted() const { return states & UNIT_STAT_ROOT; }
+    bool CanReachWithMeleeAttack(Unit*, float = 0.f) const { return inMelee; }
+    bool IsSpellReady(SpellEntry const& spell) const {
+        return ready && !unavailableSpells.count(spell.Id);
+    }
+    uint32 GetHealth() const { return health; }
+    uint32 GetPower(Powers) const { return power; }
+    MotionMaster* GetMotionMaster() { return &motion; }
+    void SetIgnoreRangedTargets(bool state) { ignoreRanged = state; }
+    void MeleeAttackStart(Unit* target) {
+        if (!target) throw std::runtime_error("MeleeAttackStart received no victim");
+        ++meleeStarts; states |= UNIT_STAT_MELEE_ATTACKING;
+    }
+    void MeleeAttackStop(Unit*) { ++meleeStops; states &= ~UNIT_STAT_MELEE_ATTACKING; }
+    bool IsImmuneToDamage(SpellSchoolMask);
+    bool IsImmuneToSpell(SpellEntry const*, bool, uint8, WorldObject const*);
+    bool IsImmuneToSpellEffect(SpellEntry const*, SpellEffectIndex, bool) const;
+};
+bool IsPositiveEffect(SpellEntry const* spell, SpellEffectIndex index,
+                      WorldObject const*, WorldObject const*) {
+    return spell->positiveEffects[index];
+}
+SpellSchoolMask GetSpellSchoolMask(SpellEntry const* spell) { return spell->school; }
+// Same scalar conversion as production FlagConvertibleEnum.h; no AI policy here.
+constexpr uint32 convertEnumToFlag(uint32 item) { return 1u << (item - 1); }
+struct SpellScriptMgr {
+    static std::set<uint32> spellScripts, auraScripts;
+    static void const* GetSpellScript(uint32 id) {
+        return spellScripts.count(id) ? reinterpret_cast<void const*>(1) : nullptr;
+    }
+    static void const* GetAuraScript(uint32 id) {
+        return auraScripts.count(id) ? reinterpret_cast<void const*>(1) : nullptr;
+    }
+};
+std::set<uint32> SpellScriptMgr::spellScripts, SpellScriptMgr::auraScripts;
+
+@CORE@
+
+#include "AI/BaseAI/SpellImmunity.h"
+
+struct SpellTemplate {
+    std::map<uint32, SpellEntry> entries;
+    template<class T> T const* LookupEntry(uint32 id) const {
+        auto found = entries.find(id);
+        return found == entries.end() ? nullptr : &found->second;
+    }
+} sSpellTemplate;
+struct Spell {
+    static uint32 CalculatePowerCost(SpellEntry const* spell, Unit*) { return spell->testPowerCost; }
+};
+struct UnitAI {
+    explicit UnitAI(Unit* unit) : m_unit(unit) {}
+    Unit* m_unit;
+    bool m_rangedMode = true, m_currentRangedMode = true, m_spellImmunityMelee = false;
+    bool m_spellImmunityRestoreRanged = false, m_distancingCooldown = false;
+    bool m_meleeEnabled = true, m_combatScriptHappening = false, combatMovement = true;
+    bool m_moveFurther = false, m_chaseRun = true;
+    float m_attackDistance = 25.f, m_chaseDistance = 25.f, m_attackAngle = 0.f;
+    RangeModeType m_rangedModeSetting = TYPE_FULL_CASTER;
+    SpellEntry const* m_mainSpellInfo = nullptr;
+    AIOrders order = ORDER_NONE;
+    unsigned distances = 0;
+    std::set<uint32> m_mainSpells;
+    bool IsCombatMovement() const { return combatMovement; }
+    AIOrders GetAIOrder() const { return order; }
+    bool IsEligibleForDistancing() const { return true; }
+    void DistanceYourself() { ++distances; }
+    void UpdateTimers(uint32, bool) {}
+    void UpdateEventTimers(uint32) {}
+    template<class T> void ResetTimer(T, uint32) {}
+    void ExecuteActions() {}
+    void UpdateSpellLists() {}
+    void DoMeleeAttackIfReady() {}
+    void DoStartMovement(Unit*);
+    bool CanExecuteCombatAction();
+    bool IsMainSpellPrevented(SpellEntry const*) const;
+    void SetCurrentRangedMode(bool);
+    void OnSpellCooldownAdded(SpellEntry const*);
+    void UpdateSpellImmunityCombat();
+    void UpdateAI(uint32);
+};
+struct TimerToken {};
+constexpr TimerToken GENERIC_ACTION_DISTANCE;
+
+@AI_METHODS@
+
+unsigned checks = 0;
+void Check(bool condition, char const* message) {
+    ++checks;
+    if (!condition) throw std::runtime_error(message);
+}
+SpellEntry Damage(uint32 id, SpellSchoolMask school = SPELL_SCHOOL_MASK_FROST) {
+    SpellEntry spell;
+    spell.Id = id; spell.school = school;
+    spell.Effect[0] = SPELL_EFFECT_SCHOOL_DAMAGE;
+    spell.EffectImplicitTargetA[0] = TARGET_UNIT_ENEMY;
+    return spell;
+}
+void AddImmunity(Unit& unit, SpellImmunity kind, uint32 mask, Aura const* aura = nullptr) {
+    unit.m_spellImmune[kind].push_back({mask, aura});
+}
+void AllSchools(Unit& unit, Aura const* physical = nullptr, Aura const* magic = nullptr) {
+    AddImmunity(unit, IMMUNITY_SCHOOL, 1u, physical);
+    AddImmunity(unit, IMMUNITY_SCHOOL, 126u, magic);
+}
+void ClearImmunity(Unit& unit) {
+    for (auto& list : unit.m_spellImmune) list.clear();
+    unit.auras.clear(); unit.extraAuraTypes.clear();
+}
+struct Scenario {
+    Unit caster, target;
+    UnitAI ai;
+    explicit Scenario(uint32 id = 100) : ai(&caster) {
+        caster.victim = &target;
+        ai.m_mainSpells.insert(id);
+        ai.m_mainSpellInfo = sSpellTemplate.LookupEntry<SpellEntry>(id);
+    }
+};
+
+void AdmissionChecks() {
+    Unit caster, target;
+    SpellEntry frost = Damage(100), fire = Damage(101, SPELL_SCHOOL_MASK_FIRE);
+    SpellEntry physical = Damage(102, SPELL_SCHOOL_MASK_NORMAL);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &frost), "ordinary frost is effective");
+
+    // Two sources, not a made-up mask=127 source. These model each real
+    // immunity spell's physical and magical school entries independently.
+    for (uint32 mechanic : {uint32(MECHANIC_IMMUNE_SHIELD), uint32(MECHANIC_INVULNERABILITY)}) {
+        SpellEntry shield; shield.Mechanic = mechanic;
+        Aura physicalAura{&shield, {1}, EFFECT_INDEX_0, true};
+        Aura magicAura{&shield, {126}, EFFECT_INDEX_1, true};
+        AllSchools(target, &physicalAura, &magicAura);
+        Check(AI::IsSpellIneffectiveForAI(&caster, &target, &frost), "1|126 blocks frost");
+        Check(AI::IsSpellIneffectiveForAI(&caster, &target, &fire), "1|126 blocks fire");
+        Check(AI::IsSpellIneffectiveForAI(&caster, &target, &physical), "1|126 blocks physical");
+        ClearImmunity(target);
+    }
+    AddImmunity(target, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_FROST);
+    Check(AI::IsSpellIneffectiveForAI(&caster, &target, &frost), "frost immunity blocks frost");
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &fire), "frost immunity retains fire");
+    ClearImmunity(target);
+
+    SpellEntry mixed = frost;
+    mixed.Effect[1] = SPELL_EFFECT_APPLY_AURA;
+    mixed.EffectApplyAuraName[1] = SPELL_AURA_MOD_ROOT;
+    mixed.EffectMechanic[1] = MECHANIC_ROOT;
+    mixed.EffectImplicitTargetA[1] = TARGET_UNIT_ENEMY;
+    AddImmunity(target, IMMUNITY_MECHANIC, MECHANIC_ROOT);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &mixed), "control-only immunity retains damage");
+    ClearImmunity(target);
+    AddImmunity(target, IMMUNITY_DAMAGE, SPELL_SCHOOL_MASK_FROST);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &mixed), "damage-only immunity retains control");
+    Check(AI::IsSpellIneffectiveForAI(&caster, &target, &frost), "pure damage immunity rejects damage");
+    ClearImmunity(target);
+    AddImmunity(target, IMMUNITY_EFFECT, SPELL_EFFECT_SCHOOL_DAMAGE);
+    AddImmunity(target, IMMUNITY_STATE, SPELL_AURA_MOD_ROOT);
+    Check(AI::IsSpellIneffectiveForAI(&caster, &target, &mixed), "all mixed effects immune rejects");
+    ClearImmunity(target);
+    AddImmunity(target, IMMUNITY_MECHANIC, MECHANIC_ROOT);
+    SpellEntry noPartial = mixed; noPartial.SetAttribute(SPELL_ATTR_EX4_NO_PARTIAL_IMMUNITY);
+    Check(AI::IsSpellIneffectiveForAI(&caster, &target, &noPartial), "NO_PARTIAL rejects same target group");
+    noPartial.EffectImplicitTargetA[1] = TARGET_UNIT;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &noPartial), "different target groups preserve valid damage");
+    ClearImmunity(target);
+
+    AllSchools(target);
+    SpellEntry piercing = frost; piercing.SetAttribute(SPELL_ATTR_NO_IMMUNITIES);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &piercing), "NO_IMMUNITIES preserves cast");
+    SpellEntry ordinaryImmunity; Aura ordinaryAura{&ordinaryImmunity, {16}, EFFECT_INDEX_0, true};
+    ClearImmunity(target); AddImmunity(target, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_FROST, &ordinaryAura);
+    piercing = frost; piercing.SetAttribute(SPELL_ATTR_EX2_NO_SCHOOL_IMMUNITIES);
+    Check(AI::IsSpellIneffectiveForAI(&caster, &target, &piercing), "pure damage follows existing SpellHitResult damage immunity");
+    piercing.Effect[0] = SPELL_EFFECT_APPLY_AURA;
+    piercing.EffectApplyAuraName[0] = SPELL_AURA_MOD_ROOT;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &piercing), "legal control school piercing preserves cast");
+    ClearImmunity(target); AllSchools(target);
+
+    AllSchools(caster);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &caster, &frost), "immune self target retained");
+    ClearImmunity(caster);
+    target.friendly = true;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &frost), "friendly target retained");
+    target.friendly = false;
+    SpellEntry positive = frost; positive.positiveEffects[0] = true;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &positive), "positive effect retained");
+    SpellEntry area = frost; area.EffectImplicitTargetA[0] = TARGET_ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &area), "AOE retained");
+    SpellEntry chain = frost; chain.EffectChainTarget[0] = 3;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &chain), "chain retained");
+    SpellEntry sideEffect = mixed; sideEffect.EffectImplicitTargetA[1] = TARGET_UNIT_CASTER;
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &sideEffect), "self side effect retained");
+    SpellEntry scripted = frost; SpellScriptMgr::spellScripts.insert(scripted.Id);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &scripted), "scripted cast retained");
+    SpellScriptMgr::spellScripts.clear();
+    target.extraAuraTypes.insert(SPELL_AURA_REFLECT_SPELLS);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &frost), "reflect path retained without roll");
+    target.extraAuraTypes.clear();
+
+    // Actual direct-cast shape from Avatar of Terokk: damage TARGET_UNIT,
+    // knockback TARGET_UNIT_ENEMY. Both target this victim but are separate groups.
+    SpellEntry blast = Damage(39068);
+    blast.EffectImplicitTargetA[0] = TARGET_UNIT;
+    blast.Effect[1] = SPELL_EFFECT_KNOCK_BACK;
+    blast.EffectImplicitTargetA[1] = TARGET_UNIT_ENEMY;
+    Check(AI::IsSpellIneffectiveForAI(&caster, &target, &blast), "39068 all-school immunity rejects damage+knockback");
+    ClearImmunity(target); AddImmunity(target, IMMUNITY_EFFECT, SPELL_EFFECT_KNOCK_BACK);
+    Check(!AI::IsSpellIneffectiveForAI(&caster, &target, &blast), "39068 knockback immunity preserves damage");
+}
+
+void TransitionChecks() {
+    sSpellTemplate.entries[100] = Damage(100);
+    sSpellTemplate.entries[101] = Damage(101, SPELL_SCHOOL_MASK_FIRE);
+    {
+        Scenario s; AllSchools(s.target);
+        s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_spellImmunityMelee && !s.ai.m_currentRangedMode, "all main spells immune enters melee");
+        Check(s.caster.motion.chases == 1 && s.caster.motion.lastDistance == 0.f
+              && s.caster.meleeStarts == 1, "fallback requests melee chase once");
+        for (unsigned i = 0; i != 20; ++i) {
+            s.ai.UpdateSpellImmunityCombat();
+            s.ai.OnSpellCooldownAdded(&sSpellTemplate.entries[100]);
+        }
+        Check(s.caster.motion.chases == 1 && !s.ai.m_currentRangedMode, "repeated update/cooldown does not oscillate");
+        ClearImmunity(s.target); s.ai.UpdateSpellImmunityCombat();
+        Check(!s.ai.m_spellImmunityMelee && s.ai.m_currentRangedMode
+              && s.caster.motion.lastDistance == 25.f, "immunity removed restores original range");
+        Check(s.caster.motion.chases == 2, "restoration issues one chase request");
+        s.ai.UpdateSpellImmunityCombat();
+        Check(s.caster.motion.chases == 2, "restored updates do not issue repeated chase");
+    }
+    {
+        Scenario s; s.ai.m_mainSpells.insert(101);
+        AddImmunity(s.target, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_FROST);
+        s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_currentRangedMode && !s.ai.m_spellImmunityMelee
+              && s.caster.motion.chases == 0, "valid alternate school prevents fallback");
+    }
+    {
+        Scenario s; AllSchools(s.target); s.ai.UpdateSpellImmunityCombat();
+        Unit other; s.caster.victim = &other; s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_currentRangedMode && !s.ai.m_spellImmunityMelee
+              && s.caster.motion.lastVictim == &other, "new effective victim restores range");
+    }
+    {
+        Scenario s; AllSchools(s.target); s.ai.UpdateSpellImmunityCombat();
+        ClearImmunity(s.target); s.caster.power = 9; s.ai.UpdateSpellImmunityCombat();
+        Check(!s.ai.m_currentRangedMode && s.ai.m_spellImmunityMelee, "low power does not force restore");
+        s.caster.power = 100; s.caster.flags = UNIT_FLAG_SILENCED; s.ai.UpdateSpellImmunityCombat();
+        Check(!s.ai.m_currentRangedMode, "silence does not force restore");
+        s.caster.flags = 0; s.caster.ready = false; s.ai.UpdateSpellImmunityCombat();
+        Check(!s.ai.m_currentRangedMode, "cooldown does not force restore");
+        s.caster.ready = true; s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_currentRangedMode, "restores once all ordinary constraints clear");
+    }
+    for (unsigned constraint = 0; constraint != 8; ++constraint) {
+        Scenario s; AllSchools(s.target);
+        switch (constraint) {
+            case 0: s.ai.combatMovement = false; break;
+            case 1: s.ai.m_meleeEnabled = false; break;
+            case 2: s.ai.m_rangedModeSetting = TYPE_NO_MELEE_MODE; break;
+            case 3: s.ai.m_combatScriptHappening = true; break;
+            case 4: s.caster.immobilized = true; break;
+            case 5: s.caster.states = UNIT_STAT_RETREATING; break;
+            case 6: s.caster.playerControlled = true; break;
+            case 7: s.ai.order = ORDER_FLEEING; break;
+        }
+        s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_currentRangedMode && s.caster.motion.chases == 0
+              && s.caster.meleeStarts == 0, "phase/movement/melee/control restriction retained");
+    }
+    for (RangeModeType mode : {TYPE_PROXIMITY, TYPE_DISTANCER}) {
+        Scenario s; s.ai.m_currentRangedMode = false; s.ai.m_attackDistance = 0.f;
+        s.ai.m_rangedModeSetting = mode; AllSchools(s.target);
+        for (unsigned i = 0; i != 20; ++i) s.ai.UpdateAI(100);
+        Check(!s.ai.m_currentRangedMode && s.ai.m_spellImmunityMelee
+              && !s.ai.m_spellImmunityRestoreRanged && s.caster.motion.chases == 0
+              && s.ai.distances == 0, "immune target does not push original melee mode into ranged/distancing");
+        ClearImmunity(s.target); s.ai.UpdateSpellImmunityCombat();
+        Check(!s.ai.m_currentRangedMode && !s.ai.m_spellImmunityMelee
+              && s.caster.motion.chases == 0, "immunity removal preserves original melee mode");
+    }
+    {
+        Scenario s; AllSchools(s.target); s.ai.UpdateSpellImmunityCombat();
+        s.caster.victim = nullptr; s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_spellImmunityMelee && s.caster.motion.chases == 1, "temporary missing victim preserves restore reason");
+        ClearImmunity(s.target); s.caster.victim = &s.target; s.ai.UpdateSpellImmunityCombat();
+        Check(s.ai.m_currentRangedMode && !s.ai.m_spellImmunityMelee, "victim return recovers immunity mode");
+    }
+    {
+        Scenario s; AllSchools(s.target); s.ai.UpdateSpellImmunityCombat();
+        s.caster.alive = false; s.ai.UpdateSpellImmunityCombat();
+        Check(s.caster.motion.chases == 1, "dead unit receives no movement");
+        s.caster.alive = true; s.caster.combat = false; s.ai.UpdateSpellImmunityCombat();
+        Check(!s.ai.m_spellImmunityMelee && s.ai.m_currentRangedMode
+              && s.ai.m_attackDistance == 25.f && s.caster.motion.chases == 1,
+              "combat end restores raw range without movement");
+    }
+}
+
+int main() {
+    try {
+        AdmissionChecks();
+        TransitionChecks();
+        std::cout << "NpcSpellImmunity: " << checks << " real-production checks passed\n";
+    } catch (std::exception const& error) {
+        std::cerr << "NpcSpellImmunity failed check " << checks << ": " << error.what() << '\n';
+        return 1;
+    }
+}

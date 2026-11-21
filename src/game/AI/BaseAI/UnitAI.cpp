@@ -17,6 +17,7 @@
  */
 
 #include "UnitAI.h"
+#include "AI/BaseAI/SpellImmunity.h"
 #include "Util/CallerAddress.h"
 #include "Entities/Creature.h"
 #include "Server/DBCStores.h"
@@ -55,6 +56,7 @@ UnitAI::UnitAI(Unit* unit, uint32 combatActions) :
     m_currentSpell(nullptr), m_teleportUnreachable(false),
     // Caster AI components
     m_rangedMode(false), m_rangedModeSetting(TYPE_NONE), m_chaseDistance(0.f), m_currentRangedMode(false),
+    m_spellImmunityMelee(false), m_spellImmunityRestoreRanged(false),
     m_mainSpellId(0), m_mainSpellCost(0), m_mainSpellInfo(nullptr), m_mainSpellMinRange(0.f),
     m_mainAttackMask(SPELL_SCHOOL_MASK_NONE), m_distancingCooldown(false), m_spellListCooldown(true)
 {
@@ -166,6 +168,9 @@ CanCastResult UnitAI::CanCastSpell(Unit* target, const SpellEntry* spellInfo, bo
         if (target && !Spell::CheckTargetCreatureType(target, spellInfo))
             return CAST_FAIL_OTHER;
 
+        if (m_unit->IsCreature() && !m_unit->IsControlledByPlayer() && AI::IsSpellIneffectiveForAI(m_unit, target, spellInfo))
+            return CAST_FAIL_IMMUNE;
+
         // already active next melee swing spell
         if (IsNextMeleeSwingSpell(spellInfo))
             if (Spell* autorepeatSpell = m_unit->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
@@ -216,7 +221,7 @@ CanCastResult UnitAI::DoCastSpellIfCan(Unit* target, uint32 spellId, uint32 cast
                 CanCastResult castResult = CanCastSpell(target, spellInfo, (castFlags & CAST_TRIGGERED) != 0);
 
                 if (castResult != CAST_OK)
-                    return castResult;
+                    return HandleSpellCastResult(castResult, spellInfo);
             }
 
             // Interrupt any previous spell
@@ -234,6 +239,9 @@ CanCastResult UnitAI::DoCastSpellIfCan(Unit* target, uint32 spellId, uint32 cast
             if (flags == TRIGGERED_NONE)
                 flags |= TRIGGERED_NORMAL_COMBAT_CAST;
 
+            if (castFlags & CAST_FORCE_CAST)
+                flags |= TRIGGERED_IGNORE_AI_IMMUNITY;
+
             SpellCastResult result;
             if (castFlags & CAST_ONLY_XYZ)
                 result = caster->CastSpell(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), spellInfo, flags);
@@ -244,6 +252,9 @@ CanCastResult UnitAI::DoCastSpellIfCan(Unit* target, uint32 spellId, uint32 cast
                 CanCastResult canCastResult = CAST_FAIL_OTHER;
                 switch (result) // temporary adapter
                 {
+                    case SPELL_FAILED_IMMUNE:
+                        canCastResult = CAST_FAIL_IMMUNE;
+                        break;
                     case SPELL_FAILED_OUT_OF_RANGE:
                         canCastResult = CAST_FAIL_TOO_FAR;
                         break;
@@ -896,6 +907,9 @@ bool UnitAI::DoFlee(uint32 duration)
 
 CanCastResult UnitAI::HandleSpellCastResult(CanCastResult result, SpellEntry const* spellInfo)
 {
+    if (result == CAST_FAIL_IMMUNE)
+        UpdateSpellImmunityCombat();
+
     if (m_rangedMode)
     {
         if (m_currentRangedMode)
@@ -1012,7 +1026,7 @@ void UnitAI::ExecuteActions()
 
 void UnitAI::OnSpellCooldownAdded(SpellEntry const* spellInfo)
 {
-    if (m_rangedModeSetting == TYPE_FULL_CASTER && m_mainSpells.find(spellInfo->Id) != m_mainSpells.end())
+    if (!m_spellImmunityMelee && m_rangedModeSetting == TYPE_FULL_CASTER && m_mainSpells.find(spellInfo->Id) != m_mainSpells.end())
         SetCurrentRangedMode(true);
 }
 
@@ -1036,6 +1050,8 @@ void UnitAI::SetRangedMode(bool state, float distance, RangeModeType type)
         return;
 
     m_rangedMode = state;
+    m_spellImmunityMelee = false;
+    m_spellImmunityRestoreRanged = false;
     m_chaseDistance = distance;
     m_rangedModeSetting = type;
 
@@ -1071,6 +1087,70 @@ void UnitAI::SetCurrentRangedMode(bool state)
     }
 }
 
+void UnitAI::UpdateSpellImmunityCombat()
+{
+    // Keep this outside virtual UpdateAI implementations as well: scripts may
+    // cast directly, but must still respect their own movement/phase limits.
+    if (!m_unit->IsCreature() || !m_unit->IsAlive() || m_unit->IsControlledByPlayer() || !m_rangedMode)
+        return;
+
+    Unit* victim = m_unit->GetVictim();
+    if (!m_unit->IsInCombat())
+    {
+        if (m_spellImmunityMelee)
+        {
+            m_currentRangedMode = m_rangedMode;
+            m_attackDistance = m_chaseDistance;
+        }
+        m_spellImmunityMelee = false;
+        m_spellImmunityRestoreRanged = false;
+        return;
+    }
+
+    if (!victim || m_mainSpells.empty() || !CanExecuteCombatAction() || GetAIOrder() != ORDER_NONE ||
+        !m_meleeEnabled || !IsCombatMovement() || m_unit->IsImmobilizedState() || m_rangedModeSetting == TYPE_NO_MELEE_MODE)
+        return;
+
+    bool allImmune = true;
+    bool canResume = false;
+    for (uint32 spellId : m_mainSpells)
+    {
+        SpellEntry const* spellInfo = sSpellTemplate.LookupEntry<SpellEntry>(spellId);
+        if (!spellInfo)
+            return;
+
+        if (AI::IsSpellIneffectiveForAI(m_unit, victim, spellInfo))
+            continue;
+
+        allImmune = false;
+        if (IsMainSpellPrevented(spellInfo))
+            continue;
+
+        uint32 cost = Spell::CalculatePowerCost(spellInfo, m_unit);
+        if (spellInfo->powerType == POWER_HEALTH)
+            canResume = canResume || m_unit->GetHealth() > cost;
+        else if (spellInfo->powerType < MAX_POWERS)
+            canResume = canResume || m_unit->GetPower(Powers(spellInfo->powerType)) >= cost;
+    }
+
+    if (allImmune)
+    {
+        if (!m_spellImmunityMelee)
+            m_spellImmunityRestoreRanged = m_currentRangedMode;
+        m_spellImmunityMelee = true;
+        if (m_currentRangedMode)
+            SetCurrentRangedMode(false);
+    }
+    else if (m_spellImmunityMelee && (!m_spellImmunityRestoreRanged || canResume))
+    {
+        const bool restoreRanged = m_spellImmunityRestoreRanged;
+        m_spellImmunityMelee = false;
+        m_spellImmunityRestoreRanged = false;
+        if (restoreRanged)
+            SetCurrentRangedMode(true);
+    }
+}
+
 enum EAIPoints
 {
     POINT_MOVE_DISTANCE
@@ -1078,6 +1158,9 @@ enum EAIPoints
 
 void UnitAI::DistanceYourself()
 {
+    if (m_spellImmunityMelee)
+        return;
+
     Unit* victim = m_unit->GetVictim();
     if (!victim->CanReachWithMeleeAttack(m_unit))
         return;
@@ -1158,9 +1241,10 @@ void UnitAI::UpdateAI(const uint32 diff)
         return;
 
     Unit* victim = m_unit->GetVictim();
+    UpdateSpellImmunityCombat();
     if (m_rangedMode && victim && CanExecuteCombatAction())
     {
-        if (m_rangedModeSetting == TYPE_PROXIMITY || m_rangedModeSetting == TYPE_DISTANCER)
+        if (!m_spellImmunityMelee && (m_rangedModeSetting == TYPE_PROXIMITY || m_rangedModeSetting == TYPE_DISTANCER))
         {
             if (!m_currentRangedMode && victim->IsImmobilizedState() && IsCombatMovement() && IsEligibleForDistancing() && !IsMainSpellPrevented(m_mainSpellInfo))
                 DistanceYourself();

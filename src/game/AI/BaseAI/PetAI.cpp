@@ -17,6 +17,7 @@
  */
 
 #include "PetAI.h"
+#include "AI/BaseAI/SpellImmunity.h"
 #include "Util/Errors.h"
 #include "Entities/Pet.h"
 #include "Entities/Player.h"
@@ -344,7 +345,7 @@ std::vector<std::tuple<SpellEntry const*, Unit*, bool>> PetAI::PickSpellWithTarg
             bool result;
             Unit* target;
             std::tie(result, target) = ChooseTarget(targeting, spellId);
-            if (!result)
+            if (!result || AI::IsSpellIneffectiveForAI(m_unit, target, spellInfo))
                 continue;
 
             if (!CanAutoCastAreaAura(spellInfo, target)) // prevent area aura spam
@@ -484,7 +485,7 @@ bool PetAI::CanAutoCastAreaAura(SpellEntry const* spellInfo, Unit* target) const
 
 bool PetAI::CanAutoCast(SpellEntry const* spellInfo, Unit* target) const
 {
-    if (!CanAutoCastAreaAura(spellInfo, target))
+    if (AI::IsSpellIneffectiveForAI(m_unit, target, spellInfo) || !CanAutoCastAreaAura(spellInfo, target))
         return false;
 
     for (int j = 0; j < MAX_EFFECT_INDEX; ++j)

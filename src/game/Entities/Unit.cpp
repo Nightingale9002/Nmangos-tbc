@@ -582,6 +582,8 @@ void Unit::Update(const uint32 diff)
 #endif
 
         AI()->UpdateAI(diff);   // AI not react good at real update delays (while freeze in non-active part of map)
+        if (AI() && IsAlive())
+            AI()->UpdateSpellImmunityCombat(); // Also reconcile scripts which override the common UpdateAI.
     }
 
     GetCombatManager().Update(diff);

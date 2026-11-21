@@ -34,6 +34,7 @@ npc_skyguard_prisoner
 EndContentData */
 
 #include "AI/ScriptDevAI/include/sc_common.h"
+#include "AI/BaseAI/SpellImmunity.h"
 #include "AI/ScriptDevAI/base/escort_ai.h"
 #include "AI/ScriptDevAI/base/pet_ai.h"
 #include "world_outland.h"
@@ -1213,11 +1214,17 @@ struct npc_avatar_of_terokkAI : public ScriptedAI
 
         if (m_uiAbilityTimer <= uiDiff)
         {
-            m_uiAbilityTimer = 12000;
-            m_creature->CastSpell(m_creature->GetVictim(), SPELL_FEATHER_BURST, TRIGGERED_NONE);
-            return;
+            SpellEntry const* spellInfo = GetSpellStore()->LookupEntry<SpellEntry>(SPELL_FEATHER_BURST);
+            if (!AI::IsSpellIneffectiveForAI(m_creature, m_creature->GetVictim(), spellInfo) &&
+                m_creature->CastSpell(m_creature->GetVictim(), SPELL_FEATHER_BURST, TRIGGERED_NONE) != SPELL_FAILED_IMMUNE)
+            {
+                m_uiAbilityTimer = 12000;
+                return;
+            }
+            m_uiAbilityTimer = 0;
         }
-        m_uiAbilityTimer -= uiDiff;
+        else
+            m_uiAbilityTimer -= uiDiff;
         DoMeleeAttackIfReady();
     }
 };

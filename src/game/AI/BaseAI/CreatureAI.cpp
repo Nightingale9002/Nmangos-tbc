@@ -48,6 +48,8 @@ CreatureAI::CreatureAI(Creature* creature, uint32 combatActions) :
 
 void CreatureAI::Reset()
 {
+    m_spellImmunityMelee = false;
+    m_spellImmunityRestoreRanged = false;
     m_currentRangedMode = m_rangedMode;
     m_attackDistance = m_chaseDistance;
 }

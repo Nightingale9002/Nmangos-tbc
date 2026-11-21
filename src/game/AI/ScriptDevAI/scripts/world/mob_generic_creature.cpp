@@ -108,13 +108,12 @@ struct generic_creatureAI : public ScriptedAI
                 if (info && (rand() % (m_creature->GetCreatureInfo()->Rank > 1 ? 2 : 5) == 0) && !GlobalCooldown)
                 {
                     // Cast the spell
-                    if (Healing)
-                        m_creature->CastSpell(m_creature, info, TRIGGERED_NONE);
-                    else
-                        m_creature->CastSpell(m_creature->GetVictim(), info, TRIGGERED_NONE);
+                    SpellCastResult result = m_creature->CastSpell(Healing ? m_creature : m_creature->GetVictim(), info, TRIGGERED_NONE);
 
-                    // Set our global cooldown
-                    GlobalCooldown = GENERIC_CREATURE_COOLDOWN;
+                    if (result != SPELL_FAILED_IMMUNE)
+                        GlobalCooldown = GENERIC_CREATURE_COOLDOWN;
+                    else
+                        m_creature->AttackerStateUpdate(m_creature->GetVictim());
                 }
                 else m_creature->AttackerStateUpdate(m_creature->GetVictim());
 
@@ -141,13 +140,12 @@ struct generic_creatureAI : public ScriptedAI
                 IsSelfRooted = true;
 
                 // Cast spell
-                if (Healing)
-                    m_creature->CastSpell(m_creature, info, TRIGGERED_NONE);
-                else
-                    m_creature->CastSpell(m_creature->GetVictim(), info, TRIGGERED_NONE);
+                SpellCastResult result = m_creature->CastSpell(Healing ? m_creature : m_creature->GetVictim(), info, TRIGGERED_NONE);
 
-                // Set our global cooldown
-                GlobalCooldown = GENERIC_CREATURE_COOLDOWN;
+                if (result != SPELL_FAILED_IMMUNE)
+                    GlobalCooldown = GENERIC_CREATURE_COOLDOWN;
+                else
+                    IsSelfRooted = false;
             }// If no spells available and we arn't moving run to target
             else if (IsSelfRooted)
             {

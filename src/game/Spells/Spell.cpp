@@ -17,6 +17,7 @@
  */
 
 #include "Spells/Spell.h"
+#include "AI/BaseAI/SpellImmunity.h"
 #include "Util/CallerAddress.h"     // [DIAG 2026-10-03]
 #include <atomic>                   // [HOLDER-UAF-FIX 2026-10-03] report cap
 #include <cstdlib>
@@ -470,6 +471,7 @@ Spell::Spell(WorldObject* caster, SpellEntry const* info, uint32 triggeredFlags,
     m_needAliveTargetMask = 0;
 
     m_ignoreHitResult = (triggeredFlags & TRIGGERED_IGNORE_HIT_CALCULATION) != 0;
+    m_ignoreAIImmunity = (triggeredFlags & TRIGGERED_IGNORE_AI_IMMUNITY) != 0;
     m_ignoreUnselectableTarget = m_IsTriggeredSpell || ((triggeredFlags & TRIGGERED_IGNORE_UNSELECTABLE_FLAG) != 0);
     m_ignoreCastTime = (triggeredFlags & TRIGGERED_INSTANT_CAST) != 0;
     m_ignoreUnattackableTarget = (triggeredFlags & TRIGGERED_IGNORE_UNATTACKABLE_FLAG) != 0;
@@ -5296,6 +5298,14 @@ SpellCastResult Spell::CheckCast(bool strict)
 
     Unit* target = m_targets.getUnitTarget();
     uint32 affectedMask = GetCheckCastEffectMask(m_spellInfo);
+    // Only reject a new ordinary NPC cast. Completion checks and all existing
+    // hit/effect immunity rules continue to resolve spells already in flight.
+    if (strict && m_caster && m_trueCaster->IsCreature() && !m_caster->IsControlledByPlayer()
+        && !m_IsTriggeredSpell && !m_triggeredByAuraSpell && !m_triggeredBySpellInfo
+        && !m_ignoreHitResult && !m_ignoreAIImmunity
+        && AI::IsSpellIneffectiveForAI(m_caster, target, m_spellInfo))
+        return SPELL_FAILED_IMMUNE;
+
     if (m_spellInfo->HasAttribute(SPELL_ATTR_EX5_IMPLIED_TARGETING) && target)
     {
         if (!(m_trueCaster->CanAssistSpell(target, m_spellInfo)))

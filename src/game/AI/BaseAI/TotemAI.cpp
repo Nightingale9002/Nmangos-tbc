@@ -17,6 +17,7 @@
  */
 
 #include "TotemAI.h"
+#include "AI/BaseAI/SpellImmunity.h"
 #include "Entities/Totem.h"
 #include "Entities/Creature.h"
 #include "Server/DBCStores.h"
@@ -86,14 +87,20 @@ void TotemAI::UpdateAI(const uint32 diff)
     // Search victim if no, not attackable, or out of range, or friendly (possible in case duel end)
     if (!victim ||
             !m_creature->CanAttackOnSight(victim) || !m_creature->IsWithinDistInMap(victim, maxRange) ||
-            m_creature->CanAssist(victim) || !victim->IsVisibleForOrDetect(m_creature, m_creature, false))
+            m_creature->CanAssist(victim) || !victim->IsVisibleForOrDetect(m_creature, m_creature, false) ||
+            AI::IsSpellIneffectiveForAI(m_creature, victim, spellInfo))
     {
         victim = nullptr;
 
         if (maxRange != 0.0f)
         {
-            MaNGOS::NearestAttackableUnitInObjectRangeCheck u_check(m_creature, m_creature->GetOwner(), maxRange);
-            MaNGOS::UnitLastSearcher<MaNGOS::NearestAttackableUnitInObjectRangeCheck> checker(victim, u_check);
+            MaNGOS::NearestAttackableUnitInObjectRangeCheck rangeCheck(m_creature, m_creature->GetOwner(), maxRange);
+            auto spellTargetCheck = [&](Unit* target)
+            {
+                // Reject immune targets before the nearest-target check shrinks its range.
+                return !AI::IsSpellIneffectiveForAI(m_creature, target, spellInfo) && rangeCheck(target);
+            };
+            MaNGOS::UnitLastSearcher<decltype(spellTargetCheck)> checker(victim, spellTargetCheck);
             Cell::VisitAllObjects(m_creature, checker, maxRange);
         }
         else
