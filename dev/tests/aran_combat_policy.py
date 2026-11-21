@@ -193,7 +193,10 @@ struct Group {
     GroupReference* GetFirstMember() const { return first; }
 };
 struct KnownSpell { int state = 0; bool disabled = false; };
+constexpr int MOVE_RUN_BACK = 1;
 struct Player : Unit {
+    float GetSpeed(int) const { return 4.5f; }
+    void SetFacingToObject(WorldObject*) {}
     PlayerbotAI* ai = nullptr;
     Group* group = nullptr;
     Unit* manual = nullptr;
@@ -348,6 +351,7 @@ namespace Movement {
         void MovebyPath(PointsArray const&) {}
         void SetFacing(WorldObject*) {}
         void SetWalk(bool) {}
+        void SetVelocity(float) {}
         int Launch() { ++bot.motion.launches;return 1; }
     };
 }
@@ -389,7 +393,7 @@ namespace ai { namespace encounterposition { namespace mechanics {
     using ::mechanics::MeleeGroundSlot;
     using ::mechanics::MoveToPoint;
 } } }
-struct BotMem { int spec=0;uint32 lastDecisionMs=100; };
+struct BotMem { int spec=0;uint32 lastDecisionMs=100;ObjectGuid aranFocus; };
 bool IsMeleeSpec(int spec) { return spec==1; }
 @FOCUS@
 @COLLECT_AOE@
@@ -443,8 +447,8 @@ void testDoor() {
     f.boss.z = 232.092f;
     for (int role : {0,1,2,3,4}) {
         f.bot.role=role;f.boss.castId=0;
-        check(mechanics::DoorBacklineSlot(&f.bot,slot)==(role>=2),"routine backline roles");
-        if (role >= 2) {
+        check(mechanics::DoorBacklineSlot(&f.bot,slot)==(role==4),"only the healer uses the routine door slot");
+        if (role == 4) {
             close(slot.x,retreatX,"routine uses the fixed retreat x");
             close(slot.y,retreatY,"routine uses the fixed retreat y");
             close(slot.z,retreatZ,"routine uses the fixed retreat floor");
@@ -509,7 +513,8 @@ void testFocus() {
       DynamicObject ground;ground.map=&f.map;ground.z=10;ground.spell=29951;ground.radius=1;
       f.map.dynamics[900]=&ground;f.ai.context.dynamics={900};f.map.routeMode=safe?0:1;
       f.focus();check(f.bot.victim==&f.boss,"affected melee attacks boss with or without safe ground slot");
-      f.bot.manual=&f.water;f.focus();check(f.bot.victim==&f.water,"manual skull wins over ground fallback"); }
+      f.bot.manual=&f.water;f.focus();check(f.bot.victim==&f.water,"manual skull wins over ground fallback");
+      f.water.immune=true;f.focus();check(f.bot.victim==&f.boss,"banished water is skipped even when marked"); }
     { Fixture f;f.water.x=35;f.bot.manual=&f.water;f.focus();check(f.bot.victim==&f.water,"manual skull overrides automatic range choice"); }
     for (int role : {0,4}) { Fixture f;f.bot.role=role;check(!f.focus(),"tank and healer excluded");check(f.bot.victim==&f.boss,"support role victim unchanged"); }
     for (int reason=0;reason<5;++reason) { Fixture f;
