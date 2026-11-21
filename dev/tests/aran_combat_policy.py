@@ -504,14 +504,14 @@ void testFocus() {
     // not make the short-range actor inherit a farther selection on next tick.
     { Fixture f;f.water.x=35;f.water.anchorDistance=1;f.alternate.allowed=true;f.alternate.x=20;f.alternate.anchorDistance=2;
       check(TryEncounterAddFocus(&f.peerAI,&f.peerMemory),"long-range peer handled");check(f.peer.victim==&f.water,"long-range actor picks nearer-to-boss water");
-      f.focus();check(f.bot.victim==&f.alternate,"short-range actor selects its reachable water");
-      f.focus();check(f.bot.victim==&f.alternate,"short-range cache stable");
-      TryEncounterAddFocus(&f.peerAI,&f.peerMemory);check(f.peer.victim==&f.water,"per-actor caches remain independent"); }
+      f.focus();check(f.bot.victim==&f.water,"short-range actor keeps the shared water target");
+      f.focus();check(f.bot.victim==&f.water,"shared cache stable");
+      TryEncounterAddFocus(&f.peerAI,&f.peerMemory);check(f.peer.victim==&f.water,"both casters keep one shared target"); }
     { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.map.policyBoss=nullptr;
       f.bot.manual=&f.boss;f.water.x=35;
       check(f.focus(),"Illhoof chain claims the target");check(f.bot.victim==&f.water,"chain preempts boss mark even outside range");
       f.water.alive=false;
-      check(!f.focus() && f.memory.encounterFocus == ObjectGuid(),"dead chain releases encounter focus"); }
+      check(f.focus() && f.bot.victim==&f.boss,"dead chain returns to Illhoof"); }
     { Fixture f;f.water.x=90;f.memory.spec=1;f.bot.role=1;f.focus();
       check(f.bot.victim==&f.water && f.bot.lastMelee,"melee selects distant water for melee chase"); }
     for (bool safe : {false,true}) { Fixture f;f.memory.spec=1;f.bot.role=1;
@@ -526,17 +526,17 @@ void testFocus() {
       if(reason==0)f.water.allowed=false;if(reason==1)f.water.immune=true;if(reason==2)f.water.attackable=false;
       if(reason==3)f.water.entry=999;if(reason==4)f.water.urgent=false;
       f.focus();check(f.bot.victim==&f.boss,"target admission and priority preserved"); }
-    { Fixture f;f.water.los=false;f.alternate.allowed=true;f.alternate.x=20;f.focus();check(f.bot.victim==&f.alternate,"in-LOS water has priority"); }
-    { Fixture f;f.water.x=35;f.bot.rangeMod=6;f.focus();check(f.bot.victim==&f.water,"spell range talent modifier applied"); }
-    { Fixture f;Item weapon;weapon.proto.RangedModRange=150;f.bot.weapon=&weapon;
+    { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;f.water.los=false;f.alternate.allowed=true;f.alternate.x=20;f.focus();check(f.bot.victim==&f.alternate,"in-LOS water has priority"); }
+    { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;f.water.x=35;f.bot.rangeMod=6;f.focus();check(f.bot.victim==&f.water,"spell range talent modifier applied"); }
+    { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;Item weapon;weapon.proto.RangedModRange=150;f.bot.weapon=&weapon;
       sServerFacade.spells[101].attributes=SPELL_ATTR_USES_RANGED_SLOT;f.water.x=44;f.focus();
       check(f.bot.victim==&f.water,"ranged weapon range modifier applied"); }
-    { Fixture f;sServerFacade.ranges[101]={8,30,0};f.water.x=7;f.alternate.allowed=true;f.alternate.x=20;f.focus();check(f.bot.victim==&f.alternate,"ranged minimum range respected"); }
+    { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;sServerFacade.ranges[101]={8,30,0};f.water.x=7;f.alternate.allowed=true;f.alternate.x=20;f.focus();check(f.bot.victim==&f.alternate,"ranged minimum range respected"); }
     for (float range : {20,30,40}) for (float distance : {19.9f,20.f,20.1f,29.9f,30.f,30.1f,39.9f,40.f,40.1f}) {
-      Fixture f;sServerFacade.ranges[101].maxRange=range;f.water.x=distance;f.water.anchorDistance=1;
+      Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;sServerFacade.ranges[101].maxRange=range;f.water.x=distance;f.water.anchorDistance=1;
       f.alternate.allowed=true;f.alternate.x=20;f.alternate.anchorDistance=2;f.focus();
       check(f.bot.victim==(distance<=range ? static_cast<Unit*>(&f.water) : &f.alternate),"per-spell range boundary"); }
-    for (int reason=0;reason<9;++reason) { Fixture f;
+    for (int reason=0;reason<9;++reason) { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;
       if(reason==0)f.bot.known[101].state=PLAYERSPELL_REMOVED;
       if(reason==1)f.bot.known[101].disabled=true;
       if(reason==2)sServerFacade.spells[101].passive=true;
@@ -547,7 +547,7 @@ void testFocus() {
       if(reason==7)sServerFacade.ranges.erase(101);
       if(reason==8)sServerFacade.spells.erase(101);
       f.focus();check(f.bot.victim==&f.water,"last eligible water remains the movement target without a ready range"); }
-    { Fixture f;sServerFacade.spells[101].direct=false;sServerFacade.spells[101].periodic=true;
+    { Fixture f;f.boss.entry=15688;f.water.entry=17248;f.alternate.entry=17248;sServerFacade.spells[101].direct=false;sServerFacade.spells[101].periodic=true;
       f.focus();check(f.bot.victim==&f.water,"periodic damage spell range accepted"); }
     { Fixture f;SpellEntry offensive{200,0};SpellEntry helpful{201,0};helpful.positive=true;
       Spell bad{&offensive},good{&helpful};f.bot.casts[CURRENT_GENERIC_SPELL]=&bad;f.bot.casts[CURRENT_CHANNELED_SPELL]=&good;
