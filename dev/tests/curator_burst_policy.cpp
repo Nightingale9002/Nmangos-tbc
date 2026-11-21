@@ -4,6 +4,11 @@
 int main() {
     using namespace ai::bossburst;
     unsigned checks = 0;
+    for (auto const hp : { 60.01f, 60.0f, 59.99f, 30.0f })
+    {
+        assert(PrinceBurstReady(hp) == (hp != 60.01f));
+        ++checks;
+    }
     for (bool encounter : {false, true}) for (bool alive : {false, true})
     for (bool engaged : {false, true}) for (bool evocation : {false, true}) {
         Decision d = Decide(encounter, alive, engaged, evocation);
