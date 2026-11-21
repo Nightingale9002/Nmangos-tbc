@@ -64,6 +64,7 @@ source = r'''
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -137,12 +138,6 @@ struct WorldObject {
     float GetPositionX() const { return x; }
     float GetPositionY() const { return y; }
     float GetPositionZ() const { return z; }
-};
-struct InstanceData { virtual ~InstanceData() = default; };
-struct GameObject : WorldObject {};
-struct ScriptedInstance : InstanceData {
-    GameObject* door = nullptr;
-    GameObject* GetSingleGameObjectFromStorage(uint32 id, bool) { return id == 184517 ? door : nullptr; }
 };
 struct Unit : WorldObject {
     ObjectGuid guid;
@@ -239,12 +234,10 @@ struct Map {
     // 3 vertical excursion; 4 actual endpoint differs from requested point.
     int routeMode = 0;
     unsigned routeCalls = 0;
-    ScriptedInstance data;
     Store store;
     Unit* policyBoss = nullptr;
     std::map<ObjectGuid,DynamicObject*> dynamics;
     Store& GetObjectsStore() { return store; }
-    InstanceData* GetInstanceData() { return &data; }
     Unit* GetUnit(ObjectGuid guid) { auto i=store.creatures.find(guid); return i==store.creatures.end()?nullptr:i->second; }
     float GetHeight(float, float, float, bool) const { return height; }
     DynamicObject* GetDynamicObject(ObjectGuid guid) {
@@ -414,7 +407,6 @@ void check(bool condition, char const* label) {
 void close(float actual,float expected,char const* label) { check(std::fabs(actual-expected)<0.001f,label); }
 struct Fixture {
     Map map;
-    GameObject door;
     Creature boss, water, alternate;
     Group group;
     Player bot, peer, human;
@@ -434,7 +426,6 @@ struct Fixture {
         group.first=&member;
         map.policyBoss=&boss;
         map.store.creatures={{boss.guid,&boss},{water.guid,&water},{alternate.guid,&alternate}};
-        door.x=100;door.y=0;door.z=10;map.data.door=&door;
         bot.known={{101,{}}};peer.known={{102,{}}};
         sServerFacade.spells.clear();sServerFacade.ranges.clear();
         sServerFacade.spells[101]={101,101};sServerFacade.ranges[101]={0,30,0};
@@ -446,30 +437,38 @@ struct Fixture {
 };
 void testDoor() {
     Fixture f;partypos::Slot slot;
+    constexpr float retreatX = -11186.568f, retreatY = -1884.603f, retreatZ = 231.722f;
+    f.boss.x = -11164.800f;
+    f.boss.y = -1912.010f;
+    f.boss.z = 232.092f;
     for (int role : {0,1,2,3,4}) {
         f.bot.role=role;f.boss.castId=0;
         check(mechanics::DoorBacklineSlot(&f.bot,slot)==(role>=2),"routine backline roles");
+        if (role >= 2) {
+            close(slot.x,retreatX,"routine uses the fixed retreat x");
+            close(slot.y,retreatY,"routine uses the fixed retreat y");
+            close(slot.z,retreatZ,"routine uses the fixed retreat floor");
+        }
         check(!mechanics::MurmurMayMoveWhileCasting(&f.bot),"routine slot cannot interrupt");
         f.boss.castId=29973;
         check(mechanics::DoorBacklineSlot(&f.bot,slot),"AE gives every role a door slot");
         check(slot.role==role && slot.guid==f.bot.guid.value,"slot keeps role and actor");
-        close(slot.x,35,"shared 35yd door destination");close(slot.y,0,"door axis");close(slot.z,10,"ground height");
+        close(slot.x,retreatX,"shared retreat x");close(slot.y,retreatY,"shared retreat y");close(slot.z,retreatZ,"shared retreat floor");
+        close(std::hypot(slot.x-f.boss.x,slot.y-f.boss.y),35,"35yd from the Blink marker");
         check(mechanics::MurmurMayMoveWhileCasting(&f.bot),"AE interrupts casting for every role");
         f.boss.castId=29969;
         check(!mechanics::MurmurMayMoveWhileCasting(&f.bot),"Blizzard alone cannot interrupt");
     }
     f.bot.role=0;f.boss.castId=29973;
-    // Translate/rotate the boss-door axis; the offset remains exactly 35yd.
-    for (auto vector : {std::pair<float,float>{3,4},{-4,3},{-3,-4},{4,-3}}) {
-        f.boss.x=17;f.boss.y=-9;f.door.x=f.boss.x+vector.first;f.door.y=f.boss.y+vector.second;
-        check(mechanics::DoorBacklineSlot(&f.bot,slot),"translated escape slot");
-        close(std::hypot(slot.x-f.boss.x,slot.y-f.boss.y),35,"escape radius independent of location");
-        check((slot.x-f.boss.x)*vector.first+(slot.y-f.boss.y)*vector.second>0,"escape toward door");
-    }
-    f.map.height=16;check(!mechanics::DoorBacklineSlot(&f.bot,slot),"reject wrong floor");
-    f.map.height=std::numeric_limits<float>::quiet_NaN();check(!mechanics::DoorBacklineSlot(&f.bot,slot),"reject invalid floor");
-    f.map.height=10;f.map.data.door=nullptr;check(!mechanics::DoorBacklineSlot(&f.bot,slot),"door required");
-    f.map.data.door=&f.door;f.boss.engaged=false;check(!mechanics::DoorBacklineSlot(&f.bot,slot),"party encounter required");
+    // First failed cast in the trial: the old 35yd projection overshot the door.
+    f.boss.x = -11171.675f;
+    f.boss.y = -1909.372f;
+    f.boss.z = 232.009f;
+    check(mechanics::DoorBacklineSlot(&f.bot,slot),"retreat still assigned when the boss moves toward the door");
+    close(slot.x,retreatX,"boss movement leaves retreat x fixed");
+    close(slot.y,retreatY,"boss movement leaves retreat y fixed");
+    close(slot.z,retreatZ,"boss movement leaves retreat floor fixed");
+    f.boss.engaged=false;check(!mechanics::DoorBacklineSlot(&f.bot,slot),"party encounter required");
     f.boss.engaged=true;f.map.id=555;check(!mechanics::DoorBacklineSlot(&f.bot,slot),"policy map scope");
     mechanics::States()[f.bot.guid.value].boom=true;
     check(mechanics::MurmurMayMoveWhileCasting(&f.bot),"existing Murmur boom permission preserved");
@@ -560,8 +559,8 @@ void testMeleeGround() {
     check(mechanics::MechanicActive(&f.bot),"ground sidestep owns mechanic position");
     check(mechanics::MechanicSlot(&f.bot,slot),"ground sidestep supplied by shared mechanic provider");
     f.boss.castId=29973;check(mechanics::MechanicSlot(&f.bot,slot),"AE plus Blizzard has mechanic slot");
-    close(slot.x,35,"AE door escape takes precedence over melee ground dodge");
-    close(slot.y,0,"AE precedence keeps door direction");f.boss.castId=0;
+    close(slot.x,-11186.568f,"AE door escape takes precedence over melee ground dodge");
+    close(slot.y,-1884.603f,"AE precedence keeps the fixed retreat y");f.boss.castId=0;
     for(int mode : {1,2,3,4}) {
         f.map.routeMode=mode;f.map.routeCalls=0;
         check(plan() && affected,"no admissible route keeps affected melee hold slot");
