@@ -56,6 +56,7 @@
 #include "AI/ScriptDevAI/include/sc_grid_searchers.h"
 #include "Maps/InstanceData.h"
 #include "Entities/Transports.h"
+#include "Movement/BotGroundMovement.h"
 #include "MotionGenerators/PathFinder.h"
 
 pEffect SpellEffects[MAX_SPELL_EFFECTS] =
@@ -7870,11 +7871,28 @@ void Spell::EffectPullTowards(SpellEffectIndex eff_idx)
         dist = sqrt(unitTarget->GetDistance2d(x, y, DIST_CALC_NONE));
     }
 
+    float speedXY = float(std::max(1, m_spellInfo->EffectMiscValue[eff_idx])) * 0.1f;
+#ifdef ENABLE_PLAYERBOTS
+    // Aran blinks to the library center before Magnetic Pull. A general
+    // knockback can pick a lower floor when the arc clips the room geometry.
+    if (m_spellInfo->Id == 30010 && m_caster->GetMapId() == 532
+        && unitTarget->IsPlayer() && !static_cast<Player*>(unitTarget)->isRealPlayer())
+    {
+        float floor;
+        if (Movement::GroundBotFloorZ(*unitTarget, x, y, z + 1.0f, 3.0f, floor))
+            z = floor;
+        if (unitTarget->GetDistance(x, y, z, DIST_CALC_NONE) < 0.01f)
+            return;
+        MotionMaster& motion = *unitTarget->GetMotionMaster();
+        MotionMaster::MovementScope forcedMovement(motion, MovementOwner::Native);
+        motion.MoveJump(x, y, z, speedXY, 0.0f);
+        return;
+    }
+#endif
     if (dist < 0.1f)
         return;
 
     // Projectile motion
-    float speedXY = float(std::max(1, m_spellInfo->EffectMiscValue[eff_idx])) * 0.1f;
     float time = dist / speedXY;
     float speedZ = ((z - unitTarget->GetPositionZ()) + 0.5f * time * time * Movement::gravity) / time;
     float angle = unitTarget->GetAngle(x, y);
