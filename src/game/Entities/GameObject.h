@@ -847,6 +847,8 @@ class GameObject : public WorldObject
 
         uint32 GetUseCount() const { return m_useTimes; }
         uint32 GetUniqueUseCount() const { return m_UniqueUsers.size(); }
+        ObjectGuid const& GetFirstUserGuid() const { return m_firstUser; }
+        bool HasUniqueUser(ObjectGuid const& guid) const { return m_UniqueUsers.count(guid) != 0; }
 
         void SaveRespawnTime() override;
 
