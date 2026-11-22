@@ -23,6 +23,7 @@ EndScriptData */
 
 #include "AI/ScriptDevAI/include/sc_common.h"
 #include "zulaman.h"
+#include "Movement/MoveSpline.h"
 #include "MotionGenerators/WaypointManager.h"
 #include "Globals/ObjectMgr.h"
 #include "Maps/MapPersistentStateMgr.h"
@@ -407,6 +408,7 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             instance->GetVariableManager().SetVariable(WORLD_STATE_ZUL_AMAN_EVENT_RUN_IS_ACTIVE, data == IN_PROGRESS);
             break;
         case TYPE_AKILZON:
+            m_akilzonRain = false;
             if (data != IN_PROGRESS) // start is done with delay in boss script
                 SetDoorStateExplicit(instance, GO_WIND_DOOR, true);
             if (data == DONE)
@@ -422,6 +424,7 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             m_auiEncounter[type] = data;
             break;
         case TYPE_NALORAKK:
+            m_bearCharge = {};
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ALTAR_TORCH_BEAR_GOD, true);
@@ -569,7 +572,7 @@ void instance_zulaman::Load(const char* chrIn)
     m_bearRestorePosition = m_uiBearEventPhase != 0 && GetData(TYPE_NALORAKK) != DONE;
 
     // Skip m_encounter[7], to start the time event properly if needed
-    for (uint8 i = 0; i < MAX_ENCOUNTER - 1; ++i)
+    for (uint8 i = 0; i < MAX_ZULAMAN_ENCOUNTERS - 1; ++i)
     {
         if (m_auiEncounter[i] == IN_PROGRESS)
             m_auiEncounter[i] = NOT_STARTED;
@@ -949,6 +952,7 @@ void instance_zulaman::Update(uint32 diff)
 
 void instance_zulaman::ChangeWeather(bool rain)
 {
+    m_akilzonRain = rain;
     WorldPacket data(SMSG_WEATHER, 4 + 4 + 1);
     data << uint32(rain ? 4 : 1);
     data << float(rain ? 0.75f : 0);
@@ -959,6 +963,18 @@ void instance_zulaman::ChangeWeather(bool rain)
         Player* player = ref.getSource();
         player->GetSession()->SendPacket(data);
     }
+}
+
+void instance_zulaman::SetBearCharge(Creature const& bear, ObjectGuid target)
+{
+    auto const& spline = *bear.movespline;
+    m_bearCharge = {};
+    m_bearCharge.target = target;
+    m_bearCharge.started = WorldTimer::getMSTime();
+    m_bearCharge.duration = spline.Duration();
+    auto const& path = spline._Spline();
+    for (auto point = path.first(); point <= path.last(); ++point)
+        m_bearCharge.path.push_back(path.getPoint(point));
 }
 
 void instance_zulaman::ShowChatCommands(ChatHandler* handler)

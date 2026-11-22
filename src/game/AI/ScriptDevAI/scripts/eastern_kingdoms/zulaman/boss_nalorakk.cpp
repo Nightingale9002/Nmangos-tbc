@@ -23,6 +23,7 @@ EndScriptData */
 
 #include "AI/ScriptDevAI/include/sc_common.h"
 #include "zulaman.h"
+#include "Movement/MoveSpline.h"
 #include "AI/ScriptDevAI/base/CombatAI.h"
 
 enum
@@ -203,8 +204,12 @@ struct boss_nalorakkAI : public CombatAI
                 if (!target)
                     target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER);
 
+                uint32 const previousSpline = m_creature->movespline->GetId();
                 if (DoCastSpellIfCan(target, SPELL_SURGE) == CAST_OK)
                 {
+                    if (m_instance && target && !m_creature->movespline->Finalized()
+                        && m_creature->movespline->GetId() != previousSpline)
+                        m_instance->SetBearCharge(*m_creature, target->GetObjectGuid());
                     DoScriptText(SAY_SURGE, m_creature);
                     ResetCombatAction(action, urand(15000, 32500));
                 }

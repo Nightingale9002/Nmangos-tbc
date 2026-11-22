@@ -9,7 +9,7 @@
 
 enum InstanceZA
 {
-    MAX_ENCOUNTER           = 13,
+    MAX_ZULAMAN_ENCOUNTERS  = 13,
     MAX_VENDOR              = 2,
     MAX_CHESTS              = 4,
     MAX_BEAR_WAVES          = 4,
@@ -49,7 +49,7 @@ enum InstanceZA
     TYPE_TANZAR             = 8,
     TYPE_KRAZ               = 9,
     TYPE_ASHLI              = 10,
-    TYPE_HARKOR             = 11, // Must be MAX_ENCOUNTER -1
+    TYPE_HARKOR             = 11,
 
     TYPE_AKILZON_GAUNTLET   = 12,
 
@@ -233,6 +233,18 @@ class instance_zulaman : public ScriptedInstance
         ObjectGuid m_GongGuardianAttackerGuid;
 
         void ChangeWeather(bool rain);
+        bool HasAkilzonRain() const { return m_akilzonRain; }
+
+        struct BearCharge
+        {
+            std::vector<G3D::Vector3> path;
+            ObjectGuid target;
+            uint32 started = 0;
+            uint32 duration = 0;
+        };
+
+        BearCharge const& GetBearCharge() const { return m_bearCharge; }
+        void SetBearCharge(Creature const& bear, ObjectGuid target);
 
         void ShowChatCommands(ChatHandler* handler) override;
         void ExecuteChatCommand(ChatHandler* handler, char* args) override;
@@ -252,7 +264,7 @@ class instance_zulaman : public ScriptedInstance
         bool SendNextBearWave();
 
         std::string m_strInstData;
-        uint32 m_auiEncounter[MAX_ENCOUNTER];
+        uint32 m_auiEncounter[MAX_ZULAMAN_ENCOUNTERS];
         uint32 m_auiRandVendor[MAX_VENDOR];
         TimeEventNpcInfo m_aEventNpcInfo[MAX_CHESTS];
 
@@ -271,6 +283,8 @@ class instance_zulaman : public ScriptedInstance
         bool m_bearWaveResetPending = false;
         bool m_bearRestorePosition = false;
         uint32 m_bearEventResetCooldown;
+        bool m_akilzonRain = false;
+        BearCharge m_bearCharge;
 
         GuidSet sAkilzonTrashGuidSet;
 
