@@ -601,7 +601,7 @@ namespace
     }
 }
 
-void Group::SetTargetIcon(uint8 id, ObjectGuid targetGuid, ObjectGuid changer)
+void Group::SetTargetIcon(uint8 id, ObjectGuid targetGuid, ObjectGuid changer, bool playerSet)
 {
     if (id >= TARGET_ICON_COUNT)
         return;
@@ -616,6 +616,7 @@ void Group::SetTargetIcon(uint8 id, ObjectGuid targetGuid, ObjectGuid changer)
                 SetTargetIcon(i, ObjectGuid(), changer);
 
     m_targetIcons[id] = targetGuid;
+    m_playerTargetIcons[id] = playerSet && !targetGuid.IsEmpty();
 
     WorldPacket data(MSG_RAID_TARGET_UPDATE, (1 + 1 + 8));
     data << uint8(0);                                       // set targets

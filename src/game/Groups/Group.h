@@ -240,7 +240,7 @@ class Group
 
         // [2026-10-18 站长口径] 团队标记（骷髅等）的"标记 / 改标 / 清标"要落盘到日志：
         //   changer = 谁改的（玩家 guid；bot/内部调用留空即可）。默认参数保证旧调用点不用改。
-        void SetTargetIcon(uint8 id, ObjectGuid targetGuid, ObjectGuid changer = ObjectGuid());
+        void SetTargetIcon(uint8 id, ObjectGuid targetGuid, ObjectGuid changer = ObjectGuid(), bool playerSet = false);
 
         void SetDifficulty(Difficulty difficulty);
         Difficulty GetDifficulty() const { return m_difficulty; }
@@ -281,6 +281,7 @@ class Group
         BoundInstancesMap& GetBoundInstances(Difficulty difficulty) { return m_boundInstances[difficulty]; }
 
         ObjectGuid GetTargetIcon(int index) { return m_targetIcons[index]; }
+        bool IsPlayerTargetIcon(int index) const { return m_targetIcons[index] && m_playerTargetIcons[index]; }
 
         MaNGOS::unique_weak_ptr<Group> GetWeakPtr() const { return m_scriptRef; }
 
@@ -366,6 +367,7 @@ class Group
         Difficulty          m_difficulty;
         BattleGround*       m_bgGroup;
         ObjectGuid          m_targetIcons[TARGET_ICON_COUNT];
+        bool                m_playerTargetIcons[TARGET_ICON_COUNT] = {};
         LootMethod          m_lootMethod;
         ItemQualities       m_lootThreshold;
         ObjectGuid          m_masterLooterGuid;

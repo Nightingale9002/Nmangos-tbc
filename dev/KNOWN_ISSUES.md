@@ -12379,6 +12379,8 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 
 **2026-11-20 骷髅集火时的坦克追击。** `DpsFsm.cpp → TickTankFsm()/TryTankSkullApproach()` 将已接战的骷髅追击排在日常维护和仇恨循环之前，保命、救场、接漏怪、必需姿态和机制走位仍优先。追击坦克已经选中或正在承接的队伍骷髅，使用现有目标准入与安全落点。目标超出近处接怪扫描时依然可在视野内追击。`TankApproach()` 按目标记录追击节流，换标可以立即尝试。只有确认该目标的移动路径已启动或仍在运行才报告追击成功。`[TANK-APPROACH]` 增加 `skull` 和 `started`，区分骷髅追击、落点可用和移动实际启动。
 
+2026-11-23 站长明确授权真人骷髅和手动 `pull` 直接起手。祖阿曼记录中两个坦克已选中同一标记，距离约 55 码且视线被挡，安全站位求解失败，移动未启动。`GroupHandler.cpp → HandleRaidTargetUpdateOpcode()` 记录客户端标记来源，`DpsFsm.cpp → TryTankSkullApproach()` 允许坦克主动接战该骷髅，切到近战距离后恢复挥砍。`PullActions.cpp → ReachPullAction::Execute()` 对真人手动 `pull` 使用射程、视线与地图寻路起手，跳过队伍准备预约和额外安全点筛选。沿用原有战斗控制权分配。
+
 源码核对发现维护先行、近处扫描为空和移动提交未起步均可造成停步。现有现场日志缺少标记和移动回执，尚不能认定每次停步的成因。30 项抽取生产函数的离线检查通过，覆盖资格、换标、移动拒绝和职责顺序。WSL `Ubuntu-20.04` 使用当前工作树完整构建 `mangosd` 通过，构建包含其他会话保留的未提交改动，MD5 `04ddfaf23e9df2538345c024e5380d7b`。尚无本轮游戏实测。
 
 `PlayerbotAI.cpp → BotSpellReflectionRisk()/CanCastSpell()/CastSpellBody()/UpdateAI()`按核心IsReflectableSpell、正负效果和GetReflectChance(当前学派)拦截反射技能，并在反射光环出现时中断尚在读条/引导的受影响技能；自身/友方增益、不匹配学派、不可反射技能不因该闸被禁。31534实测模板为100%反射光环28。`UpdateAI()`另在非真人、脱战、不传送时清除非当前地图的个人副本绑定，使旧个人CD不挡下一轮；不解绑正占用地图、不重置/删除共享实例，也不清队伍绑定。
@@ -13473,6 +13475,8 @@ WSL Ubuntu-20.04 `mangosd` 构建和 69 项离线检查通过。馆长本地 55.
 
 #### 2.5) 近战找背 / 武器与专精
 
+2026-11-23 通用正面避让。近战怪短暂读条期间继续按当前朝向判断近战正面。`PartyPositionCoordinator.h → FindNearestCombatPosition()/FindCombatPositionAroundTarget()` 直接核验当前敌人的正面，保留背刺、撕碎所需的背后约束。近战贴近、远程退距和治疗找位同步使用当前朝向。坦克正面承怪继续由坦克策略管理。
+
 - **近战都要找背**：`dpsfsm::GetBehind()` 取"目标背后 0.8×攻击距离"的点，用 `MovePoint` 走过去；
   已经在背后（`Unit::IsFacingTargetsBack`）就不动。**它不占 GCD**（只走位，不 return true），
   战士/盗贼/野性德/惩戒骑/增强萨全部接入。原因：毁伤/背刺/撕碎要求背身；其它近战站背后可避开招架/格挡。
@@ -13497,6 +13501,8 @@ WSL Ubuntu-20.04 `mangosd` 构建和 69 项离线检查通过。馆长本地 55.
   60 秒窗口实测能喝到 13 次，法系 dps 明显抬起来（fire 344→766、balance 565→900）。
 
 #### 2.7) 猎人（bm / marks）—— 卡在"自动射击起不来"
+
+2026-11-23 宁神射击接入猎人战斗状态机。`DpsFsm.cpp → TickHunterFsm()` 在普通输出前调用 `OffensiveDispelActions.cpp → FindDispelEnemy()`，按法术数据查找已接战且允许出手目标身上的 `DISPEL_ENRAGE` 正面光环。距离、视线、冷却和仇恨检查都通过时可以直接对有狂暴的目标射击。
 
 猎人先后踩了四个坑，前三个已修，第四个仍未闭环：
 
