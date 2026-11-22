@@ -68,7 +68,9 @@ float VisibilityData::GetVisibilityDistanceFor(WorldObject* obj) const
 
 bool VisibilityData::CanDetectInvisibilityOf(WorldObject const* target) const
 {
-    if (uint32 mask = (GetInvisibilityDetectMask() & target->GetVisibilityData().GetInvisibilityMask()))
+    VisibilityData const& targetVisibility = target->GetVisibilityData();
+    uint32 const targetMask = targetVisibility.GetInvisibilityMask();
+    if (uint32 mask = GetInvisibilityDetectMask() & targetMask)
     {
         for (int32 i = 0; i < INVISIBILITY_TYPE_MAX; ++i)
         {
@@ -84,6 +86,25 @@ bool VisibilityData::CanDetectInvisibilityOf(WorldObject const* target) const
             if (invLevel <= detectLevel)
                 return true;
         }
+    }
+
+    // Bot gear does not include quest sight items. Match their detection strengths
+    // for creatures, including when the observer is a pet controlled by a bot.
+    if (target->IsCreature() && m_owner->IsUnit())
+    {
+        constexpr uint32 visionsOfThePast = 4;
+        constexpr uint32 spectreclesFirst = 7;
+        constexpr uint32 spectreclesSecond = 8;
+        bool const questSight = ((targetMask & (1u << visionsOfThePast))
+                && targetVisibility.GetInvisibilityValue(visionsOfThePast) <= 1000) // Spectral Essence (17623)
+            || ((targetMask & (1u << spectreclesFirst))
+                && targetVisibility.GetInvisibilityValue(spectreclesFirst) <= 200) // Spectrecles (37468)
+            || ((targetMask & (1u << spectreclesSecond))
+                && targetVisibility.GetInvisibilityValue(spectreclesSecond) <= 550); // Spectrecles (37495/39841)
+        if (questSight)
+            if (Player const* player = static_cast<Unit const*>(m_owner)->GetControllingPlayer())
+                if (WorldSession const* session = player->GetSession(); session && session->GetRemoteAddress() == "disconnected/bot")
+                    return player->IsAlive();
     }
 
     return false;
