@@ -56,8 +56,9 @@ namespace
 class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
 {
     public:
-        KnockbackAirMovement(Movement::MoveSplineInit& spline, uint32 id, float x, float y, float z)
-            : EffectMovementGenerator(spline, id), m_destination(x, y, z) {}
+        KnockbackAirMovement(Movement::MoveSplineInit& spline, uint32 id, G3D::Vector3 const& destination,
+            bool fallAtEnd)
+            : EffectMovementGenerator(spline, id), m_destination(destination), m_fallAtEnd(fallAtEnd) {}
 
         bool Update(Unit& owner, uint32 const& diff) override
         {
@@ -73,12 +74,13 @@ class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
         void Finalize(Unit& owner) override
         {
             EffectMovementGenerator::Finalize(owner);
-            if (m_arrived)
+            if (m_arrived && m_fallAtEnd)
                 owner.GetMotionMaster()->StartFall(ObjectGuid(), 0, true);
         }
 
     private:
         G3D::Vector3 const m_destination;
+        bool const m_fallAtEnd;
         bool m_arrived = false;
 };
 
@@ -357,7 +359,8 @@ void MotionMaster::UpdateMotion(uint32 diff)
 {
     MovementScope native(*this, MovementOwner::Native);
     RefreshBotMotion();
-    if (m_owner->hasUnitState(UNIT_STAT_CAN_NOT_MOVE))
+    if (m_owner->hasUnitState(UNIT_STAT_CAN_NOT_MOVE)
+        && !(m_owner->movespline->Finalized() && IsBotKnockback()))
         return;
 
     // [DOOR-DIAG] 2026-10-02: a non-alive creature should sit on its idle generator (set by
@@ -885,7 +888,41 @@ void MotionMaster::MoveJump(float x, float y, float z, float horizontalSpeed, fl
         Mutate(new EffectMovementGenerator(init, id, false));
     }
     else
-        Mutate(new KnockbackAirMovement(init, id, x, y, z));
+        Mutate(new KnockbackAirMovement(init, id, G3D::Vector3(x, y, z), true));
+}
+
+bool MotionMaster::IsBotKnockback() const
+{
+    return !empty() && top()->GetMovementGeneratorType() == EFFECT_MOTION_TYPE
+        && dynamic_cast<KnockbackAirMovement const*>(top()) != nullptr;
+}
+
+bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory, float horizontalSpeed,
+    bool supported)
+{
+    if (trajectory.size() < 2 || m_owner->hasUnitState(UNIT_STAT_NO_FREE_MOVE))
+        return false;
+
+    // Use the collision-tested segments as the TBC movement spline.
+    float distance = 0.f;
+    for (size_t index = 1; index < trajectory.size(); ++index)
+        distance += (trajectory[index] - trajectory[index - 1]).length();
+    auto const delta = trajectory.back() - trajectory.front();
+    float const horizontal = std::hypot(delta.x, delta.y);
+    if (distance < 0.01f || horizontal < 0.001f)
+        return false;
+
+    MovementScope native(*this, MovementOwner::Native);
+    if (IsBotKnockback())
+        MovementExpired(false);
+    navobs::OnServerJump(m_owner, trajectory.front().x, trajectory.front().y, trajectory.front().z,
+        trajectory.back().x, trajectory.back().y, trajectory.back().z);
+    Movement::MoveSplineInit init(*m_owner);
+    init.SetWalk(false);
+    init.SetVelocity(horizontalSpeed * distance / horizontal);
+    init.MovebyPath(trajectory);
+    Mutate(new KnockbackAirMovement(init, EVENT_JUMP, trajectory.back(), !supported));
+    return !m_owner->movespline->Finalized();
 }
 
 void MotionMaster::MoveCharge(float x, float y, float z, float speed, uint32 id/* = EVENT_CHARGE*/)

@@ -11814,14 +11814,16 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
     //   真人玩家：下面那条 IsClientControlled() 只发 MSG_MOVE_KNOCK_BACK，
     //   抛物线由**客户端**算，服务端不管。
     //   bot 没有真客户端 ⇒ 包发出去没人算 ⇒ 服务端位置不动，或停在半空下不来。
-    //   Sweep the ballistic body path through real map geometry before selecting
-    //   a landing. MoveJump below retains this branch's existing spline renderer;
-    //   its lack of parabolic rendering is separate from collision admission.
+    //   Sweep the ballistic body path through real map geometry and use
+    //   the same samples to drive server movement.
     if (IsPlayer())
     {
         Player* botPlayer = static_cast<Player*>(this);
-        if (botPlayer->GetPlayerbotAI())
+        if (botPlayer->GetPlayerbotAI() && !botPlayer->isRealPlayer())
         {
+            if (!movespline->Finalized())
+                UpdateSplinePosition();
+
             float constexpr GRAVITY = 19.291105f;           // 客户端重力（码/s^2）
             float const vz  = std::max(0.1f, verticalSpeed);
             float const vxy = std::max(0.1f, horizontalSpeed);
@@ -11839,8 +11841,9 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
                 return map->SweepCapsule({{from.x, from.y, from.z + radius},
                     {from.x, from.y, from.z + height - radius}, {to.x - from.x, to.y - from.y, to.z - from.z}, radius});
             };
+            std::vector<Movement::KnockbackLanding> samples;
             Movement::KnockbackLanding const landing = Movement::TraceKnockbackLanding(
-                GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, sweep);
+                GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, sweep, &samples);
             float const terrainZ = map->GetTerrain()->GetHeightStatic(landing.x, landing.y, landing.z, false);
             auto floor = Movement::FindKnockbackSupport(landing, terrainZ, height,
                 [map](float x, float y, float z, float& endX, float& endY, float& endZ)
@@ -11852,8 +11855,14 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             sLog.outError("[BOT-KNOCKBACK] %s from(%.3f,%.3f,%.3f) -> (%.3f,%.3f,%.3f) v=(%.1f,%.1f) maxH=%.1f blocked=%u traceZ=%.3f supported=%u capsule=(%.3f,%.3f)",
                           botPlayer->GetGuidStr().c_str(), GetPositionX(), GetPositionY(), GetPositionZ(),
                           landing.x, landing.y, targetZ, vxy, vz, maxH, uint32(landing.blocked), landing.z, uint32(floor.has_value()), radius, height);
-            // An unsupported endpoint starts native falling when the air move ends.
-            botPlayer->GetMotionMaster()->MoveJump(landing.x, landing.y, targetZ, vxy, maxH, EVENT_JUMP, floor.has_value());
+            std::vector<G3D::Vector3> trajectory;
+            trajectory.reserve(samples.size() + 1);
+            for (auto const& sample : samples)
+                trajectory.emplace_back(sample.x, sample.y, sample.z);
+            if (floor && targetZ != landing.z)
+                trajectory.emplace_back(landing.x, landing.y, targetZ);
+            if (i_motionMaster.MoveBotKnockback(trajectory, vxy, floor.has_value()))
+                m_movesplineTimer.Reset(0);
             return;
         }
     }
@@ -12134,11 +12143,16 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         return;
     }
     bool serverBotFall = false;
+    bool serverBotKnockback = false;
 #ifdef ENABLE_PLAYERBOTS
-    serverBotFall = IsPlayer() && !static_cast<Player*>(this)->isRealPlayer() &&
-        movespline->IsFalling() && !i_motionMaster.empty() &&
-        i_motionMaster.GetCurrentMovementGeneratorType() == FALL_MOTION_TYPE;
+    if (IsPlayer() && !static_cast<Player*>(this)->isRealPlayer())
+    {
+        serverBotKnockback = i_motionMaster.IsBotKnockback();
+        serverBotFall = movespline->IsFalling() && !i_motionMaster.empty()
+            && i_motionMaster.GetCurrentMovementGeneratorType() == FALL_MOTION_TYPE;
+    }
 #endif
+    bool const broadcastPosition = serverBotKnockback || serverBotFall;
 #ifdef BUILD_METRICS
     metric::duration<std::chrono::microseconds> meas("unit.updatesplinemovement", {
         { "entry", std::to_string(GetEntry()) },
@@ -12157,16 +12171,21 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
     m_movesplineTimer.Update(t_diff);
     if (m_movesplineTimer.Passed() || arrived)
     {
-        m_movesplineTimer.Reset(POSITION_UPDATE_DELAY);
+        m_movesplineTimer.Reset(broadcastPosition ? 100 : POSITION_UPDATE_DELAY);
         UpdateSplinePosition();
+        if (broadcastPosition)
+        {
+            m_movementInfo.ChangePosition(GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation());
+            m_movementInfo.stime = World::GetCurrentMSTime();
+        }
         if (arrived && serverBotFall)
         {
             Player* player = static_cast<Player*>(this);
-            m_movementInfo.ChangePosition(GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation());
             player->HandleFall(m_movementInfo);
             player->SetFallInformation(0, GetPositionZ());
-            SendHeartBeat();
         }
+        if (broadcastPosition)
+            SendHeartBeat();
     }
 }
 
@@ -12204,7 +12223,7 @@ void Unit::UpdateSplinePosition(bool relocateOnly)
         }
     }
 
-    if (!faced)
+    if (!faced && !i_motionMaster.IsBotKnockback())
     {
         if (pos.y == GetPositionY() && pos.x == GetPositionX())
             pos.o = GetOrientation();
@@ -12214,6 +12233,8 @@ void Unit::UpdateSplinePosition(bool relocateOnly)
             pos.o = (angle >= 0 ? angle : ((2 * M_PI_F) + angle));
         }
     }
+    else if (!faced)
+        pos.o = GetOrientation();
 
     bool const settledGroundBot = !relocateOnly && movespline->Finalized() &&
         Movement::GroundBotStopZ(*this, pos.x, pos.y, pos.z);
