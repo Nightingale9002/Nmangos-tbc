@@ -194,12 +194,6 @@ static const NalorakkBearEventInfo aBearEventInfo[MAX_BEAR_WAVES] =
     {SAY_WAVE4_PLATFORM, -79.59927f, 1300.431f, 48.5325f, 1.570796f, 60.0f}
 };
 
-struct NalorakkTrashInfo
-{
-    GuidSet nalorakkTrashSet;
-    uint8 trashKilledCount;
-};
-
 class instance_zulaman : public ScriptedInstance
 {
     public:
@@ -221,9 +215,9 @@ class instance_zulaman : public ScriptedInstance
         const char* Save() const override { return m_strInstData.c_str(); }
         void Load(const char* chrIn) override;
 
-        bool IsBearPhaseInProgress() const { return m_isBearPhaseInProgress; }
-        void SetBearEventProgress(bool bIsInProgress) { m_isBearPhaseInProgress = bIsInProgress; }
-        void SendNextBearWave(Unit* pTarget);
+        static constexpr uint32 BearWavePoint = 1;
+        void TryStartBearWave(Creature* boss, Player* player);
+        void BearWavePositionReached(Creature* boss);
 
         bool IsAkilzonGauntletSpawning() const { return m_auiEncounter[TYPE_AKILZON_GAUNTLET] == IN_PROGRESS; }
         bool IsAkilzonGauntletInProgress() const { return m_auiEncounter[TYPE_AKILZON_GAUNTLET] != NOT_STARTED; }
@@ -251,6 +245,11 @@ class instance_zulaman : public ScriptedInstance
         void DoTimeRunSay(RunEventSteps uiData);
         void DoChestEvent(BossToChestIndex uiIndex);
         void SpawnMalacrass();
+        void SaveInstanceState();
+        void LoadBearSpawns();
+        void PrepareBearWave();
+        bool CanStartBearWave() const;
+        bool SendNextBearWave();
 
         std::string m_strInstData;
         uint32 m_auiEncounter[MAX_ENCOUNTER];
@@ -260,10 +259,18 @@ class instance_zulaman : public ScriptedInstance
         bool m_startCheck;
         uint32 m_uiEventTimer;
 
-        NalorakkTrashInfo m_nalorakkEvent[MAX_BEAR_WAVES];
+        std::set<uint32> m_bearWaveSpawns[MAX_BEAR_WAVES];
+        std::set<uint32> m_bearWaveKills;
+        uint32 m_bearBossSpawn = 0;
+        ObjectGuid m_bearWaveRequester;
         uint8 m_uiBearEventPhase;
         bool m_isBearPhaseInProgress;
-        uint32 m_bearEventResetCooldown;   // [2026-11-23] 熊事件小怪重置闸，见 OnCreatureEvade
+        bool m_bearSpawnsLoaded = false;
+        bool m_bearWavePrepared = false;
+        bool m_bearWavePreparePending = false;
+        bool m_bearWaveResetPending = false;
+        bool m_bearRestorePosition = false;
+        uint32 m_bearEventResetCooldown;
 
         GuidSet sAkilzonTrashGuidSet;
 

@@ -70,7 +70,7 @@ enum NalorakkActions
 
 struct boss_nalorakkAI : public CombatAI
 {
-    boss_nalorakkAI(Creature* creature) : CombatAI(creature, NALORAKK_ACTION_MAX), m_instance(static_cast<instance_zulaman*>(creature->GetInstanceData())), m_uiCurrentWave(0)
+    boss_nalorakkAI(Creature* creature) : CombatAI(creature, NALORAKK_ACTION_MAX), m_instance(static_cast<instance_zulaman*>(creature->GetInstanceData()))
     {
         AddCombatAction(NALORAKK_ACTION_BERSERK, uint32(10 * MINUTE * IN_MILLISECONDS));
         AddCombatAction(NALORAKK_ACTION_BEAR_SHAPE, 45000u);
@@ -90,7 +90,6 @@ struct boss_nalorakkAI : public CombatAI
 
     instance_zulaman* m_instance;
 
-    uint8 m_uiCurrentWave;
     bool m_bIsInBearForm;
 
     void Reset() override
@@ -103,15 +102,8 @@ struct boss_nalorakkAI : public CombatAI
     {
         ScriptedAI::MoveInLineOfSight(who);
 
-        if (m_instance && m_instance->IsBearPhaseInProgress())
-            return;
-
-        if (who->GetTypeId() == TYPEID_PLAYER && !static_cast<Player*>(who)->IsGameMaster() && m_creature->IsWithinDistInMap(who, aBearEventInfo[m_uiCurrentWave].aggroDist))
-        {
-            DoScriptText(aBearEventInfo[m_uiCurrentWave].yellId, m_creature);
-            if (m_instance)
-                m_instance->SendNextBearWave(who);
-        }
+        if (m_instance && who->GetTypeId() == TYPEID_PLAYER)
+            m_instance->TryStartBearWave(m_creature, static_cast<Player*>(who));
     }
 
     void JustReachedHome() override
@@ -122,22 +114,12 @@ struct boss_nalorakkAI : public CombatAI
 
     void MovementInform(uint32 motionType, uint32 pointId) override
     {
-        if (motionType != POINT_MOTION_TYPE)
+        if (motionType != POINT_MOTION_TYPE || pointId != instance_zulaman::BearWavePoint || !m_instance)
             return;
 
-        if (pointId)
-        {
-            m_creature->GetMotionMaster()->Clear(false, true);
-            m_creature->GetMotionMaster()->MoveIdle();
-            m_creature->SetFacingTo(aBearEventInfo[m_uiCurrentWave + 1].ori); // First point is spawn
-
-            if (m_uiCurrentWave < MAX_BEAR_WAVES - 1)
-            {
-                if (m_instance)
-                    m_instance->SetBearEventProgress(false);
-                ++m_uiCurrentWave;
-            }
-        }
+        m_creature->GetMotionMaster()->Clear(false, true);
+        m_creature->GetMotionMaster()->MoveIdle();
+        m_instance->BearWavePositionReached(m_creature);
     }
 
     void Aggro(Unit* /*who*/) override

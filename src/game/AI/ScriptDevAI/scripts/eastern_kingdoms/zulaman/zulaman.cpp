@@ -24,6 +24,31 @@ EndScriptData */
 #include "AI/ScriptDevAI/include/sc_common.h"
 #include "zulaman.h"
 #include "MotionGenerators/WaypointManager.h"
+#include "Globals/ObjectMgr.h"
+#include "Maps/MapPersistentStateMgr.h"
+#include "Maps/SpawnManager.h"
+
+namespace
+{
+    constexpr uint32 BearWaveResetDelay = 5000;
+
+    uint8 BearWaveForSpawn(uint32 entry, float z)
+    {
+        switch (entry)
+        {
+            case NPC_MEDICINE_MAN:
+            case NPC_TRIBES_MAN:
+            case NPC_WARBRINGER:
+            case NPC_AXETHROWER:
+                if (z > 10.0f && z < 15.0f) return 0;
+                if (z > 25.0f && z < 30.0f) return 1;
+                if (z > 40.0f && z < 41.0f) return 2;
+                if (z > 41.0f) return 3;
+                break;
+        }
+        return MAX_BEAR_WAVES;
+    }
+}
 
 instance_zulaman::instance_zulaman(Map* map) : ScriptedInstance(map),
     m_startCheck(false),
@@ -116,26 +141,8 @@ void instance_zulaman::OnCreatureCreate(Creature* creature)
         case NPC_TRIBES_MAN:
         case NPC_WARBRINGER:
         case NPC_AXETHROWER:
-            if (creature->GetPositionZ() > 10.0f && creature->GetPositionZ() < 15.0f)
-            {
-                m_nalorakkEvent[0].nalorakkTrashSet.insert(creature->GetObjectGuid());
+            if (creature->GetDbGuid() && BearWaveForSpawn(creature->GetEntry(), creature->GetPositionZ()) < MAX_BEAR_WAVES)
                 creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-            }
-            else if (creature->GetPositionZ() > 25.0f && creature->GetPositionZ() < 30.0f)
-            {
-                m_nalorakkEvent[1].nalorakkTrashSet.insert(creature->GetObjectGuid());
-                creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-            }
-            else if (creature->GetPositionZ() > 40.0f && creature->GetPositionZ() < 41.0f)
-            {
-                m_nalorakkEvent[2].nalorakkTrashSet.insert(creature->GetObjectGuid());
-                creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-            }
-            else if (creature->GetPositionZ() > 41.0f)
-            {
-                m_nalorakkEvent[3].nalorakkTrashSet.insert(creature->GetObjectGuid());
-                creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-            }
             break;
         case NPC_WORLD_TRIGGER:
             if (creature->GetOrientation() > 2.7f)
@@ -167,28 +174,32 @@ void instance_zulaman::OnCreatureDeath(Creature* creature)
         case NPC_TRIBES_MAN:
         case NPC_WARBRINGER:
         case NPC_AXETHROWER:
-            if (m_uiBearEventPhase > 3) // prevent crashes during testing
+        {
+            if (m_uiBearEventPhase >= MAX_BEAR_WAVES || !m_isBearPhaseInProgress || !m_bearWavePrepared)
                 return;
-            if (m_nalorakkEvent[m_uiBearEventPhase].nalorakkTrashSet.find(creature->GetObjectGuid()) != m_nalorakkEvent[m_uiBearEventPhase].nalorakkTrashSet.end())
+            auto const& spawns = m_bearWaveSpawns[m_uiBearEventPhase];
+            uint32 const spawn = creature->GetDbGuid();
+            if (!spawns.count(spawn) || !m_bearWaveKills.insert(spawn).second || m_bearWaveKills.size() != spawns.size())
+                return;
+            ++m_uiBearEventPhase;
+            m_bearWavePrepared = false;
+            m_bearWaveKills.clear();
+            m_bearWaveRequester.Clear();
+            SaveInstanceState();
+            if (Creature* boss = GetSingleCreatureFromStorage(NPC_NALORAKK))
             {
-                ++m_nalorakkEvent[m_uiBearEventPhase].trashKilledCount;
-                if (m_nalorakkEvent[m_uiBearEventPhase].trashKilledCount == m_nalorakkEvent[m_uiBearEventPhase].nalorakkTrashSet.size())
+                if (m_uiBearEventPhase == MAX_BEAR_WAVES)
+                    boss->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
+                else
                 {
-                    if (Creature* nalorakk = GetSingleCreatureFromStorage(NPC_NALORAKK))
-                    {
-                        ++m_uiBearEventPhase;
-                        if (m_uiBearEventPhase == MAX_BEAR_WAVES)
-                            nalorakk->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-                        else
-                        {
-                            DoScriptText(SAY_RUN_BACK, nalorakk);
-                            nalorakk->SetWalk(false);
-                            nalorakk->GetMotionMaster()->MovePoint(1, aBearEventInfo[m_uiBearEventPhase].x, aBearEventInfo[m_uiBearEventPhase].y, aBearEventInfo[m_uiBearEventPhase].z);
-                        }
-                    }
+                    auto const& next = aBearEventInfo[m_uiBearEventPhase];
+                    DoScriptText(SAY_RUN_BACK, boss);
+                    boss->SetWalk(false);
+                    boss->GetMotionMaster()->MovePoint(BearWavePoint, next.x, next.y, next.z);
                 }
             }
             break;
+        }
     }
 }
 
@@ -200,41 +211,17 @@ void instance_zulaman::OnCreatureEvade(Creature* creature)
         case NPC_TRIBES_MAN:
         case NPC_WARBRINGER:
         case NPC_AXETHROWER:
-            if (m_uiBearEventPhase > 3) // prevent crashes during testing
+            if (m_uiBearEventPhase >= MAX_BEAR_WAVES || !m_isBearPhaseInProgress || !m_bearWavePrepared
+                || !m_bearWaveSpawns[m_uiBearEventPhase].count(creature->GetDbGuid())
+                || m_bearWaveKills.count(creature->GetDbGuid()))
                 return;
 
-            // [2026-11-23 云端 OOM] 这一支"把小怪重置回免疫待机"必须只对正在进行的波次生效。
-            // 新刷点系统（dyn-guid）的 Creature::Respawn() 不是原地复活，而是让 SpawnManager
-            // 重建一个新对象（见 Creature.cpp -> Creature::Respawn() / SpawnManager.cpp ->
-            // SpawnManager::RespawnCreature()）；重建出来的怪会再次触发本函数，于是
-            // "重置 -> 造怪 -> evade -> 再重置" 自持放大：2026-11-22 23:53 云端 map 568 的
-            // 同一个刷点（entry 23542，pos -88.9,1315.0,41.1）在 210 秒内重建了 128031 个对象
-            // （[REVIVE] 行 guid 全部唯一），mangosd anon-rss 涨到 1.45GB、swap 1.76GB，
-            // 23:56:21 被内核 OOM 杀掉。两道闸都是必须的：
-            //   1) 波次没在进行时没有可重置的对象（重置完本函数自己就会把标志清掉，
-            //      所以"重置造出来的怪再 evade"这一圈会被挡在这里）；
-            //   2) 同一实例 5 秒内最多重置一次：Nalorakk 在附近看到玩家时会再次 SendNextBearWave，
-            //      只靠 1) 仍可能以"发波 -> 立即 evade -> 重置"的节奏反复造怪。
-            if (!m_isBearPhaseInProgress || m_bearEventResetCooldown)
-                return;
-
-            m_bearEventResetCooldown = 5000;
-
-            for (auto itr : m_nalorakkEvent[m_uiBearEventPhase].nalorakkTrashSet)
-            {
-                Creature* temp = instance->GetCreature(itr);
-
-                if (!temp)
-                    continue;   // dyn-guid 重建会换新 guid，集合里会留下旧 guid：跳过而不是中断整波
-
-                temp->ForcedDespawn();
-                temp->Respawn();
-
-                temp->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-            }
-            m_nalorakkEvent[m_uiBearEventPhase].trashKilledCount = 0;
             m_isBearPhaseInProgress = false;
-            sLog.outString("[ZA] bear wave %u reset after evade of entry %u", m_uiBearEventPhase, creature->GetEntry());
+            m_bearWavePrepared = false;
+            m_bearWavePreparePending = true;
+            m_bearWaveResetPending = true;
+            m_bearEventResetCooldown = BearWaveResetDelay;
+            sLog.outString("[ZA] Bear wave %u reset queued after evade of entry %u", m_uiBearEventPhase, creature->GetEntry());
             break;
         case NPC_TEMPEST:
         case NPC_PROTECTOR:
@@ -264,6 +251,23 @@ void instance_zulaman::OnCreatureRespawn(Creature* creature)
 {
 	switch (creature->GetEntry())
 	{
+        case NPC_NALORAKK:
+            if (GetData(TYPE_NALORAKK) != DONE)
+            {
+                if (m_uiBearEventPhase != 0)
+                    m_bearRestorePosition = true;
+                if (m_uiBearEventPhase < MAX_BEAR_WAVES || m_bearRestorePosition)
+                    creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
+            }
+            break;
+        case NPC_MEDICINE_MAN:
+        case NPC_TRIBES_MAN:
+        case NPC_WARBRINGER:
+        case NPC_AXETHROWER:
+            if (CreatureData const* data = sObjectMgr.GetCreatureData(creature->GetDbGuid()))
+                if (BearWaveForSpawn(creature->GetEntry(), data->posZ) < MAX_BEAR_WAVES)
+                    creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
+            break;
 		case NPC_HATCHLING:
 			if (Creature * janalai = GetSingleCreatureFromStorage(NPC_JANALAI))
 				janalai->AI()->JustSummoned(creature);
@@ -527,20 +531,19 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
     }
 
     if (data == DONE || type == TYPE_RUN_EVENT_TIME || type == TYPE_EVENT_RUN)
-    {
-        OUT_SAVE_INST_DATA;
+        SaveInstanceState();
+}
 
-        std::ostringstream saveStream;
-        saveStream << m_auiEncounter[0] << " " << m_auiEncounter[1] << " " << m_auiEncounter[2] << " "
-                   << m_auiEncounter[3] << " " << m_auiEncounter[4] << " " << m_auiEncounter[5] << " "
-                   << m_auiEncounter[6] << " " << m_auiEncounter[7] << " " << m_auiEncounter[8] << " "
-                   << m_auiEncounter[9] << " " << m_auiEncounter[10] << " " << m_auiEncounter[11];
-
-        m_strInstData = saveStream.str();
-
-        SaveToDB();
-        OUT_SAVE_INST_DATA_COMPLETE;
-    }
+void instance_zulaman::SaveInstanceState()
+{
+    OUT_SAVE_INST_DATA;
+    std::ostringstream saveStream;
+    for (unsigned i = 0; i < TYPE_AKILZON_GAUNTLET; ++i)
+        saveStream << m_auiEncounter[i] << ' ';
+    saveStream << uint32(m_uiBearEventPhase);
+    m_strInstData = saveStream.str();
+    SaveToDB();
+    OUT_SAVE_INST_DATA_COMPLETE;
 }
 
 void instance_zulaman::Load(const char* chrIn)
@@ -557,6 +560,13 @@ void instance_zulaman::Load(const char* chrIn)
     loadStream >> m_auiEncounter[0] >> m_auiEncounter[1] >> m_auiEncounter[2] >> m_auiEncounter[3]
                >> m_auiEncounter[4] >> m_auiEncounter[5] >> m_auiEncounter[6] >> m_auiEncounter[7]
                >> m_auiEncounter[8] >> m_auiEncounter[9] >> m_auiEncounter[10] >> m_auiEncounter[11];
+
+    uint32 savedBearPhase = 0;
+    if (GetData(TYPE_NALORAKK) == DONE)
+        m_uiBearEventPhase = MAX_BEAR_WAVES;
+    else if (loadStream >> savedBearPhase && savedBearPhase <= MAX_BEAR_WAVES)
+        m_uiBearEventPhase = uint8(savedBearPhase);
+    m_bearRestorePosition = m_uiBearEventPhase != 0 && GetData(TYPE_NALORAKK) != DONE;
 
     // Skip m_encounter[7], to start the time event properly if needed
     for (uint8 i = 0; i < MAX_ENCOUNTER - 1; ++i)
@@ -598,32 +608,137 @@ uint32 instance_zulaman::GetData(uint32 type) const
     }
 }
 
-void instance_zulaman::SendNextBearWave(Unit* /*target*/)
+bool instance_zulaman::CanStartBearWave() const
 {
-    Creature* mainGuy = nullptr;
-    std::vector<Creature*> followers;
-    for (auto itr : m_nalorakkEvent[m_uiBearEventPhase].nalorakkTrashSet)
+    return m_uiBearEventPhase < MAX_BEAR_WAVES && !m_isBearPhaseInProgress
+        && !m_bearRestorePosition && !m_bearEventResetCooldown && GetData(TYPE_NALORAKK) != DONE;
+}
+
+void instance_zulaman::TryStartBearWave(Creature* boss, Player* player)
+{
+    if (!CanStartBearWave() || !boss || !boss->IsAlive() || !player || !player->IsAlive() || player->IsGameMaster())
+        return;
+    auto const& wave = aBearEventInfo[m_uiBearEventPhase];
+    if (!boss->IsWithinDistInMap(player, wave.aggroDist))
+        return;
+    m_bearWaveRequester = player->GetObjectGuid();
+    if (SendNextBearWave())
+        DoScriptText(wave.yellId, boss);
+}
+
+void instance_zulaman::LoadBearSpawns()
+{
+    if (m_bearSpawnsLoaded)
+        return;
+    auto const& spawnEntries = sObjectMgr.GetCreatureSpawnEntry();
+    auto collect = [this, &spawnEntries](CreatureDataPair const& spawn)
     {
-        Creature* temp = instance->GetCreature(itr);
-        if (temp && temp->IsAlive())
+        CreatureData const& data = spawn.second;
+        if (data.mapid == instance->GetId() && (data.spawnMask & (1u << instance->GetDifficulty()))
+            && data.IsNotPartOfPoolOrEvent())
         {
-            temp->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
-            if (sWaypointMgr.GetDefaultPath(0, temp->GetGUIDLow(), nullptr)) // mob in each wave has WPs
+            if (data.id == NPC_NALORAKK)
+                m_bearBossSpawn = spawn.first;
+            uint8 phase = BearWaveForSpawn(data.id, data.posZ);
+            if (!data.id)
             {
-                mainGuy = temp;
-                temp->SetWalk(false);
-                temp->GetMotionMaster()->MoveWaypoint();
+                // Some waves roll either of two bear-trash entries at the same DB spawn.
+                auto const entries = spawnEntries.find(spawn.first);
+                if (entries != spawnEntries.end() && !entries->second.second.empty())
+                {
+                    auto const& choices = entries->second.second;
+                    uint8 const choicePhase = BearWaveForSpawn(choices.front(), data.posZ);
+                    if (std::all_of(choices.begin(), choices.end(), [&](uint32 entry)
+                        { return BearWaveForSpawn(entry, data.posZ) == choicePhase; }))
+                        phase = choicePhase;
+                }
             }
-            else
-                followers.push_back(temp);
+            if (phase < MAX_BEAR_WAVES)
+                m_bearWaveSpawns[phase].insert(spawn.first);
         }
+        return false;
+    };
+    sObjectMgr.DoCreatureData(collect);
+    m_bearSpawnsLoaded = true;
+}
+
+void instance_zulaman::PrepareBearWave()
+{
+    LoadBearSpawns();
+    bool const resetLiving = m_bearWaveResetPending;
+    m_bearWaveKills.clear();
+    for (uint32 spawn : m_bearWaveSpawns[m_uiBearEventPhase])
+    {
+        CreatureData const* data = sObjectMgr.GetCreatureData(spawn);
+        if (!data)
+            continue;
+        instance->ForceLoadGrid(data->posX, data->posY);
+        Creature* member = instance->GetCreature(spawn);
+        if (member && member->IsAlive())
+        {
+            if (!resetLiving)
+                continue;
+            member->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
+            member->ForcedDespawn();
+        }
+        if (member)
+            member->Respawn();
+        else
+            instance->GetSpawnManager().RespawnCreature(spawn, 0);
+    }
+    m_bearWavePrepared = true;
+    m_bearWavePreparePending = false;
+    m_bearWaveResetPending = false;
+}
+
+bool instance_zulaman::SendNextBearWave()
+{
+    if (!CanStartBearWave())
+        return false;
+    if (!m_bearWavePrepared)
+    {
+        m_bearWavePreparePending = true;
+        return false;
     }
 
-    if (mainGuy)
-        for (Creature* follower : followers)
-            follower->GetMotionMaster()->MoveFollow(mainGuy, follower->GetDistance(mainGuy, true, DIST_CALC_COMBAT_REACH), follower->GetAngle(mainGuy), true);
-    m_nalorakkEvent[m_uiBearEventPhase].trashKilledCount = 0;
+    auto const& spawns = m_bearWaveSpawns[m_uiBearEventPhase];
+    if (spawns.empty())
+        return false;
+    Creature* mainGuy = nullptr;
+    std::vector<Creature*> members;
+    for (uint32 spawn : spawns)
+    {
+        Creature* member = instance->GetCreature(spawn);
+        if (!member || !member->IsAlive() || !member->IsInWorld())
+            return false;
+        members.push_back(member);
+        WaypointPathOrigin origin = PATH_NO_PATH;
+        if (!mainGuy && sWaypointMgr.GetDefaultPath(0, spawn, &origin) && origin == PATH_FROM_GUID)
+            mainGuy = member;
+    }
+
     m_isBearPhaseInProgress = true;
+    for (Creature* member : members)
+        member->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
+    if (mainGuy)
+    {
+        mainGuy->SetWalk(false);
+        mainGuy->GetMotionMaster()->MoveWaypoint();
+        for (Creature* member : members)
+            if (member != mainGuy)
+                member->GetMotionMaster()->MoveFollow(mainGuy, member->GetDistance(mainGuy, true, DIST_CALC_COMBAT_REACH), member->GetAngle(mainGuy), true);
+    }
+    return true;
+}
+
+void instance_zulaman::BearWavePositionReached(Creature* boss)
+{
+    if (!m_uiBearEventPhase || m_uiBearEventPhase >= MAX_BEAR_WAVES)
+        return;
+    auto const& checkpoint = aBearEventInfo[m_uiBearEventPhase];
+    boss->SetFacingTo(checkpoint.ori);
+    boss->SetRespawnCoord(checkpoint.x, checkpoint.y, checkpoint.z, checkpoint.ori);
+    m_isBearPhaseInProgress = false;
 }
 
 bool instance_zulaman::CheckConditionCriteriaMeet(Player const* player, uint32 instanceConditionId, WorldObject const* conditionSource, uint32 conditionSourceType) const
@@ -768,6 +883,31 @@ void instance_zulaman::Update(uint32 diff)
         m_bearEventResetCooldown -= diff;
     else
         m_bearEventResetCooldown = 0;
+
+    if (m_bearRestorePosition)
+    {
+        LoadBearSpawns();
+        if (!GetSingleCreatureFromStorage(NPC_NALORAKK))
+            if (CreatureData const* spawn = sObjectMgr.GetCreatureData(m_bearBossSpawn))
+                instance->ForceLoadGrid(spawn->posX, spawn->posY);
+        if (Creature* boss = GetSingleCreatureFromStorage(NPC_NALORAKK))
+            if (boss->IsAlive())
+            {
+                auto const& checkpoint = aBearEventInfo[std::min<uint8>(m_uiBearEventPhase, MAX_BEAR_WAVES - 1)];
+                instance->ForceLoadGrid(checkpoint.x, checkpoint.y);
+                boss->NearTeleportTo(checkpoint.x, checkpoint.y, checkpoint.z, checkpoint.ori);
+                boss->SetRespawnCoord(checkpoint.x, checkpoint.y, checkpoint.z, checkpoint.ori);
+                if (m_uiBearEventPhase == MAX_BEAR_WAVES)
+                    boss->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_IMMUNE_TO_PLAYER);
+                else
+                    m_isBearPhaseInProgress = false;
+                m_bearRestorePosition = false;
+            }
+    }
+    if (m_bearWavePreparePending && m_uiBearEventPhase < MAX_BEAR_WAVES)
+        PrepareBearWave();
+    if (m_bearWaveRequester && CanStartBearWave())
+        TryStartBearWave(GetSingleCreatureFromStorage(NPC_NALORAKK), instance->GetPlayer(m_bearWaveRequester));
 
     if (m_auiEncounter[TYPE_EVENT_RUN] == IN_PROGRESS)
     {
