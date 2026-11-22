@@ -234,6 +234,7 @@ class instance_zulaman : public ScriptedInstance
 
         void ChangeWeather(bool rain);
         bool HasAkilzonRain() const { return m_akilzonRain; }
+        uint32 GetAkilzonRainStarted() const { return m_akilzonRainStarted; }
 
         struct BearCharge
         {
@@ -288,6 +289,7 @@ class instance_zulaman : public ScriptedInstance
         bool m_bearRestorePosition = false;
         uint32 m_bearEventResetCooldown;
         bool m_akilzonRain = false;
+        uint32 m_akilzonRainStarted = 0;
         BearCharge m_bearCharge;
         ObjectGuid m_janalaiHatchers[2];
         bool m_janalaiHatchingFinished = false;
