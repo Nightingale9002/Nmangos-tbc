@@ -957,6 +957,7 @@ void instance_zulaman::ChangeWeather(bool rain)
 {
     m_akilzonRain = rain;
     m_akilzonRainStarted = rain ? WorldTimer::getMSTime() : 0;
+    m_akilzonStormMoving.clear();
     WorldPacket data(SMSG_WEATHER, 4 + 4 + 1);
     data << uint32(rain ? 4 : 1);
     data << float(rain ? 0.75f : 0);
