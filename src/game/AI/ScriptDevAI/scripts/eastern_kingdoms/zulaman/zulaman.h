@@ -263,6 +263,7 @@ class instance_zulaman : public ScriptedInstance
         NalorakkTrashInfo m_nalorakkEvent[MAX_BEAR_WAVES];
         uint8 m_uiBearEventPhase;
         bool m_isBearPhaseInProgress;
+        uint32 m_bearEventResetCooldown;   // [2026-11-23] 熊事件小怪重置闸，见 OnCreatureEvade
 
         GuidSet sAkilzonTrashGuidSet;
 

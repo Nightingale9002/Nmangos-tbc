@@ -30,6 +30,7 @@ instance_zulaman::instance_zulaman(Map* map) : ScriptedInstance(map),
     m_uiEventTimer(MINUTE * IN_MILLISECONDS),
     m_uiBearEventPhase(0),
     m_isBearPhaseInProgress(false),
+    m_bearEventResetCooldown(0),
     m_spiritFadeTimer(0)
 {
     Initialize();
@@ -201,12 +202,30 @@ void instance_zulaman::OnCreatureEvade(Creature* creature)
         case NPC_AXETHROWER:
             if (m_uiBearEventPhase > 3) // prevent crashes during testing
                 return;
+
+            // [2026-11-23 云端 OOM] 这一支"把小怪重置回免疫待机"必须只对正在进行的波次生效。
+            // 新刷点系统（dyn-guid）的 Creature::Respawn() 不是原地复活，而是让 SpawnManager
+            // 重建一个新对象（见 Creature.cpp -> Creature::Respawn() / SpawnManager.cpp ->
+            // SpawnManager::RespawnCreature()）；重建出来的怪会再次触发本函数，于是
+            // "重置 -> 造怪 -> evade -> 再重置" 自持放大：2026-11-22 23:53 云端 map 568 的
+            // 同一个刷点（entry 23542，pos -88.9,1315.0,41.1）在 210 秒内重建了 128031 个对象
+            // （[REVIVE] 行 guid 全部唯一），mangosd anon-rss 涨到 1.45GB、swap 1.76GB，
+            // 23:56:21 被内核 OOM 杀掉。两道闸都是必须的：
+            //   1) 波次没在进行时没有可重置的对象（重置完本函数自己就会把标志清掉，
+            //      所以"重置造出来的怪再 evade"这一圈会被挡在这里）；
+            //   2) 同一实例 5 秒内最多重置一次：Nalorakk 在附近看到玩家时会再次 SendNextBearWave，
+            //      只靠 1) 仍可能以"发波 -> 立即 evade -> 重置"的节奏反复造怪。
+            if (!m_isBearPhaseInProgress || m_bearEventResetCooldown)
+                return;
+
+            m_bearEventResetCooldown = 5000;
+
             for (auto itr : m_nalorakkEvent[m_uiBearEventPhase].nalorakkTrashSet)
             {
                 Creature* temp = instance->GetCreature(itr);
 
                 if (!temp)
-                    break;
+                    continue;   // dyn-guid 重建会换新 guid，集合里会留下旧 guid：跳过而不是中断整波
 
                 temp->ForcedDespawn();
                 temp->Respawn();
@@ -215,6 +234,7 @@ void instance_zulaman::OnCreatureEvade(Creature* creature)
             }
             m_nalorakkEvent[m_uiBearEventPhase].trashKilledCount = 0;
             m_isBearPhaseInProgress = false;
+            sLog.outString("[ZA] bear wave %u reset after evade of entry %u", m_uiBearEventPhase, creature->GetEntry());
             break;
         case NPC_TEMPEST:
         case NPC_PROTECTOR:
@@ -743,6 +763,12 @@ void instance_zulaman::StartSpiritTimer()
 
 void instance_zulaman::Update(uint32 diff)
 {
+    // [2026-11-23] 熊事件小怪重置闸（见 OnCreatureEvade）。放在最前面，任何 return 都不会漏减。
+    if (m_bearEventResetCooldown > diff)
+        m_bearEventResetCooldown -= diff;
+    else
+        m_bearEventResetCooldown = 0;
+
     if (m_auiEncounter[TYPE_EVENT_RUN] == IN_PROGRESS)
     {
         if (m_uiEventTimer <= diff)
