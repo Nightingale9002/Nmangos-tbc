@@ -2165,9 +2165,12 @@ class Player : public Unit
         typedef std::unordered_map < uint32 /*mapId*/, InstancePlayerBind > BoundInstancesMap;
 
         void UpdateHomebindTime(uint32 time);
+        void ScheduleBotDungeonExit() { m_botDungeonExitPending = true; }
+        bool HasPendingBotDungeonExit() const { return m_botDungeonExitPending; }
 
         uint32 m_HomebindTimer;
         bool m_InstanceValid;
+        bool m_botDungeonExitPending = false;
         // permanent binds and solo binds by difficulty
         BoundInstancesMap m_boundInstances[MAX_DIFFICULTY];
         InstancePlayerBind* GetBoundInstance(uint32 mapid, Difficulty difficulty);

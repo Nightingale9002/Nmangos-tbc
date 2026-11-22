@@ -19517,6 +19517,22 @@ uint8 Player::GetHighestPvPRankIndex() const
 
 void Player::UpdateHomebindTime(uint32 time)
 {
+    if (m_botDungeonExitPending)
+    {
+        if (GetGroup() || GetOriginalGroup())
+            m_botDungeonExitPending = false;
+        else if (IsBeingTeleported() || IsHasDelayedTeleport())
+            return;
+        else if (Map const* map = FindMap(); map && map->IsDungeon())
+        {
+            AreaTrigger const* exit = sObjectMgr.GetGoBackTrigger(map->GetId());
+            m_botDungeonExitPending = !(exit && TeleportTo(exit->target_mapId, exit->target_X,
+                exit->target_Y, exit->target_Z, exit->target_Orientation)) && !TeleportToHomebind();
+            return;
+        }
+        else
+            m_botDungeonExitPending = false;
+    }
     // GMs never get homebind timer online
     if (m_InstanceValid || IsGameMaster())
     {

@@ -1553,10 +1553,22 @@ void Group::UnbindInstance(uint32 mapid, uint8 difficulty, bool unload)
 
 void Group::_homebindIfInstance(Player* player) const
 {
+#ifdef ENABLE_PLAYERBOTS
+    if (player && player->GetPlayerbotAI() && !player->isRealPlayer()
+        && !player->GetGroup() && !player->GetOriginalGroup())
+    {
+        Map const* map = player->FindMap();
+        if ((map && map->IsDungeon()) || player->IsBeingTeleportedFar())
+        {
+            player->ScheduleBotDungeonExit();
+            return;
+        }
+    }
+#endif
     if (player && !player->IsGameMaster())
     {
-        Map* map = player->GetMap();
-        if (map->IsDungeon())
+        Map* map = player->FindMap();
+        if (map && map->IsDungeon())
         {
             // leaving the group in an instance, the homebind timer is started
             // unless the player is permanently saved to the instance
