@@ -98,7 +98,7 @@ enum JanalaiActions
 
 struct boss_janalaiAI : public CombatAI
 {
-    boss_janalaiAI(Creature* creature) : CombatAI(creature, JANALAI_ACTION_MAX), m_instance(static_cast<ScriptedInstance*>(creature->GetInstanceData()))
+    boss_janalaiAI(Creature* creature) : CombatAI(creature, JANALAI_ACTION_MAX), m_instance(static_cast<instance_zulaman*>(creature->GetInstanceData()))
     {
         AddCombatAction(JANALAI_ACTION_BERSERK, uint32(10 * MINUTE * IN_MILLISECONDS));
         AddTimerlessCombatAction(JANALAI_ACTION_ENRAGE_HP, true);
@@ -121,7 +121,7 @@ struct boss_janalaiAI : public CombatAI
         Reset();
     }
 
-    ScriptedInstance* m_instance;
+    instance_zulaman* m_instance;
 
     uint8 m_uiEggsHatchedLeft;
     uint8 m_uiEggsHatchedRight;
@@ -186,6 +186,7 @@ struct boss_janalaiAI : public CombatAI
         {
             case NPC_AMANI_HATCHER_1:
                 m_hatcherOneGuid = summoned->GetObjectGuid();
+                if (m_instance) m_instance->SetJanalaiHatcher(true, m_hatcherOneGuid);
                 // If all the eggs from one side are hatched, move to the other side
                 if (m_uiEggsHatchedRight == MAX_EGGS_ON_SIDE)
                     summoned->GetMotionMaster()->MoveWaypoint(PATH_ID_LEFT);
@@ -194,6 +195,7 @@ struct boss_janalaiAI : public CombatAI
                 break;
             case NPC_AMANI_HATCHER_2:
                 m_hatcherTwoGuid = summoned->GetObjectGuid();
+                if (m_instance) m_instance->SetJanalaiHatcher(false, m_hatcherTwoGuid);
                 // If all the eggs from one side are hatched, move to the other side
                 if (m_uiEggsHatchedLeft == MAX_EGGS_ON_SIDE)
                     summoned->GetMotionMaster()->MoveWaypoint(PATH_ID_RIGHT);
@@ -214,6 +216,7 @@ struct boss_janalaiAI : public CombatAI
                 // Notify the script when all the eggs were hatched
                 if (m_uiEggsHatchedRight == MAX_EGGS_ON_SIDE && m_uiEggsHatchedLeft == MAX_EGGS_ON_SIDE)
                 {
+                    if (m_instance) m_instance->FinishJanalaiHatching();
                     DisableCombatAction(JANALAI_ACTION_SUMMON_HATCHER);
                     SetActionReadyStatus(JANALAI_ACTION_HATCH_ALL_EGGS, false);
                     if (Creature* hatcher = m_creature->GetMap()->GetCreature(m_hatcherOneGuid))
@@ -271,6 +274,7 @@ struct boss_janalaiAI : public CombatAI
                     return;
                 if (DoCastSpellIfCan(nullptr, SPELL_HATCH_ALL_EGGS) == CAST_OK)
                 {
+                    if (m_instance) m_instance->FinishJanalaiHatching();
                     DoScriptText(SAY_ALL_EGGS, m_creature);
                     SetActionReadyStatus(JANALAI_ACTION_HATCH_ALL_EGGS, false);
                     DisableCombatAction(JANALAI_ACTION_SUMMON_HATCHER);

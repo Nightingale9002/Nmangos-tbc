@@ -246,6 +246,10 @@ class instance_zulaman : public ScriptedInstance
         BearCharge const& GetBearCharge() const { return m_bearCharge; }
         void SetBearCharge(Creature const& bear, ObjectGuid target);
 
+        void SetJanalaiHatcher(bool first, ObjectGuid guid) { m_janalaiHatchers[first ? 0 : 1] = guid; }
+        void FinishJanalaiHatching() { m_janalaiHatchingFinished = true; }
+        ObjectGuid GetJanalaiHatcherToKeep() const;
+
         void ShowChatCommands(ChatHandler* handler) override;
         void ExecuteChatCommand(ChatHandler* handler, char* args) override;
 
@@ -285,6 +289,8 @@ class instance_zulaman : public ScriptedInstance
         uint32 m_bearEventResetCooldown;
         bool m_akilzonRain = false;
         BearCharge m_bearCharge;
+        ObjectGuid m_janalaiHatchers[2];
+        bool m_janalaiHatchingFinished = false;
 
         GuidSet sAkilzonTrashGuidSet;
 

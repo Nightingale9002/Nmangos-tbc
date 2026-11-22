@@ -438,6 +438,9 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             m_auiEncounter[type] = data;
             break;
         case TYPE_JANALAI:
+            m_janalaiHatchers[0] = ObjectGuid();
+            m_janalaiHatchers[1] = ObjectGuid();
+            m_janalaiHatchingFinished = false;
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ALTAR_TORCH_DRAGONHAWK_GOD, true);
@@ -975,6 +978,16 @@ void instance_zulaman::SetBearCharge(Creature const& bear, ObjectGuid target)
     auto const& path = spline._Spline();
     for (auto point = path.first(); point <= path.last(); ++point)
         m_bearCharge.path.push_back(path.getPoint(point));
+}
+
+ObjectGuid instance_zulaman::GetJanalaiHatcherToKeep() const
+{
+    if (m_janalaiHatchingFinished || GetData(TYPE_JANALAI) != IN_PROGRESS)
+        return {};
+    for (ObjectGuid const& guid : m_janalaiHatchers)
+        if (Creature* hatcher = guid ? instance->GetCreature(guid) : nullptr; hatcher && hatcher->IsAlive())
+            return guid;
+    return {};
 }
 
 void instance_zulaman::ShowChatCommands(ChatHandler* handler)
