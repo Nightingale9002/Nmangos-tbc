@@ -3,7 +3,7 @@
 > 约定：`NNN_描述.sql` 按编号顺序执行；**不带编号**的文件是“表结构变更”，手工执行、不被批量脚本重放。
 > 新增 SQL 请沿用 `NNN_YYYYMMDD_主题.sql`（近期文件已带日期）。
 > **存放规则**：核心 SQL 留在本目录；本服 bot SQL 统一在 [PlayerBots SQL 索引](<../src/modules/PlayerBots/sql/characters/README.md>)。模块根目录有24份当前补丁，另有manual和禁用deprecated；bot SQL 不参与核心 dev 编号队列。有效性、依赖顺序与重跑覆盖行为以模块索引为准。
-> `262_20261123_破碎大厅_刽子手英雄静态刷点.sql`：世界库给英雄破碎大厅（map 540）补一个**英雄专属静态刷点** `creature guid 5400345 = 17301`（碎手刽子手，`spawnMask=2`，位置取脚本常量 `afExecutionerLoc` 151.443/-84.439/1.938/6.283，86400 秒）。它是处决事件的锚点：3 个囚犯改为在**刽子手所在网格加载时**由 `shattered_halls.cpp → instance_shattered_halls::SummonExecutionEventNpcs()` 召唤，避免"尾王后房间的临时召唤物被网格回收 delete"导致囚犯永远不出现（2026-11-23 线上 inst=21 存档 `data="3 3 3 1"` 证明事件启动过但房间里什么都没有）。幂等（DELETE+INSERT），本地已连跑两次结果一致；**云端未执行**。回滚：`DELETE FROM creature WHERE guid=5400345`。
+> `262_副本_破碎大厅_刽子手英雄静态刷点.sql`：世界库给英雄破碎大厅（map 540）补一个**英雄专属静态刷点** `creature guid 5400345 = 17301`（碎手刽子手，`spawnMask=2`，位置取脚本常量 `afExecutionerLoc` 151.443/-84.439/1.938/6.283，86400 秒）。它是处决事件的锚点：3 个囚犯改为在**刽子手所在网格加载时**由 `shattered_halls.cpp → instance_shattered_halls::SummonExecutionEventNpcs()` 召唤，避免"尾王后房间的临时召唤物被网格回收 delete"导致囚犯永远不出现（2026-11-23 线上 inst=21 存档 `data="3 3 3 1"` 证明事件启动过但房间里什么都没有）。幂等（DELETE+INSERT），本地已连跑两次结果一致；**云端未执行**。回滚：`DELETE FROM creature WHERE guid=5400345`。
 > `254_20261116_mennu_earthgrab_periodic.sql`：世界库把门努地缚图腾法术 31983 从「只放一次」改成周期性：`CastingTimeIndex` 1→4（0→1000ms，`Totem::SetTypeBySummonSpell()` 才会判 ACTIVE，`TotemAI` 才会周期施放）、`RecoveryTime` 0→10000（否则 ACTIVE 图腾每 tick 重放，根须永不脱身）。30 秒寿命内约 3 次定身（8 秒定身 + 约 2 秒自由）。被动图腾加 EventAI 无效（`TotemAI::UpdateAI()` 只 `UpdateEventTimers()`、不 `ProcessEvents()`），换 EventAI 又会走 `CreatureEventAI` 的近战分支，故走这条。带旧值守卫、本地两次幂等（第二次 0 行）；回滚 `dev/rollback/254_回滚_门努地缚改周期性.sql`；未云端执行。
 > `253_20261116_mennu_healing_ward_aura.sql`：世界库给 20208 门努的治疗图腾补 `creature_template_addon.auras=34978`。召唤法术 34980 的 SummonProperties=121（Title=NONE）走 `DoSummonWild()`，造的是 TemporarySpawn 而非 Totem ⇒ `Totem::Create/Summon` 那条图腾法术路径不执行；addon 又无行 ⇒ 34978（永久 aura，2 秒触发 34977 治疗 2313–2688、10 码、排除自身）从未挂上，图腾等于不回血。改走 `Creature::Create → LoadCreatureAddon` 的既有路径，不动召唤属性、AIName 与数值（`TotemAI::Permissible()` 要求 `IsTotem()`，野外召唤 subtype 不符 ⇒ 该 AIName 不会被实例化，不构成 UB）。已本地两次幂等（1 行 auras=34978），未云端执行。
 > `251_20261116_coilfang_technician_remove_snare_immunity.sql`：世界库清理奴隶围栏普通杂兵的脏免疫位。17940 盘牙技师 MechanicImmuneMask 102895560→0（整套免疫为脏数据，减速/定身/眩晕/沉默/打断全部解除）；17958 盘牙卫士 15205328→0（ROOT/FEAR/SILENCE/SLEEP/SHACKLE/TURN/HORROR 同属脏数据，冰环不再被免疫，无刷点光环或 creature_immunities 来源）。已本地应用、二次复跑 0 行；已按站长授权在云端主库执行（17940 首次 1 行、合并后 17958 1 行），3307 从库已复制到位；未重启，模板缓存待下次服务启动加载。英雄版 19886 与 21127 盘牙风暴仍为旧值，未改。
@@ -138,8 +138,8 @@
 - `174_恐惧魔补恐惧触发光环_深渊烈焰行者改官方技能.sql`
 - `260_太阳井高地开门任务改为背叛者之死.sql`
 - `261_20261123_魔导师平台任务前置与入口.sql`（世界库。交付《欺诈者降临》后可接《魔导师平台》。普通与英雄均要求 70 级，英雄还要求交付《大难不死》。重放 003 后需重放本补丁。）
-- `262_20261123_破碎大厅_刽子手英雄静态刷点.sql`（世界库。英雄破碎大厅 17301 静态刷点 guid 5400345，处决事件锚点；配套源码改动见 KNOWN_ISSUES `[AI/脚本] 副本与事件脚本修复` 2026-11-23 小节。）
   配套角色库清理脚本 [reset_magisters_terrace_quest.sql](manual/reset_magisters_terrace_quest.sql) 随本补丁停服执行一次，先归档再清理任务 11488 的已有进度。
+- `262_副本_破碎大厅_刽子手英雄静态刷点.sql`（世界库。英雄破碎大厅 17301 静态刷点 guid 5400345，处决事件锚点。配套源码改动见 KNOWN_ISSUES `[AI/脚本] 副本与事件脚本修复` 的 2026-11-23 小节。）
 
 ## PlayerBots 独立入口
 

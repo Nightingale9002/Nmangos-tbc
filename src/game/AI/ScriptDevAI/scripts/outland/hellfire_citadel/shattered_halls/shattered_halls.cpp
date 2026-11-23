@@ -27,11 +27,16 @@ EndScriptData */
 #include "AI/ScriptDevAI/base/CombatAI.h"
 #include "Spells/Scripts/SpellScript.h"
 
+namespace
+{
+constexpr uint32 ExecutionStageDuration[] = {55 * MINUTE * IN_MILLISECONDS, 10 * MINUTE * IN_MILLISECONDS, 15 * MINUTE * IN_MILLISECONDS};
+constexpr uint8 ExecutionStageCount = sizeof(ExecutionStageDuration) / sizeof(ExecutionStageDuration[0]);
+}
+
 instance_shattered_halls::instance_shattered_halls(Map* pMap) : ScriptedInstance(pMap),
-    m_executionTimer(55 * MINUTE * IN_MILLISECONDS),
+    m_executionTimer(ExecutionStageDuration[0]),
     m_team(0),
     m_executionStage(0),
-    m_prisonersLeft(3),
     m_gauntletStopped(false)
 {
     Initialize();
@@ -73,6 +78,10 @@ void instance_shattered_halls::OnPlayerEnter(Player* pPlayer)
         pPlayer->SummonCreature(aSoldiersLocs[1].m_uiAllianceEntry, aSoldiersLocs[1].m_fx, aSoldiersLocs[1].m_fy, aSoldiersLocs[1].m_fz, aSoldiersLocs[1].m_fo, TEMPSPAWN_DEAD_DESPAWN, 0);
     else
         pPlayer->SummonCreature(aSoldiersLocs[0].m_uiHordeEntry, aSoldiersLocs[0].m_fx, aSoldiersLocs[0].m_fy, aSoldiersLocs[0].m_fz, aSoldiersLocs[0].m_fo, TEMPSPAWN_DEAD_DESPAWN, 0);
+
+    // A player logging in here can load the executioner before the team is known.
+    if (Creature* executioner = GetSingleCreatureFromStorage(NPC_EXECUTIONER, true))
+        SummonExecutionEventNpcs(executioner);
 }
 
 void instance_shattered_halls::OnObjectCreate(GameObject* pGo)
@@ -114,22 +123,14 @@ void instance_shattered_halls::OnCreatureCreate(Creature* creature)
         case NPC_EXECUTIONER:
             m_npcEntryGuidStore[creature->GetEntry()] = creature->GetObjectGuid();
 
-            // Static heroic-only spawn (creature guid 5400345); it is the anchor of the execution
-            // event, see SummonExecutionEventNpcs(). Its grid is loaded only while players are
-            // around, so the prisoners never end up in a playerless grid that gets unloaded.
-            if (!instance->IsRegularDifficulty())
-            {
-                // The normal path starts the countdown at the area trigger behind Nethekurse;
-                // a gm or a teleport can arrive here without ever crossing it.
-                if (m_auiEncounter[TYPE_EXECUTION] == NOT_STARTED)
-                    SetData(TYPE_EXECUTION, IN_PROGRESS);
+            // A grid reload ends any combat that had paused the countdown.
+            if (m_auiEncounter[TYPE_EXECUTION] == SPECIAL)
+                SetData(TYPE_EXECUTION, IN_PROGRESS);
 
-                if (m_auiEncounter[TYPE_EXECUTION] == IN_PROGRESS)
-                    SummonExecutionEventNpcs(creature);
-            }
+            // The heroic static spawn (guid 5400345) anchors the prisoners to this grid.
+            SummonExecutionEventNpcs(creature);
 
-            // Make the executioner attackable only after the final boss is dead
-            if (m_auiEncounter[TYPE_BLADEFIST] != DONE)
+            if (m_auiEncounter[TYPE_BLADEFIST] != DONE || m_auiEncounter[TYPE_EXECUTION] == NOT_STARTED || m_auiEncounter[TYPE_EXECUTION] == DONE)
                 creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_UNINTERACTIBLE | UNIT_FLAG_SPAWNING);
             break;
         case NPC_SHATTERED_HAND_ZEALOT:
@@ -202,7 +203,7 @@ void instance_shattered_halls::SetData(uint32 type, uint32 data)
             break;
         case TYPE_BLADEFIST:
             m_auiEncounter[type] = data;
-            if (data == DONE)
+            if (data == DONE && m_auiEncounter[TYPE_EXECUTION] != NOT_STARTED && m_auiEncounter[TYPE_EXECUTION] != DONE)
             {
                 // Make executioner attackable only after the final boss is dead
                 if (Creature* pExecutioner = GetSingleCreatureFromStorage(NPC_EXECUTIONER, true))
@@ -210,15 +211,14 @@ void instance_shattered_halls::SetData(uint32 type, uint32 data)
             }
             break;
         case TYPE_EXECUTION:
+        {
+            bool const starting = m_auiEncounter[type] == NOT_STARTED && data == IN_PROGRESS;
             m_auiEncounter[type] = data;
-            if (data == IN_PROGRESS)
+            if (starting)
             {
-                // Start the execution countdown only. The prisoners are summoned from
-                // OnCreatureCreate(NPC_EXECUTIONER) instead, i.e. only while the room behind
-                // Kargath and its grid are actually loaded: spawning them here (right after the
-                // first boss) puts them several grids away from any player, and the core deletes
-                // temporary summons when it unloads a playerless grid. See the comment on
-                // SummonExecutionEventNpcs() for the exact grid-unload path.
+                // The area trigger can fire after the room has already been loaded.
+                if (Creature* executioner = GetSingleCreatureFromStorage(NPC_EXECUTIONER, true))
+                    SummonExecutionEventNpcs(executioner);
                 DoCastGroupDebuff(SPELL_KARGATH_EXECUTIONER_1);
             }
             if (data == DONE)
@@ -239,6 +239,7 @@ void instance_shattered_halls::SetData(uint32 type, uint32 data)
                 }
             }
             break;
+        }
         case TYPE_GAUNTLET:
             if (m_auiEncounter[type] == DONE) // do not allow any exploits
                 return;
@@ -265,18 +266,21 @@ void instance_shattered_halls::SetData(uint32 type, uint32 data)
             break;
     }
 
-    if (data == DONE)
-    {
-        OUT_SAVE_INST_DATA;
+    if (data == DONE || type == TYPE_EXECUTION)
+        SaveEncounter();
+}
 
-        std::ostringstream saveStream;
+void instance_shattered_halls::SaveEncounter()
+{
+    OUT_SAVE_INST_DATA;
 
-        saveStream << m_auiEncounter[0] << " " << m_auiEncounter[1] << " " << m_auiEncounter[2] << " " << m_auiEncounter[3];
-        m_strInstData = saveStream.str();
+    std::ostringstream saveStream;
+    saveStream << m_auiEncounter[0] << ' ' << m_auiEncounter[1] << ' ' << m_auiEncounter[2] << ' ' << m_auiEncounter[3]
+               << ' ' << uint32(m_executionStage) << ' ' << m_executionTimer << ' ' << instance->GetCurrentClockTime().time_since_epoch().count();
+    m_strInstData = saveStream.str();
 
-        SaveToDB();
-        OUT_SAVE_INST_DATA_COMPLETE;
-    }
+    SaveToDB();
+    OUT_SAVE_INST_DATA_COMPLETE;
 }
 
 void instance_shattered_halls::Load(const char* chrIn)
@@ -288,14 +292,56 @@ void instance_shattered_halls::Load(const char* chrIn)
     }
 
     OUT_LOAD_INST_DATA(chrIn);
+    m_strInstData = chrIn;
 
     std::istringstream loadStream(chrIn);
     loadStream >> m_auiEncounter[0] >> m_auiEncounter[1] >> m_auiEncounter[2] >> m_auiEncounter[3];
 
-    for (uint32& i : m_auiEncounter)
+    for (uint8 encounter = 0; encounter < TYPE_EXECUTION; ++encounter)
     {
-        if (i == IN_PROGRESS)
-            i = NOT_STARTED;
+        if (m_auiEncounter[encounter] == IN_PROGRESS)
+            m_auiEncounter[encounter] = NOT_STARTED;
+    }
+
+    uint32& executionState = m_auiEncounter[TYPE_EXECUTION];
+    uint32 stage = 0;
+    uint32 remaining = 0;
+    int64 savedAt = 0;
+    if (executionState == IN_PROGRESS || executionState == SPECIAL)
+    {
+        if (!(loadStream >> stage >> remaining >> savedAt) || stage >= ExecutionStageCount || remaining > ExecutionStageDuration[stage] || savedAt <= 0)
+        {
+            // Legacy saves have no timing data. Preserve the executioner and base loot after Kargath.
+            executionState = FAIL;
+        }
+        else
+        {
+            int64 const now = instance->GetCurrentClockTime().time_since_epoch().count();
+            int64 elapsed = executionState == IN_PROGRESS ? std::max<int64>(0, now - savedAt) : 0;
+            while (stage < ExecutionStageCount && elapsed >= remaining)
+            {
+                elapsed -= remaining;
+                if (++stage < ExecutionStageCount)
+                    remaining = ExecutionStageDuration[stage];
+            }
+
+            if (stage == ExecutionStageCount)
+                executionState = FAIL;
+            else
+            {
+                bool const wasPaused = executionState == SPECIAL;
+                executionState = IN_PROGRESS;
+                m_executionStage = uint8(stage);
+                m_executionTimer = remaining - uint32(elapsed);
+                if (wasPaused)
+                    SaveEncounter();
+            }
+        }
+    }
+    if (executionState == FAIL)
+    {
+        m_executionStage = ExecutionStageCount;
+        m_executionTimer = 0;
     }
 
     OUT_LOAD_INST_DATA_COMPLETE;
@@ -311,7 +357,7 @@ uint32 instance_shattered_halls::GetData(uint32 type) const
 
 void instance_shattered_halls::OnCreatureDeath(Creature* creature)
 {
-    if (creature->GetEntry() == NPC_EXECUTIONER)
+    if (creature->GetEntry() == NPC_EXECUTIONER && m_auiEncounter[TYPE_EXECUTION] != NOT_STARTED && m_auiEncounter[TYPE_EXECUTION] != DONE)
         SetData(TYPE_EXECUTION, DONE);
 }
 
@@ -319,14 +365,14 @@ void instance_shattered_halls::OnCreatureEnterCombat(Creature* creature)
 {
     // Set data to special in order to pause the event timer
     // This is according to the blizz comments which say that it is possible to complete the event if you engage the npc while you have only a few seconds left
-    if (creature->GetEntry() == NPC_EXECUTIONER)
+    if (creature->GetEntry() == NPC_EXECUTIONER && m_auiEncounter[TYPE_EXECUTION] == IN_PROGRESS)
         SetData(TYPE_EXECUTION, SPECIAL);
 }
 
 void instance_shattered_halls::OnCreatureEvade(Creature* creature)
 {
     // If npc evades continue the counting
-    if (creature->GetEntry() == NPC_EXECUTIONER)
+    if (creature->GetEntry() == NPC_EXECUTIONER && m_auiEncounter[TYPE_EXECUTION] == SPECIAL)
         SetData(TYPE_EXECUTION, IN_PROGRESS);
     else if (creature->GetEntry() == NPC_SHATTERED_HAND_ZEALOT)
         SetData(TYPE_GAUNTLET, FAIL);
@@ -340,7 +386,7 @@ bool instance_shattered_halls::CheckConditionCriteriaMeet(Player const* player, 
         case INSTANCE_CONDITION_ID_HARD_MODE:               // One soldier alive
         case INSTANCE_CONDITION_ID_HARD_MODE_2:             // Two soldier alive
         case INSTANCE_CONDITION_ID_HARD_MODE_3:             // Three soldier alive
-            return instanceConditionId == uint32(m_prisonersLeft);
+            return instanceConditionId == uint32(ExecutionStageCount - m_executionStage);
     }
 
     script_error_log("instance_shattered_halls::CheckConditionCriteriaMeet called with unsupported Id %u. Called with param plr %s, src %s, condition source type %u",
@@ -426,26 +472,17 @@ void instance_shattered_halls::DoBeginArcherAttack(bool leftOrRight)
 // summons them again.
 void instance_shattered_halls::SummonExecutionEventNpcs(Creature* pExecutioner)
 {
-    if (!pExecutioner || !m_team)
+    if (!m_team || m_auiEncounter[TYPE_EXECUTION] != IN_PROGRESS)
         return;
 
-    // summon the 3 npcs for execution
-    for (uint8 i = 2; i < 5; ++i)
-        pExecutioner->SummonCreature(m_team == ALLIANCE ? aSoldiersLocs[i].m_uiAllianceEntry : aSoldiersLocs[i].m_uiHordeEntry, aSoldiersLocs[i].m_fx, aSoldiersLocs[i].m_fy, aSoldiersLocs[i].m_fz, aSoldiersLocs[i].m_fo, TEMPSPAWN_DEAD_DESPAWN, 0);
-
-    // The countdown runs even while the npcs are not spawned; if it already executed someone in
-    // the meantime, apply the missed stages now so the room looks the way it should.
-    if (m_executionStage > 0)
-        if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_OFFICER_ALLIANCE : NPC_OFFICER_HORDE, true))
-            pSoldier->Suicide();
-
-    if (m_executionStage > 1)
-        if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_SOLDIER_ALLIANCE_2 : NPC_SOLDIER_HORDE_2, true))
-            pSoldier->Suicide();
-
-    if (m_executionStage > 2)
-        if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_SOLDIER_ALLIANCE_3 : NPC_SOLDIER_HORDE_3, true))
-            pSoldier->Suicide();
+    // Spawn the remaining prisoners. The room positions are ordered last prisoner to officer.
+    for (uint8 i = 2; i < 2 + ExecutionStageCount - m_executionStage; ++i)
+    {
+        auto const& location = aSoldiersLocs[i];
+        uint32 const entry = m_team == ALLIANCE ? location.m_uiAllianceEntry : location.m_uiHordeEntry;
+        if (!GetSingleCreatureFromStorage(entry, true))
+            pExecutioner->SummonCreature(entry, location.m_fx, location.m_fy, location.m_fz, location.m_fo, TEMPSPAWN_DEAD_DESPAWN, 0);
+    }
 }
 
 void instance_shattered_halls::Update(uint32 diff)
@@ -557,7 +594,7 @@ void instance_shattered_halls::Update(uint32 diff)
     if (m_auiEncounter[TYPE_EXECUTION] != IN_PROGRESS)
         return;
 
-    if (m_executionTimer < diff)
+    if (m_executionTimer <= diff)
     {
         switch (m_executionStage)
         {
@@ -569,27 +606,31 @@ void instance_shattered_halls::Update(uint32 diff)
                 // Make Kargath yell
                 DoOrSimulateScriptTextForThisInstance(m_team == ALLIANCE ? SAY_KARGATH_EXECUTE_ALLY : SAY_KARGATH_EXECUTE_HORDE, NPC_KARGATH_BLADEFIST);
 
-                // Set timer for the next execution
                 DoCastGroupDebuff(SPELL_KARGATH_EXECUTIONER_2);
-                m_executionTimer = 10 * MINUTE * IN_MILLISECONDS;
                 break;
             case 1:
                 if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_SOLDIER_ALLIANCE_2 : NPC_SOLDIER_HORDE_2))
                     pSoldier->Suicide();
 
                 DoCastGroupDebuff(SPELL_KARGATH_EXECUTIONER_3);
-                m_executionTimer = 15 * MINUTE * IN_MILLISECONDS;
                 break;
             case 2:
                 if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_SOLDIER_ALLIANCE_3 : NPC_SOLDIER_HORDE_3))
                     pSoldier->Suicide();
 
-                SetData(TYPE_EXECUTION, FAIL);
-                m_executionTimer = 0;
                 break;
         }
-        --m_prisonersLeft;
         ++m_executionStage;
+        if (m_executionStage == ExecutionStageCount)
+        {
+            m_executionTimer = 0;
+            SetData(TYPE_EXECUTION, FAIL);
+        }
+        else
+        {
+            m_executionTimer = ExecutionStageDuration[m_executionStage];
+            SaveEncounter();
+        }
     }
     else
         m_executionTimer -= diff;

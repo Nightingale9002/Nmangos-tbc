@@ -105,8 +105,6 @@ const std::string DUMMY_REINF_STRING_2            = "SHH_DUMMY_REINF_02";     //
 const std::string STRING_ID_ENTRANCE_GROUP        = "SHH_ENTRANCE_GROUP";     // StringID assigned to entrance group to prevent rep/xp farm abuse
 const std::string STRING_ID_FEL_ORC               = "SHH_FEL_ORC_CONVERT";    // StringID assigned to FelOrcConvert npcs that can call legionnaire for reinf
 
-const float afExecutionerLoc[4] = {151.443f, -84.439f, 1.938f, 6.283f};
-
 static SpawnLocation aSoldiersLocs[] =
 {
     {0, 119.609f, 256.127f, -45.254f, 5.133f, 0,                       NPC_SOLDIER_HORDE_1},
@@ -151,13 +149,13 @@ class instance_shattered_halls : public ScriptedInstance, public TimerManager
 
         void DoBeginArcherAttack(bool leftOrRight);
 
-        void SummonExecutionEventNpcs(Creature* executioner);
-
         void Update(const uint32 diff) override;
 
         void AddInstanceEvent(uint32 id, std::function<bool(Unit const*)> check, std::function<void()> successEvent);
 
     private:
+        void SummonExecutionEventNpcs(Creature* executioner);
+        void SaveEncounter();
         void DoCastGroupDebuff(uint32 spellId);
         void FailGauntlet();
         void StopGauntlet();
@@ -169,8 +167,6 @@ class instance_shattered_halls : public ScriptedInstance, public TimerManager
         uint32 m_executionTimer;
         uint32 m_team;
         uint8 m_executionStage;
-        uint8 m_prisonersLeft;
-
         std::vector<uint32> m_gauntletPermanentGuids;
         GuidVector m_gauntletTemporaryGuids;
         std::vector<uint32>  m_gauntletBossGuids;
