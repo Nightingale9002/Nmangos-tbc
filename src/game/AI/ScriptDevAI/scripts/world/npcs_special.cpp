@@ -31,6 +31,7 @@ EndScriptData
 #include "World/WorldState.h"
 #include "AI/ScriptDevAI/base/TimerAI.h"
 #include "AI/BaseAI/TotemAI.h"
+#include "Combat/CombatManager.h"
 
 /* ContentData
 npc_air_force_bots       80%    support for misc (invisible) guard bots in areas where player allowed to fly. Summon guards after a preset time if tagged by spell
@@ -2068,6 +2069,7 @@ enum
 
     NPC_PHOENIX_TK                      = 21362,
     NPC_PHOENIX_MGT                     = 24674,
+    SPELL_GRAVITY_LAPSE_FLY_MGT          = 44227,
 };
 
 enum PhoenixActions
@@ -2113,6 +2115,25 @@ struct mob_phoenix_tkAI : public CombatAI
     uint32 m_phoenixEggSpellId;
 
     ObjectGuid m_eggGuid;
+    bool m_waitingForGravityLapse = false;
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (m_creature->GetEntry() == NPC_PHOENIX_MGT && !GetCombatScriptStatus())
+        {
+            Unit* victim = m_creature->GetVictim();
+            bool const airborne = victim && victim->HasAura(SPELL_GRAVITY_LAPSE_FLY_MGT)
+                && m_creature->GetDistanceZ(victim) > CREATURE_Z_ATTACK_RANGE_MELEE;
+            if (airborne != m_waitingForGravityLapse)
+            {
+                m_waitingForGravityLapse = airborne;
+                SetCombatMovement(!airborne, true);
+                if (airborne)
+                    m_creature->GetCombatManager().StopEvade();
+            }
+        }
+        CombatAI::UpdateAI(diff);
+    }
 
     void Aggro(Unit* /*pWho*/) override
     {
@@ -2126,6 +2147,7 @@ struct mob_phoenix_tkAI : public CombatAI
 
     void DoSetFakeDeath()
     {
+        m_waitingForGravityLapse = false;
         m_creature->InterruptNonMeleeSpells(false);
         m_creature->StopMoving();
         m_creature->ClearComboPointHolders();
