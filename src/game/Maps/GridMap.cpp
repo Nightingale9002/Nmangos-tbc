@@ -827,6 +827,9 @@ int TerrainInfo::UnrefGrid(const uint32& x, const uint32& y)
 
 float TerrainInfo::GetHeightStatic(float x, float y, float z, bool useVmaps/*=true*/, float maxSearchDist/*=DEFAULT_HEIGHT_SEARCH*/) const
 {
+    if (!MaNGOS::IsValidMapCoord(x, y, z))
+        return VMAP_INVALID_HEIGHT_VALUE;
+
     float mapHeight = VMAP_INVALID_HEIGHT_VALUE;            // Store Height obtained by maps
     float vmapHeight = VMAP_INVALID_HEIGHT_VALUE;           // Store Height obtained by vmaps (in "corridor" of z (or slightly above z)
 
@@ -1280,6 +1283,9 @@ float TerrainInfo::GetWaterOrGroundLevel(float x, float y, float /*z*/, float& g
 
 GridMap* TerrainInfo::GetGrid(const float x, const float y, bool loadOnlyMap /*= false*/)
 {
+    if (!MaNGOS::IsValidMapCoord(x, y))
+        return nullptr;
+
     // half opt method
     int gx = (int)(32 - x / SIZE_OF_GRIDS);                 // grid x
     int gy = (int)(32 - y / SIZE_OF_GRIDS);                 // grid y
