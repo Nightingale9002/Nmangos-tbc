@@ -6354,15 +6354,15 @@ if (data && existingData && (data->mask & existingData->mask) != 0)            /
 - ⚠️ 诊断过程留档：一度误判为"GM 跳过 + 机器人不发 `CMSG_AREATRIGGER`"（`AreaTrigger_at_shattered_halls()` 第一行确有 `IsGameMaster()`）。`data="3 3 3 1"` 推翻了这条主因；"GM/机器人不会自动触发 AT"只作为"GM 直传测试时事件不启动"的次要说明保留。
 
 **修法**：
-- 数据 `dev/262`：给 map 540 补**英雄专属静态刷点** `creature guid 5400345 = 17301`（`spawnMask=2`，位置取 `afExecutionerLoc`；与同副本 Porung 20923 / 碎手弓箭手 17427 的写法一致）。幂等（DELETE+INSERT），本地连跑两次结果一致。
-- 代码：`shattered_halls.cpp → instance_shattered_halls::OnCreatureCreate()` 的 `case NPC_EXECUTIONER` 成为事件锚点——非英雄直接放过；`TYPE_EXECUTION` 未启动则 `SetData(IN_PROGRESS)`（覆盖 GM/传送直接到尾王房的情况）；否则调 `SummonExecutionEventNpcs(creature)`。**囚犯改为"刽子手所在网格加载时"召唤**，此时网格/玩家一定在，不会被回收；灭团、出本再进、重启后网格重载 → 刽子手重建 → 囚犯随之重建。
-- `SummonExecutionEventNpcs()` 保留"补课"：`m_executionStage > 0/1/2` 时把已过的处决阶段补做（`Suicide()`），迟到时不会出现军官还站着。
-- 刽子手仍是"尾王没死前不可打"：`OnCreatureCreate` 按 `TYPE_BLADEFIST != DONE` 加 `UNIT_FLAG_UNINTERACTIBLE | UNIT_FLAG_SPAWNING`，`SetData(TYPE_BLADEFIST, DONE)` 时清除（原逻辑不变）；AT 4524 现在只负责启动 55 分钟计时 + `SPELL_KARGATH_EXECUTIONER_1` debuff，不再召唤。
+- `dev/262` 为地图 540 增加英雄专属的刽子手静态刷点 `guid 5400345 = 17301`，`spawnMask=2`。本地 SQL 连跑两次结果一致。
+- 2026-11-24 复核修订。由 AT 4524 按原有首领和玩家状态检查启动 55 分钟计时。`shattered_halls.cpp → instance_shattered_halls::OnCreatureCreate()` 只针对已启动的事件恢复尚存的囚犯。处决房作为首位玩家的载入位置时，`OnPlayerEnter()` 在确定阵营后补刷。刽子手在事件已启动且卡加斯死亡后可打。
+- `SaveEncounter()` 在事件启动、暂停、恢复、阶段推进或首领死亡时写入处决阶段、剩余毫秒与保存时间。副本地图重建时，运行中的计时扣除离线时间，战斗暂停状态从保存的剩余时间恢复。只有四个字段的旧存档（如 `3 3 3 1`）缺少处决时间和阶段。此类存档按零名获救处理，尾王死亡后仍可击杀刽子手并获取基础掉落。任务 9524/9525 的军官进度要求军官获救。
 
-**验证**：本地编译 `MAKE_RC=0 errors=0`，full MD5 `35f18358d51f6e8f69d6c1b3a597b023`、strip `a0d4da8e94209630cc740c731188d77e`（装到 `/root/mangosd_pb8_all`）；**游戏内未测**，验收口径：
-1. 英雄难度进本、不杀 Boss 直接到尾王后房间 ⇒ 3 囚犯 + 刽子手都在；普通难度同位置一个都没有。
-2. 在房间灭团 / 出本再进 ⇒ 人还在（网格重载后重建）。
-3. 尾王死后刽子手可打，杀掉完成 9524/9525；军官已被处决时不给 credit（原 `m_executionStage` 判定不变）。
+11 月 23 日初版完整构建通过，full MD5 `35f18358d51f6e8f69d6c1b3a597b023`，strip `a0d4da8e94209630cc740c731188d77e`。复核修订待游戏内验收。
+
+1. 英雄难度通过 AT 4524 后进处决房，55 分钟内可见三名囚犯。跳过 AT 4524 直达房间时计时尚未启动。普通难度没有该刷点。
+2. 分别在各处决阶段退出并重进，核对存活人数与剩余时间。把首位玩家直接重连在房间内的情况也纳入验证。
+3. 击杀卡加斯后击杀刽子手，核对基础掉落和救出军官时的 9524/9525 进度。用旧 `3 3 3 1` 存档核对基础掉落及零名获救的判定。
 
 ---
 ## [机制] 生物战斗行为（仇恨/Tap/潜行侦测/激怒/宠物）— 2026-09-16 ~ 2026-10-07（本章合并自 10 章：[战术] 拜龙教徒 NPC 21382 停在远程距离却不攻击 — 2026-09-16 已修（本地，待推云）、[机制] Tap 规则补齐：NPC 伤害 >50% 抢走拾取权 —— 2026-09-22（源码改动，本地编译通过）、[机制] 34700「过敏反应」只应对玩家控制单位生效（上游 46d9a78d7）—— 2026-09-22（源码改动 + `dev/107`）、[上游bug] 2026-10-01 旧希尔斯布莱德「萨尔进战斗下马后不再上马」——`IsMounted()` 对脚本坐骑恒为 false（`e379374d8`）、[上游bug] 2026-10-01 宠物技能「尖啸」(Screech) **开着自动释放也不自动释放 ＝ AoE 分支传空目标被 `SPELL_FAILED_BAD_TARGETS` 拒掉**（已修，站长实测通过）、[机制] 2026-10-01 玩家"太远就能看到潜行 NPC"＝**唯一杠杆是那个 45 码上限**（cmangos 值；Trinity 用 30），外加 cmangos 独有的"粘住"缺陷、[机制] 2026-10-01 「怪物一进入隐身就发现旁边潜行的我」＝**隐身/潜行状态切换会额外排一次全场仇恨扫描**（`Unit.cpp`（原 :8917，行号可能已漂移，请按上下文符号名 grep 定位））、[自研bug] 2026-10-01 定案：「怪一进隐身就无视潜行抓我」＝**相位隐身法术挂的 SD2 脚本每秒扫一圈就 `AttackStart`**（`spell_detect_through_invisibility_mob`）、[机制] 2026-10-02 云端 guid 5300482「Unleashed Hellion」死后仍在近战+放技能 —— **已定案（四条链）并修复，2026-10-03**、[机制] 泥沼巨人「HP 0–30% 激怒 + 喊话」在英雄难度不触发 ＝ `event_flags` 只写了 `EFLAG_NORMAL`（`dev/166` 对齐官方清单）—— 2026-10-07）
@@ -17541,4 +17541,11 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 - 现只保留**诊断**（`PullActions.cpp → PullAction::Execute()`）：主起手失败时写 `[PULLWHY] bot opener=<技能> id=<法术> 失败 target/dist/hasAura/castlock/moving/form/mana`（2 秒节流）；`PullRequestAction::CommandReply` 把**发给玩家的回复原话**落 `[PULLREPLY] bot=.. -> player: <text>`。下次线上再卡，这两条即可定位（是命令层拒绝、准备窗口、还是起手失败）。
 - 未做：`faerie fire` 的 40 秒 debuff 期间重复点 pull 仍会立刻"已起手"⇒ 立即进入战斗，符合预期；真正的重复拉怪保护仍由 `pullback`/`AllowAttack` 负责。
 - **2026-11-23 追加（站长口径）**：开怪距离**整体压低 2 码**（`PullActions.cpp` 的 `kPullRangeShorten = 2.0f`）。`NeedsPullPosition()` 的阈值改成 `maxRange - 2`，`ReachPullAction` 的落点上限同步提前 2 码；同时把显式起手分支从"中心距平方 vs DBC maxRange"改成与核心一致的"战斗接触间隙"，消除"核心允许施法、预检却要再走近"的 1.5~3 码带子（熊的 FFF 上限贴着 30 码，卡在这条带子里就会原地重试直到 45 秒超时）。常量可调（1.0/3.0）。
+**2026-11-24 复审修正**
+
+- 正式环境无锚点路线使用实际目标距离和视线决定何时停步。怪群数量权重只参与候选排序，公式为实际距离除以（1 + 每只权重 × 附近同类怪数量）。`PullActions.cpp → NeedsPullPosition()/ReachPullAction::Execute()` 按核心射程比较中心距。最大射程内收 2 码，并保留最小施法距离。
+- 真人拉怪指令被坦克接受后，其他机器人距接令坦克超过 25 码才使用原生跟随。进入范围时停止移动，队伍接战或指令结束后恢复常规行为。骷髅标记只在战斗中影响机器人选靶。
+- `DpsFsm.cpp → TickTankFsm()` 用实际近战挥击状态及可攻击距离判断小怪对队友的近战压力。远程普通接管检查坦克手上各怪是否领先至少 1000 点仇恨。坦克追击和回拉按路径检查正面朝向。路径会露背时原地等待，仍可尝试射程内的救援技能。
+- 熊坦和防战的群嘲要求技能范围内至少 4 只符合条件的 OT 怪。防骑圣疗可救自己及同队坦克。当地 WSL 编译和链接通过，群嘲、圣疗、移动朝向及开怪流程待游戏内验证。
+
 **验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
