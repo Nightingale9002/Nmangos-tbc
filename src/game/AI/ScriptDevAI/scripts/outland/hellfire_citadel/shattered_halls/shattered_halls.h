@@ -151,6 +151,8 @@ class instance_shattered_halls : public ScriptedInstance, public TimerManager
 
         void DoBeginArcherAttack(bool leftOrRight);
 
+        void SummonExecutionEventNpcs(Creature* executioner);
+
         void Update(const uint32 diff) override;
 
         void AddInstanceEvent(uint32 id, std::function<bool(Unit const*)> check, std::function<void()> successEvent);

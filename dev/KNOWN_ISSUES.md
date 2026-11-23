@@ -1,4 +1,4 @@
-﻿# 已知问题记录 (KNOWN ISSUES)
+# 已知问题记录 (KNOWN ISSUES)
 
 > 本文件 = **Bug 修复手册 / 已知问题与技术笔记**（随源码提交）：记录服务器遇到的已知问题、排查信息、已修复项与技术性内容（含水中移动、寻路、地图瓦片等），供后续会话接续处理。
 > 功能性更新见同目录《功能更新手册_卡布魔兽.md》；运维内容见本地《HANDOFF_卡布魔兽运维.md》（不提交）。
@@ -6338,6 +6338,31 @@ if (data && existingData && (data->mask & existingData->mask) != 0)            /
 - 次要点：`STUN_SELF`/`PACIFY_SELF` 是否影响光环；云是否被其它脚本接管。
 - 验证方法：进本打一次布洛戈克，记录云身上 `30914` 的消失时刻与伤害停止时刻是否一致；
   或用 GM 直接 `.aura 30914` 对照伤害应为 **602**（普通难度）。
+
+#### 2026-11-23 英雄破碎大厅「尾王后的囚犯没有刷新」＝ 处决事件 NPC 被网格回收删掉（源码 + `dev/262`；本地编译通过，未上云）
+
+**现象**：英雄破碎大厅（map 540）杀完尾王后，尾王身后那间屋里 3 个囚犯 + 碎手刽子手(17301) 都不在，任何正常流程都一样。
+
+**根因（两条链合起来）**：
+- 事件入口 `shattered_halls.cpp → AreaTrigger_at_shattered_halls()`（AT 4524，奈瑟库斯房出口门后 (226.9, 266.5)）→ `instance_shattered_halls::SetData(TYPE_EXECUTION, IN_PROGRESS)`，原实现在**触发瞬间**就把 3 囚犯 + 刽子手召唤到尾王后房间（x 138~151, y -84）；那里离触发点数个网格，当时没有任何玩家。
+- 网格生命周期：`Map::EnsureGridCreated()` 把新建网格直接置 `GRID_STATE_IDLE` → `IdleState::Update()` 立刻转 `GRID_STATE_REMOVAL` → 超过 `GridCleanUpDelay`（云端 `mangosd.conf = 120000`，2 分钟）无玩家 → `Map::UnloadGrid()` → `ObjectGridUnloader::Visit()` 执行 `obj->RemoveFromWorld(); delete obj;`。而 `TemporarySpawn::SaveToDB()` 是空实现 ⇒ 这些召唤物**不落库、不重生、也没有死亡日志**。
+- 正常队伍从第一个 Boss 走到尾王后房间要十几分钟 ≫ 2 分钟 ⇒ **必空**。
+
+**一手证据（2026-11-23 云端，inst=21 的 22:10–22:25 段）**：
+- `tbccharacters.instance` id=21 `data = "3 3 3 1"` ⇒ `TYPE_EXECUTION = IN_PROGRESS`，**事件确实启动过**（同表 22/23 为 `3 0 0 0` / `3 0 3 0`）。
+- 同窗口 `Server.log` 里 1729x / 17301 **没有任何 `[SUMMON]`、`[MOBDIE]`、`[ADD-AVOID-SKIP]`**；`combatlog_instances.csv`（覆盖 10:55 起）也没有这些名字 ⇒ 玩家到达前它们就不在了。
+- ⚠️ 诊断过程留档：一度误判为"GM 跳过 + 机器人不发 `CMSG_AREATRIGGER`"（`AreaTrigger_at_shattered_halls()` 第一行确有 `IsGameMaster()`）。`data="3 3 3 1"` 推翻了这条主因；"GM/机器人不会自动触发 AT"只作为"GM 直传测试时事件不启动"的次要说明保留。
+
+**修法**：
+- 数据 `dev/262`：给 map 540 补**英雄专属静态刷点** `creature guid 5400345 = 17301`（`spawnMask=2`，位置取 `afExecutionerLoc`；与同副本 Porung 20923 / 碎手弓箭手 17427 的写法一致）。幂等（DELETE+INSERT），本地连跑两次结果一致。
+- 代码：`shattered_halls.cpp → instance_shattered_halls::OnCreatureCreate()` 的 `case NPC_EXECUTIONER` 成为事件锚点——非英雄直接放过；`TYPE_EXECUTION` 未启动则 `SetData(IN_PROGRESS)`（覆盖 GM/传送直接到尾王房的情况）；否则调 `SummonExecutionEventNpcs(creature)`。**囚犯改为"刽子手所在网格加载时"召唤**，此时网格/玩家一定在，不会被回收；灭团、出本再进、重启后网格重载 → 刽子手重建 → 囚犯随之重建。
+- `SummonExecutionEventNpcs()` 保留"补课"：`m_executionStage > 0/1/2` 时把已过的处决阶段补做（`Suicide()`），迟到时不会出现军官还站着。
+- 刽子手仍是"尾王没死前不可打"：`OnCreatureCreate` 按 `TYPE_BLADEFIST != DONE` 加 `UNIT_FLAG_UNINTERACTIBLE | UNIT_FLAG_SPAWNING`，`SetData(TYPE_BLADEFIST, DONE)` 时清除（原逻辑不变）；AT 4524 现在只负责启动 55 分钟计时 + `SPELL_KARGATH_EXECUTIONER_1` debuff，不再召唤。
+
+**验证**：本地编译 `MAKE_RC=0 errors=0`，full MD5 `35f18358d51f6e8f69d6c1b3a597b023`、strip `a0d4da8e94209630cc740c731188d77e`（装到 `/root/mangosd_pb8_all`）；**游戏内未测**，验收口径：
+1. 英雄难度进本、不杀 Boss 直接到尾王后房间 ⇒ 3 囚犯 + 刽子手都在；普通难度同位置一个都没有。
+2. 在房间灭团 / 出本再进 ⇒ 人还在（网格重载后重建）。
+3. 尾王死后刽子手可打，杀掉完成 9524/9525；军官已被处决时不给 credit（原 `m_executionStage` 判定不变）。
 
 ---
 ## [机制] 生物战斗行为（仇恨/Tap/潜行侦测/激怒/宠物）— 2026-09-16 ~ 2026-10-07（本章合并自 10 章：[战术] 拜龙教徒 NPC 21382 停在远程距离却不攻击 — 2026-09-16 已修（本地，待推云）、[机制] Tap 规则补齐：NPC 伤害 >50% 抢走拾取权 —— 2026-09-22（源码改动，本地编译通过）、[机制] 34700「过敏反应」只应对玩家控制单位生效（上游 46d9a78d7）—— 2026-09-22（源码改动 + `dev/107`）、[上游bug] 2026-10-01 旧希尔斯布莱德「萨尔进战斗下马后不再上马」——`IsMounted()` 对脚本坐骑恒为 false（`e379374d8`）、[上游bug] 2026-10-01 宠物技能「尖啸」(Screech) **开着自动释放也不自动释放 ＝ AoE 分支传空目标被 `SPELL_FAILED_BAD_TARGETS` 拒掉**（已修，站长实测通过）、[机制] 2026-10-01 玩家"太远就能看到潜行 NPC"＝**唯一杠杆是那个 45 码上限**（cmangos 值；Trinity 用 30），外加 cmangos 独有的"粘住"缺陷、[机制] 2026-10-01 「怪物一进入隐身就发现旁边潜行的我」＝**隐身/潜行状态切换会额外排一次全场仇恨扫描**（`Unit.cpp`（原 :8917，行号可能已漂移，请按上下文符号名 grep 定位））、[自研bug] 2026-10-01 定案：「怪一进隐身就无视潜行抓我」＝**相位隐身法术挂的 SD2 脚本每秒扫一圈就 `AttackStart`**（`spell_detect_through_invisibility_mob`）、[机制] 2026-10-02 云端 guid 5300482「Unleashed Hellion」死后仍在近战+放技能 —— **已定案（四条链）并修复，2026-10-03**、[机制] 泥沼巨人「HP 0–30% 激怒 + 喊话」在英雄难度不触发 ＝ `event_flags` 只写了 `EFLAG_NORMAL`（`dev/166` 对齐官方清单）—— 2026-10-07）

@@ -103,7 +103,6 @@ void instance_shattered_halls::OnCreatureCreate(Creature* creature)
     {
         case NPC_NETHEKURSE:
         case NPC_KARGATH_BLADEFIST:
-        case NPC_EXECUTIONER:
         case NPC_SOLDIER_ALLIANCE_2:
         case NPC_SOLDIER_ALLIANCE_3:
         case NPC_OFFICER_ALLIANCE:
@@ -111,6 +110,27 @@ void instance_shattered_halls::OnCreatureCreate(Creature* creature)
         case NPC_SOLDIER_HORDE_3:
         case NPC_OFFICER_HORDE:
             m_npcEntryGuidStore[creature->GetEntry()] = creature->GetObjectGuid();
+            break;
+        case NPC_EXECUTIONER:
+            m_npcEntryGuidStore[creature->GetEntry()] = creature->GetObjectGuid();
+
+            // Static heroic-only spawn (creature guid 5400345); it is the anchor of the execution
+            // event, see SummonExecutionEventNpcs(). Its grid is loaded only while players are
+            // around, so the prisoners never end up in a playerless grid that gets unloaded.
+            if (!instance->IsRegularDifficulty())
+            {
+                // The normal path starts the countdown at the area trigger behind Nethekurse;
+                // a gm or a teleport can arrive here without ever crossing it.
+                if (m_auiEncounter[TYPE_EXECUTION] == NOT_STARTED)
+                    SetData(TYPE_EXECUTION, IN_PROGRESS);
+
+                if (m_auiEncounter[TYPE_EXECUTION] == IN_PROGRESS)
+                    SummonExecutionEventNpcs(creature);
+            }
+
+            // Make the executioner attackable only after the final boss is dead
+            if (m_auiEncounter[TYPE_BLADEFIST] != DONE)
+                creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_UNINTERACTIBLE | UNIT_FLAG_SPAWNING);
             break;
         case NPC_SHATTERED_HAND_ZEALOT:
         case NPC_SCOUT:
@@ -191,21 +211,15 @@ void instance_shattered_halls::SetData(uint32 type, uint32 data)
             break;
         case TYPE_EXECUTION:
             m_auiEncounter[type] = data;
-            if (data == IN_PROGRESS && !GetSingleCreatureFromStorage(NPC_EXECUTIONER, true))
+            if (data == IN_PROGRESS)
             {
-                if (Player* player = GetPlayerInMap())
-                {
-                    // summon the 3 npcs for execution
-                    for (uint8 i = 2; i < 5; ++i)
-                        player->SummonCreature(m_team == ALLIANCE ? aSoldiersLocs[i].m_uiAllianceEntry : aSoldiersLocs[i].m_uiHordeEntry, aSoldiersLocs[i].m_fx, aSoldiersLocs[i].m_fy, aSoldiersLocs[i].m_fz, aSoldiersLocs[i].m_fo, TEMPSPAWN_DEAD_DESPAWN, 0);
-
-                    // Summon the executioner; Note: according to wowhead he shouldn't be targetable until Kargath encounter is finished
-                    if (Creature* pExecutioner = player->SummonCreature(NPC_EXECUTIONER, afExecutionerLoc[0], afExecutionerLoc[1], afExecutionerLoc[2], afExecutionerLoc[3], TEMPSPAWN_DEAD_DESPAWN, 0, true))
-                        pExecutioner->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_UNINTERACTIBLE | UNIT_FLAG_SPAWNING);
-
-                    // cast the execution spell
-                    DoCastGroupDebuff(SPELL_KARGATH_EXECUTIONER_1);
-                }
+                // Start the execution countdown only. The prisoners are summoned from
+                // OnCreatureCreate(NPC_EXECUTIONER) instead, i.e. only while the room behind
+                // Kargath and its grid are actually loaded: spawning them here (right after the
+                // first boss) puts them several grids away from any player, and the core deletes
+                // temporary summons when it unloads a playerless grid. See the comment on
+                // SummonExecutionEventNpcs() for the exact grid-unload path.
+                DoCastGroupDebuff(SPELL_KARGATH_EXECUTIONER_1);
             }
             if (data == DONE)
             {
@@ -399,6 +413,39 @@ void instance_shattered_halls::DoBeginArcherAttack(bool leftOrRight)
 
     if (archer)
         archer->CastSpell(nullptr, SHOOT_FLAME_ARROW, TRIGGERED_NONE);
+}
+
+// The execution event is anchored on the executioner, which is a static heroic-only spawn
+// (creature guid 5400345). The prisoners are summoned only while that room's grid is actually
+// loaded: spawning them at the area trigger (right after the first boss) puts them several grids
+// away from any player, and the core walks a playerless grid to GRID_STATE_REMOVAL and
+// `Map::UnloadGrid()` -> `ObjectGridUnloader::Visit()` deletes everything left in it, while
+// temporary summons persist nothing (`TemporarySpawn::SaveToDB()` is empty). That is why the
+// room stayed empty. Anchoring on the grid-loaded executioner means a wipe/leave only drops the
+// prisoners while nobody is there; the executioner is recreated with the grid on re-entry and
+// summons them again.
+void instance_shattered_halls::SummonExecutionEventNpcs(Creature* pExecutioner)
+{
+    if (!pExecutioner || !m_team)
+        return;
+
+    // summon the 3 npcs for execution
+    for (uint8 i = 2; i < 5; ++i)
+        pExecutioner->SummonCreature(m_team == ALLIANCE ? aSoldiersLocs[i].m_uiAllianceEntry : aSoldiersLocs[i].m_uiHordeEntry, aSoldiersLocs[i].m_fx, aSoldiersLocs[i].m_fy, aSoldiersLocs[i].m_fz, aSoldiersLocs[i].m_fo, TEMPSPAWN_DEAD_DESPAWN, 0);
+
+    // The countdown runs even while the npcs are not spawned; if it already executed someone in
+    // the meantime, apply the missed stages now so the room looks the way it should.
+    if (m_executionStage > 0)
+        if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_OFFICER_ALLIANCE : NPC_OFFICER_HORDE, true))
+            pSoldier->Suicide();
+
+    if (m_executionStage > 1)
+        if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_SOLDIER_ALLIANCE_2 : NPC_SOLDIER_HORDE_2, true))
+            pSoldier->Suicide();
+
+    if (m_executionStage > 2)
+        if (Creature* pSoldier = GetSingleCreatureFromStorage(m_team == ALLIANCE ? NPC_SOLDIER_ALLIANCE_3 : NPC_SOLDIER_HORDE_3, true))
+            pSoldier->Suicide();
 }
 
 void instance_shattered_halls::Update(uint32 diff)
