@@ -10460,7 +10460,15 @@ InventoryResult Player::CanUseItem(Item* pItem, bool direct_action) const
             }
 
             if (pProto->RequiredReputationFaction && uint32(GetReputationRank(pProto->RequiredReputationFaction)) < pProto->RequiredReputationRank)
+            {
+#ifdef ENABLE_PLAYERBOTS
+                // Server-owned random bots use curated gear and can wear reputation rewards.
+                if (m_session && m_session->GetRemoteAddress() == "disconnected/bot" &&
+                    sPlayerbotAIConfig.IsInRandomAccountList(m_session->GetAccountId()))
+                    return EQUIP_ERR_OK;
+#endif
                 return EQUIP_ERR_CANT_EQUIP_REPUTATION;
+            }
 
             return EQUIP_ERR_OK;
         }
