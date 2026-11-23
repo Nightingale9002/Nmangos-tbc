@@ -44,10 +44,26 @@ namespace Movement
             MovebyPath(path.getPath());
             // A failed PathFinder still carries a two-point shortcut. Ground
             // bots must not execute that shortcut as a valid route through air.
+            // [2026-11-23 站长口径] bot 与 NPC 用**同一套**寻路：NPC（PointMovement/
+            //   Waypoint）根本不看 path type，NavMesh 判死路时直接走两点直线；bot 以前
+            //   在这里无条件 `Stop(true)`，于是出现"门开着、NPC 过得去、bot 过不去"。
+            //   现在放行"死路/抄近路/不需要路网"这三类结果，但保留防"穿墙/走空中"的校验：
+            //   起终点在**同一层**（|dz| ≤ 2 码）且 vmap 视线通（门是动态 GO，vmap 里没有
+            //   门体几何 ⇒ 开门后视线通；真墙/地板仍然挡住）。只对 bot 生效。
             if (GroundBotMaySettle(unit))
-                m_pathRejected = !calculated || path.getPath().size() < 2 ||
-                    (path.getPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH | PATHFIND_SHORT)) ||
-                    !(path.getPathType() & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE));
+            {
+                PathType const type = path.getPathType();
+                m_pathRejected = !calculated || path.getPath().size() < 2;
+                if (!m_pathRejected
+                    && (type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH | PATHFIND_SHORT)))
+                {
+                    float const dz = dest.z >= unit.GetPositionZ() ? dest.z - unit.GetPositionZ()
+                                                                  : unit.GetPositionZ() - dest.z;
+                    m_pathRejected = dz > 2.0f
+                        || !unit.GetMap()->IsInLineOfSight(unit.GetPositionX(), unit.GetPositionY(),
+                            unit.GetPositionZ() + 0.5f, dest.x, dest.y, dest.z + 0.5f, false);
+                }
+            }
         }
         else
         {
