@@ -925,12 +925,27 @@ GroupLootRoll* Loot::GetRollForSlot(uint32 itemSlot)
 // --------- Loot ---------
 //
 
+static bool IsSharedEncounterDrop(Loot const& loot, uint32 itemId)
+{
+    // Tainted Core, Jagged Blue Crystal, and Jagged Red Crystal.
+    return (itemId == 31088 || itemId == 30436 || itemId == 30437) &&
+           loot.GetLootType() == LOOT_CORPSE && loot.GetLootGuid().GetHigh() == HIGHGUID_UNIT;
+}
+
 // Inserts the item into the loot (called by LootTemplate processors)
 void Loot::AddItem(LootStoreItem const& item)
 {
     if (m_lootItems.size() < MAX_NR_LOOT_ITEMS)                              // Normal drop
     {
         LootItem* lootItem = new LootItem(item, m_maxSlot++, uint32(m_threshold));
+
+        if (IsSharedEncounterDrop(*this, item.itemid))
+        {
+            // Release one shared drop to all eligible looters immediately.
+            lootItem->freeForAll = false; // ITEM_FLAG_MULTI_DROP gives each player a copy.
+            lootItem->isUnderThreshold = true;
+            lootItem->isReleased = true;
+        }
 
         if (!lootItem->isUnderThreshold)                                    // set flag for later to know that we have an over threshold item
             m_haveItemOverThreshold = true;
@@ -1002,8 +1017,9 @@ bool Loot::FillLoot(uint32 loot_id, LootStore const& store, Player* lootOwner, b
     // check if item have to be rolled
     for (auto lootItem : m_lootItems)
     {
-        // roll for over-threshold item if it's one-player loot
-        if (lootItem->freeForAll || lootItem->lootItemType == LOOTITEM_TYPE_QUEST || lootItem->itemProto->Quality < uint32(m_threshold))
+        // Keep immediately available encounter drops out of group rolls and master loot.
+        if (IsSharedEncounterDrop(*this, lootItem->itemId) || lootItem->freeForAll || lootItem->lootItemType == LOOTITEM_TYPE_QUEST ||
+            lootItem->itemProto->Quality < uint32(m_threshold))
             lootItem->isUnderThreshold = true;
         else
         {
@@ -2078,6 +2094,9 @@ InventoryResult Loot::SendItem(Player* target, LootItem* lootItem, bool sendErro
 
     if (!playerGotItem)
     {
+        if (IsSharedEncounterDrop(*this, lootItem->itemId))
+            return msg;
+
         // an error occurred player didn't received his loot
         lootItem->isBlocked = false;                                  // make the item available (was blocked since roll started)
         m_currentLooterGuid = target->GetObjectGuid();                // change looter guid to let only him right to loot
