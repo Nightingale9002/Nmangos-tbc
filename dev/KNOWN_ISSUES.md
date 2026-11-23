@@ -1,4 +1,4 @@
-# 已知问题记录 (KNOWN ISSUES)
+﻿# 已知问题记录 (KNOWN ISSUES)
 
 > 本文件 = **Bug 修复手册 / 已知问题与技术笔记**（随源码提交）：记录服务器遇到的已知问题、排查信息、已修复项与技术性内容（含水中移动、寻路、地图瓦片等），供后续会话接续处理。
 > 功能性更新见同目录《功能更新手册_卡布魔兽.md》；运维内容见本地《HANDOFF_卡布魔兽运维.md》（不提交）。
@@ -17485,3 +17485,27 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 - 核心 `Paladin.cpp → spell_judgement::OnEffectExecute()` 消费当前圣印并触发对应效果；`Unit.cpp → Unit::DealMeleeDamage()` 用本人的近战伤害刷新自己的辅助审判。正义的直接伤害审判不会移除已有辅助审判，因此正常蓝量仍保留正义伤害审判。
 - 当前源码真实函数及 `TickPrepCore()` 圣印前缀提取后以 C++17 编译运行，39 项离线检查全部通过；去掉智慧选择、忽略已有审判、准备阶段接受任意圣印三组变异均被检出。覆盖 Boss/普通目标、审判各等级、25%边界、跨 tick 切印/审判/补印、GCD暂存、准备阶段主动切印与未学技能回退。世界状态、施法及光环应用为桩，不代表原生服务实测。
 - 本地 `Ubuntu-20.04` Release 增量构建通过，最终输入 SHA256 `d52ef66fe4b6952983b0db223d5fb6a0687fcdd0d358fbd7d25c0799492391bd`，产物 MD5 `0b5099ddeac72cd018b466317bc60521`；共享锁内仅同步本次目标源码。游戏内/客户端包效果尚未验收；没有云端、服务或数据库操作。
+
+---
+
+### 15. 2026-11-23 站长实测 13 项行为诊断与修复（控制/打断/引导 / AOE 口径 / 点名转火 / 寻路对齐）
+
+**来源**：站长在云端实测列出 13 条机器人行为问题，逐条对照本地代码与最近 commit 定案。诊断结论（未修项逐条给根因）见下表，本轮只动被点名且根因明确的条目。
+
+| # | 现象 | 根因（符号为准） | 本轮处置 |
+|---|---|---|---|
+| 1 | 坦克打醒控制 | `PossibleAttackTargetsValue::ProtectStar()` 只保护**星星**标记；`AllowsTarget()` 没有"可被伤害打破的控制"判据，正在打的目标不走候选层 | `AllowsTarget()` 增加 breakable-CC 过滤（豁免 `HasIgnoreCCRti` / `IsManualPullTarget`） |
+| 2 | 治疗脱战不喝不救 | `HasCheat(BotCheatMask::item)` 早已对全部 bot 恒真（11-18 口径），真正的坑是 `DrinkAction` 用 `CastSpell(24355)` 上饮水光环 ⇒ 核心施法先站起、光环被"站起即取消"打断；`EatAction` 还把 `addUnitState(UNIT_STAND_STATE_SIT)` 当成坐下；德鲁伊 `revive` 不在 FSM 的还位职业表里 | 饮水/进食改 `ai->AddAura()` + `SetStandState()`；`DpsFsm` 复活职业表补 `revive` |
+| 3 | 远程仇恨门后乱跑 | 门只 `SuspendOffense()` 停手，没有"原地待命"；引擎侧 `WaitForAttackKeepSafeDistanceAction::GetBestPoint()` 用 `urand/frand` 每 tick 换点，与 `MoveTowardTankAction` 互相拉扯 | 待命点按 bot 记忆 5 秒、站在 2 码内就站住 |
+| 4 | 近战发呆 | 门 hold + 技能权重×0 + `CloseToMelee()` 全静默早退 + `ReachMeleeAction` range=0 | `CloseToMelee()` 每条早退打 `[DPSFSM-MELEE-CLOSE]`（5 秒节流），先让下一轮能指认 |
+| 5 | 控制时有时无、读一半停 | 战斗中唯一 CC 入口是 `MaintainStar`（星星）；引擎 CC 动作被 `m_fsmCastLock` 关死 | 新增 `dpsfsm::TickCrowdControl()`：消费引擎已有 `cc target`，只补"还没被控"的目标 |
+| 6 | pull 后治疗立刻加一口血 | `DpsFsm.cpp → HealOpeningPrecast()` 的**开场预读**：95–99% 无条件、满血但"敌军下一击落在读条内"也起手；`HealTargetFullHealthTrigger` 又用 `OwnsCurrentHealCast()` 放行**全部** FSM 治疗 ⇒ 满血也不打断 | 取消开场预读（函数空转保留可回滚）；触发器改只放行 `IsOpeningHealCast()` |
+| 7 | 法/萨不打断 | `PlayerbotAI::UpdateAIInternal()` 在引擎 tick 合上 `m_fsmCastLock`，`PlayerbotAI::CastSpell()` 直接拒；`DpsFsm` 全文无打断切片 | 新增 `dpsfsm::TickInterrupt()`：TBC 全职业打断表（拳击/盾击/脚踢/法术反制/大地震击/制裁之锤/重击/冲锋），消费 `enemy casting interruptible target` |
+| 8/9 | >5 只不 AOE；口径错 | `AoeCount10/30()` 读 `pack/engaged`：以 **bot** 为圆心固定 10/30 码；落点技（暴风雪/烈焰风暴/种子/飓风/乱射）从未按落点算 | `BuildSnapshot()` 一次 60 码扫描算 `aoe10/aoe30`：圆心=落点技的当前目标、半径=`spellradius.dbc`；`AoeCount10/30` 改读新字段 |
+| 10 | push 过不了非战斗限制 | `CombatPrepActive()` 要求 bot / 驱动者 / 目标**三者都不在战斗**，`CanExecutePreparedPull()` 直接 `execute-no-active-prep` | 手动 push（`HasPendingManualPull()`）豁免准备窗口 |
+| 11 | 引导应每秒重判 | `Snapshot.casting` 含引导，各职业 Tick `if (s.casting) return`；`UpdateAIInternal` 只给普通读条加延迟 | 新增 `dpsfsm::TickChannelReeval()`：1 秒一次，目标没了/站伤害区/有急病/撞仇恨门就打断 |
+| 12 | 开了的门还挡 bot | mmap 生成器把 GO 碰撞烘成静态墙（`MapBuilder::loadGameObjects()`，无门状态），`PathFinder` 不认 GO；bot 侧 `MoveSplineInit::MoveTo()` 与 `WorldPosition::getPathStepFrom()` 按等值/白名单拒路，而 NPC 的 `PointMovement` 根本不看 path type | bot 侧放行 `NOPATH/SHORTCUT/NOT_USING_PATH`（保留同层 dz≤2 + vmap LOS 防穿墙）；`getPathStepFrom()` 改按位接受 |
+| 13 | 治疗 OT → 坦克丢开怪目标 | `BossHealingThreat::Allows()` 只对 `IsBoss()` 限治疗仇恨；小怪战治疗满血预读直接 OT；`TickTankFsm()` 的 `rescue`（`tank_pickup_adds` 默认 1）优先于 Maintain | 未单独改：随 #6 取消满血起手、#2 修复喝水后复测；若仍在，再决定是否把 `Allows()` 放宽到"坦克拉住的同波怪" |
+| 14 | 骷髅/prio5 不能转火被动怪 | `PossibleTargetsValue::IsValid()` 的 `partypos::EngagedByParty()` 首行 `!IsInCombat()` 就把未接战目标判掉；`RtiTargetValue` 要求骷髅已在候选内；prio5 越权已在 `82c2fecb`（11-20）拆掉 | 新增 `PossibleAttackTargetsValue::IsOrderedFocus()`（真人骷髅/prio5），候选豁免；`WaitingForTankThreat()` 只对"完全没人接战"的点名目标放行 |
+
+**验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
