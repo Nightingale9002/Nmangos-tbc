@@ -17536,10 +17536,10 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 **2026-11-23 追加（云端实测）：熊 T `.bot pull` 卡住，战士 T（zst）正常**
 
 - 证据（云端 `Server.log`，只读取样）：熊=叶绿（`Elyndria`，feral）的 `[PULLCHAIN]` 里 `action=faerie fire (feral)`、`range=-1.00` 是日志占位、`castlock=0`；同一时段 `[FSM-CASTLOCK]` 的"引擎施法被拒"是各职业常态（fear ward/cleave 等），**不是**本因。
-- 根因：熊的起手技能是 **debuff 型**，走 `CastAuraSpellAction::isUseful()` = `CastSpellAction::isUseful() && !ai->HasAura(spell, target)`。目标身上**已经有 `faerie fire (feral)`**（上一次拉怪/队里猫德挂的/怪被拉过一次）时，动作直接判"没必要"⇒ `ai->DoSpecificAction("faerie fire (feral)")` 恒返回 false ⇒ `PullAction::Execute()` 在 `pulled=false` 分支**静默 return false**（无 `[PULLCHAIN] phase=exit`、无回执）⇒ 玩家看到的就是"pull 命令卡住"。战士起手是 `throw/shoot`（无 debuff 判据）⇒ 正常。
+- 原归因（**2026-11-23 20:40 已撤回，不能作为现行根因**）：熊的起手技能是 **debuff 型**，走 `CastAuraSpellAction::isUseful()` = `CastSpellAction::isUseful() && !ai->HasAura(spell, target)`。当时怀疑目标身上已有 `faerie fire (feral)` 导致动作无用，但日志没有证明该条件命中。
 - ~~修复：`ai->HasAura(actionName, target)` 为真 ⇒ 按"已起手"处理~~ —— **2026-11-23 20:40 更正：该归因不成立（站长判定），已撤销。** 依据：`[PULLCHAIN]` 里熊的 13 次 `started` 说明 FFF 起手确实是能发出的；`CastAuraSpellAction::isUseful()` 的 `isOwner=true` 只拒"自己挂过"的那一种，日志样本无法证明这个条件命中过。
 - 现只保留**诊断**（`PullActions.cpp → PullAction::Execute()`）：主起手失败时写 `[PULLWHY] bot opener=<技能> id=<法术> 失败 target/dist/hasAura/castlock/moving/form/mana`（2 秒节流）；`PullRequestAction::CommandReply` 把**发给玩家的回复原话**落 `[PULLREPLY] bot=.. -> player: <text>`。下次线上再卡，这两条即可定位（是命令层拒绝、准备窗口、还是起手失败）。
-- 未做：`faerie fire` 的 40 秒 debuff 期间重复点 pull 仍会立刻"已起手"⇒ 立即进入战斗，符合预期；真正的重复拉怪保护仍由 `pullback`/`AllowAttack` 负责。
+- **2026-11-24 进一步更正**：`[PULLCHAIN] phase=started` 仅表示 `SpellStart()` 返回成功后更新了拉怪状态，不能证明技能已发出或已接战；核心仍可能在实际发出前的 `CheckBotTargets()` 取消施法。下述门禁修正替代此前用 `started` 推断技能正常的结论。
 - **2026-11-23 追加（站长口径）**：开怪距离**整体压低 2 码**（`PullActions.cpp` 的 `kPullRangeShorten = 2.0f`）。`NeedsPullPosition()` 的阈值改成 `maxRange - 2`，`ReachPullAction` 的落点上限同步提前 2 码；同时把显式起手分支从"中心距平方 vs DBC maxRange"改成与核心一致的"战斗接触间隙"，消除"核心允许施法、预检却要再走近"的 1.5~3 码带子（熊的 FFF 上限贴着 30 码，卡在这条带子里就会原地重试直到 45 秒超时）。常量可调（1.0/3.0）。
 **2026-11-24 复审修正**
 
@@ -17547,5 +17547,15 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 - 真人拉怪指令被坦克接受后，其他机器人距接令坦克超过 25 码才使用原生跟随。进入范围时停止移动，队伍接战或指令结束后恢复常规行为。骷髅标记只在战斗中影响机器人选靶。
 - `DpsFsm.cpp → TickTankFsm()` 用实际近战挥击状态及可攻击距离判断小怪对队友的近战压力。远程普通接管检查坦克手上各怪是否领先至少 1000 点仇恨。2026-11-24 站长撤销防露背限制，坦克追击、回拉、冲锋和拦截恢复原有准入。
 - 熊坦和防战的群嘲要求技能范围内至少 4 只符合条件的 OT 怪。防骑圣疗可救自己及同队坦克。当地 WSL 编译和链接通过，群嘲、圣疗、移动朝向及开怪流程待游戏内验证。
+
+**2026-11-24 手动 pull / push 准备循环与起手被拦截（本地修正）**
+
+- 现场：Zangos（263）反复收到“正在移动/准备起手”，45 秒后超时；站长确认所有坦克能正常停下，战士远处走近射击正常。排除“停不下来”为本次归因。`follow` 会主动清除手动拉怪，不能把紧随其后的恢复跟随算成异常取消。
+- `Spell.cpp → CheckBotTargets()` 在实际发出前调用 `TargetCastAdmission.h → Allows()`；旧代码对直接起手目标无条件调用 `DpsFsm.cpp → WaitingForPreparation()`。手动 ranged pull 没有准备预约时被 `waiting-no-active-prep` 拦下；准备完成时又被 `waiting-prepared-pull-reservation` 拦下，形成“等待坦克起手，却把坦克起手也拦住”的循环。现在仅坦克本人的确切拉怪目标、确切起手法术使用 `IsReservedOpening()`；pending 时仍需通过 `CanExecutePreparedPull()`，已起手的读条技能可在 pending 清除后正常发出。其他技能、目标、宠物以及队友继续走原门禁，控场/禁打/仇恨/机制检查保留。
+- 骑士飞盾的弹跳预检另被 `DpsFsm.cpp → FsmAreaCanAffect()` 要求“已有至少两只接战敌人”拦住。指定链式起手现在允许第一只未接战目标，仍完整检查覆盖区域内的控场、禁打、仇恨和免疫；普通群攻保留接战数量要求。
+- 线上另有连续 `dire bear form / form=0 / res=60`：核心 `Spell.cpp → CheckCast()` 的 `SPELL_FAILED_NOT_MOUNTED` 在此表示骑乘状态不允许施法。`PullActions.cpp → PullRequestAction::Execute()` 的手动坦克开怪入口补齐原生 `AttackAction` 已有的下马步骤，避免变熊/圣印准备一直重试。
+- 离线验证使用实际生产 `TargetCastAdmission` 与 `FsmAreaCanAffect` 函数，替换环境依赖后编译运行：旧代码分别失败 4/13、2/9；修正后 22 项全部通过，包括错误技能/目标/宠物/职业、准备未完成、命令过期/取消、读条发出、控场/禁打/免疫及普通群攻限制。该验证不等于游戏实测。
+- 本轮最终 `Ubuntu-20.04` / `/root/nb-build` / `-j12` 编译和链接通过，`error:` 0，三个修改文件与 D 盘源码校验一致；未剥离产物 MD5 `3c91f7b297d30968e43eddeccacfe440`。详细证据留在本会话 `_agent_tmp/pull_regression_20261124/`，未安装、未部署、未重启云端。
+- `pullback` 的裸命令要求真实 `IsInCombat()`；起手未实际发出、尚未接战时不会执行。本次未修改回拉路径，也未将其单独宣布修复；远距寻路、实际接战与回拉仍待游戏验收。
 
 **验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
