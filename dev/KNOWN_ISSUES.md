@@ -3537,6 +3537,14 @@ DELETE a FROM auction a JOIN auction b ON a.itemguid=b.itemguid AND a.auction_id
 
 **待验证**：安装后长时间跑（含高频进本）不再出现 `ObjectGridLoader` SIGSEGV；期间观察 `dmesg | grep CaptureCrash` 不增长。
 
+### 2026-11-24 空主法术指针导致远程 AI 崩溃
+
+站长提供的23:44:06云端core取证为 `WorldObject::IsSpellReady()` → `UnitAI::IsMainSpellPrevented()` → `UnitAI::UpdateAI()`，空SpellEntry引用读取Category对应地址0x4；本会话未独立复读云端core，也未定位具体creature。源码与离线UBSan负对照均确认同一空引用链：`UnitAI.cpp → SpellListChanged()`清空主法术指针，而`IsEligibleForDistancing()`对非MANA单位提前返回true，随后UpdateAI两处分支将空指针传入未检查参数的helper。
+
+提交 `a035d548b` 仅在 `UnitAI.cpp → IsMainSpellPrevented()` 首个条件增加 `!spellInfo ||`，将缺失主法术视为不可用，同时覆盖打断逻辑中缺失的替补主法术；未改变非MANA拉距资格。**来源纠正（2026-11-25）**：`0dd489d375`及其父提交均已包含完整缺陷链，不能把该提交视为首次引入；按两条git内容追溯及实际补丁核对，链路共同引入于 `6fb24c8593`（2021-10-20）。
+
+生产正文夹具抽取真实helper、eligibility、UpdateAI和OnSpellInterrupt，103项ASan/UBSan检查通过；仅将临时生成代码还原旧条件，UBSan即报告同一空引用栈。覆盖四种资源、两个UpdateAI调用位置、冷却/沉默/PACIFY及替补主法术，readiness与移动仍为桩，未执行真实地图、法术列表重载或游戏复现。固定提交候选的本地WSL构建及逐项输入校验通过，2026-11-25已随新二进制发布；发布证据与验证边界见本文件运维章同日小节及 `_agent_tmp/null_spell_crash_20261124/`、`_agent_tmp/cloud_stage_committed_20261125/`。
+
 ---
 
 ## [稳定性][安全] 登录/握手与断线总账 — 2026-09-18 ~ 2026-09-30（本章合并自 3 章：[修复] 登录握手：mangosd 掉线后再上线"卡在读取角色列表"（2026-09-18）、[稳定性][安全] realmd 登录包堆溢出：认证前可远程触发的崩溃 — 2026-09-19、[机制] 使用物品 31678（精神干扰棒）导致角色掉线：possess 时的速度 ACK 被误判成作弊）
@@ -11107,6 +11115,16 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 **2026-11-12 候选恢复与跨会话交付核对（脱敏归档）**：`_agent_tmp/deployment_recovery_20261112.md`的只读恢复记录显示，两仓reflog截至当时最后提交，没有后续reset/checkout、stash或额外worktree证据；**干净git状态不能证明界面曾报的24文件增量丢失，也不能据此归责其他会话**。旧候选清单固定的e248与共享构建树新产物不是同一件，时间戳/文件大小不代替完整hash与源码manifest；手动加速和射程修订之后的中间构建亦不能沿用旧候选验收。发布应冻结跨会话实际交付和配套数据、构建/回归及逐文件hash，遵守明确授权的北京时间窗口与零真人条件，不把“包含新mmap”理解为立即切换。报告中的进行中任务、候选步骤及旧进程快照只作历史，不能由此宣称发布完成。根HANDOFF和该报告中的地址、密钥路径、凭据不复制进正文。
 
 地图包核查已得非敏感实证：2833文件/1,636,212,868字节，其中2761个mmtile的MMAP magic、Detour7、mmap8和payload大小与map参数一致；来源回溯到`dev/tools/bake_all.ps1`和完整生成日志，72图、2743地形tile＋18个刻意继承的transport/elevator GO tile，full/work/运行目录三套2833文件SHA256一致，无TILE-FAILED。**站长2026-11-12明确废弃off-mesh补连，零offMeshConCount是预期，不恢复旧自动补连/旧表，不因此重烘焙，也不能丢掉18个GO tile**。格式与来源核对不等于所有silent无输出格均已证明应有产物，更不等于游戏寻路或云端切换验收；原manifest、完整日志及历史包保留。
+
+### 2026-11-25 “同步到云”授权口径与已提交候选发布
+
+站长明确：“同步到云”就是允许上线，应自动寻找时间部署。**自本日起，该措辞即构成上线授权**，同步后进入既有零真人队列，不再额外索要上线确认；此前将该措辞仅解释为暂存的口径被本条取代。“继续/做完”仍不单独构成上线授权。根AGENTS入口已同步；零真人、数据库查询失败拒绝、共用维护锁及原03:00提醒/04:06正常维护职责不变。
+
+本次仅发布已冻结候选：核心 `a035d548b0ea376388a30b55f170302d998303c5`、PlayerBots `3c6b82971ea1b7c61a8aafd19d5d3e5b3eced480`。2880项源码/构建输入与对应提交逐项匹配，排除5份未提交二号Boss试验；本地WSL构建退出0，4932项移动策略及103项空主法术离线检查通过，20个测试镜像独有文件均未进入依赖。完整符号MD5 `b42b3d0b5e213937610b76157af13eb3` 保留本地；运行包MD5 `81c86cfbe31fb3b1ec2e3a7370fe96f8`。
+
+北京时间00:48:37、00:48:47、00:48:58连续三次真人0，停服前再次确认；旧包备份校验后于00:48:58优雅停服，**2026-11-25 00:50:05完成发布**，唯一世界服PID **61119**。独立复核候选、磁盘及运行/proc三处MD5一致，旧备份MD5 `71b1d92eeaf0f6a0269f96d80f9f276b`，8086/3724及握手健康；pending清除、watchdog恢复，realmd/MySQL进程、root cron、所查维护脚本与配置哈希不变。两日志末128KiB未见所查崩溃/SQL错误，仅代表有界启动后检查。
+
+本轮不执行SQL补丁、reload或git push；包内262/263仅备查，本轮未执行，264/265不重放。不新增游戏实测，不把发布健康当作副本策略或具体崩溃场景实测通过。证据 `_agent_tmp/cloud_stage_committed_20261125/` 的 `deployment_run.log`、`deployment_result.json`、`postdeployment_status.json`、`deployment_verification.json`；回退沿用原零真人、优雅停服及备份校验流程。
 
 ### 2026-11-13 凌晨维护入口与零真人二进制部署
 
