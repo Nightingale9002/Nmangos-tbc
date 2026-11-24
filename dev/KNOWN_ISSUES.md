@@ -11171,6 +11171,8 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 本轮离线验证提取真实生产函数并替换地图、PathFinder、Spell及角色环境：移动/中断30项、危险共存/路径28项均ASan/UBSan通过；前置冰箱65项UBSan通过，路径危险结果在冰箱夹具中为显式mock、真实路径函数由前述28项覆盖。负对照旧移动13项失败，单独换回旧SlotFor前缀时4名非持有者共存准入全部失败。`ExplosionMovementPolicyTest.cpp` 更新后4932项ASan/UBSan通过；最终WSL构建/链接退出0、error为0，2877个构建输入与选定源码逐一匹配，完整符号版MD5 `d4cf3182316b191c22099a3671e914e3`，剥离候选MD5 `1d0eff7363271cea500e30123facd53a`。候选排除仍暂停且未验收的二号Boss五个源文件修改，保留D盘原件并在构建后恢复WSL测试镜像。额外旧 `aran_combat_policy.py` 因RouteEnd、ZulAman和AoeCircle等桩接口过期未能编译，修改前生产头的对照也失败；本轮没有把它列为通过或顺带重写夹具。本轮未做真实导航/副本战斗复测，不能据此宣称线上免伤或DPS收益已验收。证据保存在 `_agent_tmp/murmur_fix_20261124/`。
 
+站长随后要求整理并同步到云。候选固定核心源码清单 `4d214b2`、PlayerBots `c3ad83d5`，2877项再次与对应提交内容匹配，构建依赖未引用测试镜像额外遗留文件。北京时间17:18:44上传完成，两侧候选MD5一致，云端依赖与 `--version` 加载检查通过；该banner仍显示构建环境既有b675基线，不能用它代替本次源码提交清单。现役包已原样备份并核对MD5 `71b1d92eeaf0f6a0269f96d80f9f276b`。SQL262/263/264仅随候选备查，本次同步未执行；264先前已写库的事实仍按掉落章记录，不重复应用。17:18:47复查有1名真人在线，现役mangosd/realmd进程、现役包、root cron及已核对配置哈希均未变，未创建pending、未安装、未重启、未reload、未git push。回执 `_agent_tmp/murmur_fix_20261124/cloud_sync_result.json`；云端候选就绪不代表已上线，尚待真实副本验收。
+
 此前离线证据：`ExplosionMovementPolicyTest.cpp` 4920项通过；`EncounterMovementLockTest.py` 19项生产头文件检查通过；`bot_spell_forecast.py` 13项真实 `TimerAI.cpp` 计时器检查通过；原有 `BossPullGeometryTest.cpp` 31579项通过；最终WSL `mangosd` 链接达到100%。ASan在一次把多个测试与WSL调用串联的脚本中反复输出`DEADLYSIGNAL`，单独设置 `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1` 重跑计时器测试通过；该异常按测试运行环境记录，不据此宣称ASan全套稳定。未进行卡拉赞/暗影迷宫真实副本战斗验收，未部署、未重启、未reload、未写云端数据库、未push；真实验收仍需确认花环期间无主动位移、埃兰魔爆结算前持续出圈、王子按时间轴及时撤离及结束后回位。
 
 #### 2026-11-21 共用移动规则与艾兰转向崩溃修复
