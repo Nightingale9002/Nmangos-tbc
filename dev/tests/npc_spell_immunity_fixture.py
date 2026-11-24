@@ -4,8 +4,8 @@
 Run in local WSL Ubuntu-20.04 with Python 3 and g++-10. The real production
 SpellImmunity.h is included; selected Unit/SpellMgr/UnitAI definitions are read
 verbatim from current sources. The fixture stubs actor data, relationship,
-positivity, resources, cooldown readiness, script registration, distance
-eligibility, AI scheduling/action execution, and movement/melee interfaces.
+positivity, resources, cooldown readiness, script registration,
+AI scheduling/action execution, and movement/melee interfaces.
 It does not simulate a map, pathfinder, spell cast,
 live aura lifecycle, or encounter dispatch, and is not an in-game test.
 """
@@ -89,8 +89,10 @@ def generate():
         'void UnitAI::DoStartMovement(Unit* victim)',
         'bool UnitAI::CanExecuteCombatAction()',
         'bool UnitAI::IsMainSpellPrevented(SpellEntry const* spellInfo) const',
+        'bool UnitAI::IsEligibleForDistancing() const',
         'void UnitAI::SetCurrentRangedMode(bool state)',
         'void UnitAI::OnSpellCooldownAdded(SpellEntry const* spellInfo)',
+        'void UnitAI::OnSpellInterrupt(SpellEntry const* spellInfo)',
         'void UnitAI::UpdateSpellImmunityCombat()',
         'void UnitAI::UpdateAI(const uint32 diff)',
     ])

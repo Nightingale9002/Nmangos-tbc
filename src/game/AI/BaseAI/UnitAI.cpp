@@ -1285,7 +1285,7 @@ SpellSchoolMask UnitAI::GetMainAttackSchoolMask() const
 
 bool UnitAI::IsMainSpellPrevented(SpellEntry const* spellInfo) const
 {
-    if (!m_unit->IsSpellReady(*spellInfo))
+    if (!spellInfo || !m_unit->IsSpellReady(*spellInfo))
         return true;
 
     if (spellInfo->PreventionType == SPELL_PREVENTION_TYPE_SILENCE && m_unit->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SILENCED))

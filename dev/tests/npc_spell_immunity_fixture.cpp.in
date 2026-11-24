@@ -68,6 +68,8 @@ struct Unit : WorldObject {
     bool friendly = false, canReact = true, casting = false, immobilized = false, inMelee = false;
     bool ignoreRanged = false, ready = true;
     uint32 states = 0, flags = 0, health = 100, power = 100;
+    Powers powerType = POWER_MANA;
+    mutable unsigned readinessChecks = 0;
     unsigned meleeStarts = 0, meleeStops = 0;
     Unit* victim = nullptr;
     MotionMaster motion;
@@ -99,10 +101,12 @@ struct Unit : WorldObject {
     bool IsRooted() const { return states & UNIT_STAT_ROOT; }
     bool CanReachWithMeleeAttack(Unit*, float = 0.f) const { return inMelee; }
     bool IsSpellReady(SpellEntry const& spell) const {
+        ++readinessChecks;
         return ready && !unavailableSpells.count(spell.Id);
     }
     uint32 GetHealth() const { return health; }
     uint32 GetPower(Powers) const { return power; }
+    Powers GetPowerType() const { return powerType; }
     MotionMaster* GetMotionMaster() { return &motion; }
     void SetIgnoreRangedTargets(bool state) { ignoreRanged = state; }
     void MeleeAttackStart(Unit* target) {
@@ -156,12 +160,13 @@ struct UnitAI {
     float m_attackDistance = 25.f, m_chaseDistance = 25.f, m_attackAngle = 0.f;
     RangeModeType m_rangedModeSetting = TYPE_FULL_CASTER;
     SpellEntry const* m_mainSpellInfo = nullptr;
+    uint32 m_mainSpellCost = 10;
     AIOrders order = ORDER_NONE;
     unsigned distances = 0;
     std::set<uint32> m_mainSpells;
     bool IsCombatMovement() const { return combatMovement; }
     AIOrders GetAIOrder() const { return order; }
-    bool IsEligibleForDistancing() const { return true; }
+    bool IsEligibleForDistancing() const;
     void DistanceYourself() { ++distances; }
     void UpdateTimers(uint32, bool) {}
     void UpdateEventTimers(uint32) {}
@@ -174,6 +179,7 @@ struct UnitAI {
     bool IsMainSpellPrevented(SpellEntry const*) const;
     void SetCurrentRangedMode(bool);
     void OnSpellCooldownAdded(SpellEntry const*);
+    void OnSpellInterrupt(SpellEntry const*);
     void UpdateSpellImmunityCombat();
     void UpdateAI(uint32);
 };
@@ -395,10 +401,86 @@ void TransitionChecks() {
     }
 }
 
+void MissingMainSpellChecks() {
+    // Exercise both production UpdateAI call sites with real eligibility.
+    // No main spell models a spell list without RANGED_ACTION (including reset).
+    for (Powers power : {POWER_MANA, POWER_RAGE, POWER_ENERGY, POWER_FOCUS}) {
+        for (RangeModeType mode : {TYPE_PROXIMITY, TYPE_DISTANCER}) {
+            for (bool immobilized : {false, true}) {
+                Scenario s;
+                s.ai.m_mainSpellInfo = nullptr;
+                s.ai.m_mainSpells.clear();
+                s.ai.m_currentRangedMode = false;
+                s.ai.m_attackDistance = 0.f;
+                s.ai.m_rangedModeSetting = mode;
+                s.caster.powerType = power;
+                s.target.immobilized = immobilized;
+                Check(s.ai.IsEligibleForDistancing() == (power != POWER_MANA),
+                      "missing-main-spell eligibility preserves non-mana behavior");
+                s.ai.UpdateAI(100);
+                Check(!s.ai.m_currentRangedMode && s.ai.distances == 0
+                      && s.caster.motion.chases == 0 && s.caster.readinessChecks == 0,
+                      "missing main spell cannot resume range or distance and never queries readiness");
+            }
+        }
+    }
+    {
+        Scenario s;
+        Check(s.ai.IsMainSpellPrevented(nullptr) && s.caster.readinessChecks == 0,
+              "null main spell is prevented before readiness access");
+        SpellEntry spell = Damage(100);
+        Check(!s.ai.IsMainSpellPrevented(&spell), "ready main spell remains usable");
+        s.caster.ready = false;
+        Check(s.ai.IsMainSpellPrevented(&spell), "cooldown still prevents main spell");
+        s.caster.ready = true;
+        s.caster.flags = UNIT_FLAG_SILENCED;
+        Check(s.ai.IsMainSpellPrevented(&spell), "silence still prevents silence-sensitive main spell");
+        spell.PreventionType = SPELL_PREVENTION_TYPE_PACIFY;
+        Check(!s.ai.IsMainSpellPrevented(&spell), "silence does not prevent pacify-sensitive main spell");
+        s.caster.flags = UNIT_FLAG_PACIFIED;
+        Check(s.ai.IsMainSpellPrevented(&spell), "pacify still prevents pacify-sensitive main spell");
+        spell.PreventionType = SPELL_PREVENTION_TYPE_SILENCE;
+        Check(!s.ai.IsMainSpellPrevented(&spell), "pacify does not prevent silence-sensitive main spell");
+    }
+    for (unsigned alternate = 0; alternate != 3; ++alternate) {
+        Scenario s;
+        s.ai.m_rangedModeSetting = TYPE_PROXIMITY;
+        s.caster.unavailableSpells.insert(100);
+        // 999 is deliberately absent from the fixture spell store.
+        s.ai.m_mainSpells.insert(alternate == 0 ? 999 : 101);
+        if (alternate == 2) s.caster.unavailableSpells.insert(101);
+        s.ai.OnSpellInterrupt(&sSpellTemplate.entries[100]);
+        Check(s.ai.m_currentRangedMode == (alternate == 1),
+              "interrupt only retains range for an existing ready alternate main spell");
+    }
+    // Positive controls catch a fix that disables all ranged transitions.
+    for (Powers power : {POWER_MANA, POWER_RAGE}) {
+        for (bool immobilized : {false, true}) {
+            Scenario s;
+            s.ai.m_currentRangedMode = false;
+            s.ai.m_rangedModeSetting = TYPE_PROXIMITY;
+            s.caster.powerType = power;
+            s.target.immobilized = immobilized;
+            s.ai.UpdateAI(100);
+            Check(immobilized ? s.ai.distances == 1 : s.ai.m_currentRangedMode,
+                  "valid main spell retains both range-resume and distancing transitions");
+        }
+    }
+    {
+        Scenario s;
+        s.ai.m_currentRangedMode = false;
+        s.ai.m_rangedModeSetting = TYPE_PROXIMITY;
+        s.caster.power = 2 * s.ai.m_mainSpellCost;
+        s.ai.UpdateAI(100);
+        Check(!s.ai.m_currentRangedMode, "mana threshold remains strict");
+    }
+}
+
 int main() {
     try {
         AdmissionChecks();
         TransitionChecks();
+        MissingMainSpellChecks();
         std::cout << "NpcSpellImmunity: " << checks << " real-production checks passed\n";
     } catch (std::exception const& error) {
         std::cerr << "NpcSpellImmunity failed check " << checks << ": " << error.what() << '\n';
