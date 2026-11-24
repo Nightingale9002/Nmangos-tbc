@@ -95,7 +95,8 @@ void PetAI::MoveInLineOfSight(Unit* who)
             && m_unit->IsWithinLOSInMap(who, true)
             && !GetCombatScriptStatus()
             && !who->IsCrowdControlled()
-            && !who->HasAuraPetShouldAvoidBreaking(m_pet, charmInfo->GetPetLastAttackCommandTime()))
+            && !who->HasAuraPetShouldAvoidBreaking(m_pet, charmInfo->GetPetLastAttackCommandTime())
+            && (!AutonomousAttackGateProvider() || AutonomousAttackGateProvider()(m_unit, who)))
     {
         AttackStart(who);
 
@@ -247,7 +248,11 @@ void PetAI::UpdateAI(const uint32 diff)
 
         // If not commanded to stay, try to assist owner first
         if (!staying && owner->IsInCombat() && !HasReactState(REACT_PASSIVE))
-            AttackStart(owner->getAttackerForHelper());
+        {
+            Unit* assist = owner->getAttackerForHelper();
+            if (!AutonomousAttackGateProvider() || AutonomousAttackGateProvider()(m_unit, assist))
+                AttackStart(assist);
+        }
 
         // Handle non-combat movement
         if (!m_inCombat && !m_unit->hasUnitState(UNIT_STAT_NO_FREE_MOVE | UNIT_STAT_CHASE))
@@ -651,6 +656,7 @@ void PetAI::AttackedBy(Unit* attacker)
 
     MANGOS_ASSERT(charmInfo);
     // when attacked, fight back if no victim unless we have a charm state set to passive
-    if (!(m_unit->GetVictim() || GetCombatScriptStatus() || charmInfo->GetIsRetreating() || HasReactState(REACT_PASSIVE)))
+    if (!(m_unit->GetVictim() || GetCombatScriptStatus() || charmInfo->GetIsRetreating() || HasReactState(REACT_PASSIVE))
+        && (!AutonomousAttackGateProvider() || AutonomousAttackGateProvider()(m_unit, attacker)))
         AttackStart(attacker);
 }

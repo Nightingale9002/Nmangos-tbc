@@ -4763,6 +4763,13 @@ void Unit::_UpdateAutoRepeatSpell()
             currTarget = currSpellTarget;
         if (!currTarget || !CanAttack(currTarget))
             currTarget = GetVictim();
+#ifdef ENABLE_PLAYERBOTS
+        // Bot hunter selection is also used temporarily by buffs and utility
+        // casts. Its combat victim, not a stale selection/slot, owns Auto Shot.
+        if (GetTypeId() == TYPEID_PLAYER && static_cast<Player*>(this)->GetPlayerbotAI()
+            && static_cast<Player*>(this)->getClass() == CLASS_HUNTER)
+            currTarget = GetVictim();
+#endif
         if (!currTarget || !CanAttack(currTarget))
         {
             // no valid target

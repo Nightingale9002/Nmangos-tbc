@@ -42,6 +42,10 @@ class PetAI : public CreatureAI
         void UpdateAI(const uint32 diff) override;
         static int Permissible(const Creature* creature);
 
+        using AutonomousAttackGate = bool (*)(Unit*, Unit*);
+        static AutonomousAttackGate& AutonomousAttackGateProvider()
+        { static AutonomousAttackGate provider = nullptr; return provider; }
+
         void OnUnsummon() override;
         void JustDied(Unit* killer) override;
         void JustRespawned() override;
