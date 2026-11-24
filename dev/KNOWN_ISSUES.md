@@ -13523,6 +13523,8 @@ WSL Ubuntu-20.04 `mangosd` 构建和 69 项离线检查通过。馆长本地 55.
 
 2026-11-23 通用正面避让。近战怪短暂读条期间继续按当前朝向判断近战正面。`PartyPositionCoordinator.h → FindNearestCombatPosition()/FindCombatPositionAroundTarget()` 直接核验当前敌人的正面，保留背刺、撕碎所需的背后约束。近战贴近、远程退距和治疗找位同步使用当前朝向。坦克正面承怪继续由坦克策略管理。
 
+2026-11-24 取消接近目标的端点总高差硬门。此前把 Boss 同层站位筛选复用到通用接近，导致相差超过 3 码的候选在真实寻路验证前被拒；本次按站长指令替代该接近规则。`PartyPositionCoordinator.h → FindNearestCombatPosition()/FindCombatPositionAroundTarget()` 对 `TerrainOK()/PathLooksWalkable()` 明确关闭端点同层限制，允许继续检查坡道和楼梯；普通 Boss 站位调用保持原口径。坐标/地面有效性、实体遮挡、LOS、逐段地形、已有完整路径及危险区校验保留。本地 WSL 工作树编译通过；战斗测试按站长要求继续暂停，尚无修复后的游戏实测结论。构建与复核记录见 `_agent_tmp/vexallus_strategy_20261124/height_gate_fix/`。
+
 - **近战都要找背**：`dpsfsm::GetBehind()` 取"目标背后 0.8×攻击距离"的点，用 `MovePoint` 走过去；
   已经在背后（`Unit::IsFacingTargetsBack`）就不动。**它不占 GCD**（只走位，不 return true），
   战士/盗贼/野性德/惩戒骑/增强萨全部接入。原因：毁伤/背刺/撕碎要求背身；其它近战站背后可避开招架/格挡。
