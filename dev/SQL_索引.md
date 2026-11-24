@@ -2,6 +2,7 @@
 
 > 约定：`NNN_描述.sql` 按编号顺序执行；**不带编号**的文件是“表结构变更”，手工执行、不被批量脚本重放。
 > 新增 SQL 请沿用 `NNN_YYYYMMDD_主题.sql`（近期文件已带日期）。
+> `265_20261124_restore_missing_speech_voices.sql`：世界库仅补 35 条已核准的广播声音（罗朱 9、绿野仙踪 16、邪蹄 6，其余 4）及阿图门缺失的 7 条旧负数脚本文本。保留已有翻译、第二声音字段及现存负数行；本地两张全表差异精确为 35 更新/7 插入，复跑 0；2026-11-24 云端同样 42/0 行、从库一致且延迟 0。未推进 marker、未执行其他补丁、未 reload/重启，声音缓存待正常维护加载。配套 `boss_midnight.cpp → boss_attumenAI()` 的两条击杀注册改用正广播 13460/15333，保留已有声音 9169/9300；须加载配套新二进制。回滚件位于 `rollback/265_20261124_restore_missing_speech_voices.sql`，执行前核查后续修改。
 > `263_20261124_wilda_escort_prison_reset.sql`：世界库为维尔达（21027）的守护者死亡脚本和牢笼触发器操作增加护送状态条件，防止五分钟复位及重复释放中断任务 10451。依赖配套核心 `world_outland.cpp → CheckConditionCriteriaMeet()`；随配套二进制在正常维护时加载。本地两次执行幂等、完整核心构建及离线函数验证通过；未云端执行，未游戏实测。不调整计时与路线。
 > **存放规则**：核心 SQL 留在本目录；本服 bot SQL 统一在 [PlayerBots SQL 索引](<../src/modules/PlayerBots/sql/characters/README.md>)。模块根目录有24份当前补丁，另有manual和禁用deprecated；bot SQL 不参与核心 dev 编号队列。有效性、依赖顺序与重跑覆盖行为以模块索引为准。
 > `262_副本_破碎大厅_刽子手英雄静态刷点.sql`：世界库给英雄破碎大厅（map 540）补一个**英雄专属静态刷点** `creature guid 5400345 = 17301`（碎手刽子手，`spawnMask=2`，位置取脚本常量 `afExecutionerLoc` 151.443/-84.439/1.938/6.283，86400 秒）。它是处决事件的锚点：3 个囚犯改为在**刽子手所在网格加载时**由 `shattered_halls.cpp → instance_shattered_halls::SummonExecutionEventNpcs()` 召唤，避免"尾王后房间的临时召唤物被网格回收 delete"导致囚犯永远不出现（2026-11-23 线上 inst=21 存档 `data="3 3 3 1"` 证明事件启动过但房间里什么都没有）。幂等（DELETE+INSERT），本地已连跑两次结果一致；**云端未执行**。回滚：`DELETE FROM creature WHERE guid=5400345`。
