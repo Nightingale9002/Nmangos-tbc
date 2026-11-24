@@ -17630,3 +17630,17 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 - 站长随后要求整理、提交并同步到云。代码提交固定为核心 `7b3ce80f1`、PlayerBots `43af94b4`，剥离上传副本 MD5 `65c630a5f36fc12f00592c0cfbfbfd1b`；完整符号版仍在本地。候选二进制、核心 SQL 262/263 与清单已上传独立目录，两侧哈希、云端依赖及 `--version` 加载检查通过；SQL 仍随候选保存，未执行或放入自动应用目录。同步时有 2 名真人在线，本次未创建自动切换指针、未停服或安装；线上仍为原版本。同步回执留在 `_agent_tmp/pullback_bare_20261124/release/`，候选就绪不代表已经上线或完成游戏验收。
 
 **验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
+
+---
+
+### 16. 2026-11-25 拉怪回执/队列一致性与起手位接近（站长实测）
+
+**现象**：向坦克发 `pull` 后回执"已接收拉怪指令，正在向起手距离移动，到位后自动起手"，45 秒后又收到"已取消开怪：等待移动或起手超时"；熊坦最容易复现。站长定位：生产拉怪逻辑在视线/可达检查不过时，只"移动找位置"并返回**已处理**，但 `PullStrategy::RequestPull()` 从未执行 ⇒ 队列里没有这次拉怪，上层/夹具把回执当成已提交，之后一直等开战。
+
+| 项 | 根因（符号为准） | 修复 |
+|---|---|---|
+| 回执≠队列 | `PullActions.cpp → PullRequestAction::Execute()`：`!manualTank && (!CanReachTarget || !CanDoPullAction)` 分支 `findPullSpot()` 后 `return true`，未 `RequestPull` | 先判"起手技能是否存在"（`PullStrategy::GetSpellName()` + 远程武器/近战分支）：存在但此刻够不到 ⇒ **先 `RequestPull()` 入队再移动**，回执改为"已进入拉怪队列：正在移动到有视线的起手位置，到位后自动起手"；根本没有起手技能 ⇒ 不入队、返回 false。熊坦的 `faerie fire (feral)` 是短距起手，最容易落进这一支 |
+| 移动包"鬼畜" | `PullActions.cpp → ReachPullAction::Execute()`：每 tick 重新 `FindNearestCombatPosition()` + `MoveTo()`（自动 pending 没有 `IsManualPullMoving()` 那道闸） | 参考生物追击：直接 `MotionMaster::MoveChase(target, gap, angle)`，追击生成器自己持续跟住目标；已经在追同一只（`GetCurrentMovementGeneratorType()==CHASE_MOTION_TYPE && GetChaseTarget()==target`）直接返回，不重发。`gap = 起手距离 - target->GetCombatReach()`（核心 offset 是"触及+offset"） |
+
+**验证**：本地 `Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0、`error:` 0，产物 MD5 `e56f081760acd333d4971847ac0a935b`；模块提交 `f5d98556`。**未安装、未重启、未部署、未做游戏内验收。**
+**遗留**：起手位接近不再走 `FindNearestCombatPosition` 的安全点求解（按站长口径"MoveChase 就够"）；若实测发现接近途中会踩地板危险/未参战怪仇恨圈，再补一次"接近前安全检查"。
