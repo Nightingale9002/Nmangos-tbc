@@ -20,6 +20,7 @@
 #include "World/WorldState.h"
 #include "World/WorldStateDefines.h"
 #include "AI/ScriptDevAI/base/TimerAI.h"
+#include "AI/ScriptDevAI/base/escort_ai.h"
 #include "Spells/Scripts/SpellScript.h"
 #include <G3D/Line.h>
 #include <ctime>
@@ -456,6 +457,17 @@ struct world_map_outland : public ScriptedMap, public TimerManager
     {
         switch (instanceConditionId)
         {
+            case INSTANCE_CONDITION_ID_WILDA_NOT_ESCORTING:
+            {
+                if (!conditionSource || !conditionSource->IsCreature() || conditionSource->GetEntry() != NPC_EARTHMENDER_WILDA)
+                    return false;
+
+                // Prison scripts may outlive their keeper or be restarted by another player.
+                // Check Wilda at execution time, including while her escort is paused or in combat.
+                Creature* wilda = static_cast<Creature*>(const_cast<WorldObject*>(conditionSource));
+                auto escortAI = dynamic_cast<npc_escortAI const*>(wilda->AI());
+                return escortAI && !escortAI->HasEscortState(STATE_ESCORT_ESCORTING);
+            }
             case INSTANCE_CONDITION_ID_SOCRETHAR_GOSSIP:
             {
                 Creature const* socrethar = GetSingleCreatureFromStorage(NPC_SOCRETHAR);

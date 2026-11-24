@@ -53,6 +53,8 @@ enum InstanceConditionIDs                                   // Suggested values 
 
     INSTANCE_CONDITION_ID_SOCRETHAR_GOSSIP  = 8215,
 
+    INSTANCE_CONDITION_ID_WILDA_NOT_ESCORTING = 21027,
+
     // Gossip conditions for Hyjal Summit
     INSTANCE_CONDITION_ID_WINTERCHILL_STARTABLE = 17767,
     INSTANCE_CONDITION_ID_ANETHERON_STARTABLE = 17808,

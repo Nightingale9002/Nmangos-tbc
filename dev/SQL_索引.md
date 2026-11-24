@@ -2,6 +2,7 @@
 
 > 约定：`NNN_描述.sql` 按编号顺序执行；**不带编号**的文件是“表结构变更”，手工执行、不被批量脚本重放。
 > 新增 SQL 请沿用 `NNN_YYYYMMDD_主题.sql`（近期文件已带日期）。
+> `263_20261124_wilda_escort_prison_reset.sql`：世界库为维尔达（21027）的守护者死亡脚本和牢笼触发器操作增加护送状态条件，防止五分钟复位及重复释放中断任务 10451。依赖配套核心 `world_outland.cpp → CheckConditionCriteriaMeet()`；随配套二进制在正常维护时加载。本地两次执行幂等、完整核心构建及离线函数验证通过；未云端执行，未游戏实测。不调整计时与路线。
 > **存放规则**：核心 SQL 留在本目录；本服 bot SQL 统一在 [PlayerBots SQL 索引](<../src/modules/PlayerBots/sql/characters/README.md>)。模块根目录有24份当前补丁，另有manual和禁用deprecated；bot SQL 不参与核心 dev 编号队列。有效性、依赖顺序与重跑覆盖行为以模块索引为准。
 > `262_副本_破碎大厅_刽子手英雄静态刷点.sql`：世界库给英雄破碎大厅（map 540）补一个**英雄专属静态刷点** `creature guid 5400345 = 17301`（碎手刽子手，`spawnMask=2`，位置取脚本常量 `afExecutionerLoc` 151.443/-84.439/1.938/6.283，86400 秒）。它是处决事件的锚点：3 个囚犯改为在**刽子手所在网格加载时**由 `shattered_halls.cpp → instance_shattered_halls::SummonExecutionEventNpcs()` 召唤，避免"尾王后房间的临时召唤物被网格回收 delete"导致囚犯永远不出现（2026-11-23 线上 inst=21 存档 `data="3 3 3 1"` 证明事件启动过但房间里什么都没有）。幂等（DELETE+INSERT），本地已连跑两次结果一致；**云端未执行**。回滚：`DELETE FROM creature WHERE guid=5400345`。
 > `254_20261116_mennu_earthgrab_periodic.sql`：世界库把门努地缚图腾法术 31983 从「只放一次」改成周期性：`CastingTimeIndex` 1→4（0→1000ms，`Totem::SetTypeBySummonSpell()` 才会判 ACTIVE，`TotemAI` 才会周期施放）、`RecoveryTime` 0→10000（否则 ACTIVE 图腾每 tick 重放，根须永不脱身）。30 秒寿命内约 3 次定身（8 秒定身 + 约 2 秒自由）。被动图腾加 EventAI 无效（`TotemAI::UpdateAI()` 只 `UpdateEventTimers()`、不 `ProcessEvents()`），换 EventAI 又会走 `CreatureEventAI` 的近战分支，故走这条。带旧值守卫、本地两次幂等（第二次 0 行）；回滚 `dev/rollback/254_回滚_门努地缚改周期性.sql`；未云端执行。

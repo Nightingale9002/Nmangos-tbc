@@ -34,6 +34,9 @@ enum
     // Quest 10409
     NPC_SOCRETHAR = 20132,
 
+    // Quest 10451 - Escape from Coilskar Cistern
+    NPC_EARTHMENDER_WILDA = 21027,
+
     // Deaths Door gates
     NPC_DEATHS_DOOR_NORTH_WARP_GATE = 22471,
     NPC_DEATHS_DOOR_SOUTH_WARP_GATE = 22472,
