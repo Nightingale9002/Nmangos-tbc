@@ -11163,7 +11163,15 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 第二轮音爆15:49:33–37虽记录目标37码move-out，盗贼仍在16.33，15:49:38吃7536，后续DOT于15:49:47击杀；奥法停在23.05，吃6887后开冰箱，15:49:37–59共22秒无伤害。出圈未实际执行已确证，具体所有权/路线拒因尚未闭环。奥法另有14条节流的 `threat-hold-early` 及4条 `THREAT-GATE hold=1`，不能把行数换算为70秒停火；其蓝量55–61%，不是耗尽蓝。盗贼长空档期间仇恨为open，不能归因于开场门或缺能量；治疗萨零本体输出符合职责。下一步应单变量核验近战边界内侧站位与移动准入，再查音爆槽位为何未执行，不先调整技能权重。完整证据 `_agent_tmp/murmur_dps_audit_20261124/REPORT.md`、`fight.csv`、`fight_server.log`、`evidence_manifest.json`；本次仅日志实战审计，未修改摩摩尔源码、未做新构建/部署/游戏复测。
 
-离线证据：`ExplosionMovementPolicyTest.cpp` 4920项通过；`EncounterMovementLockTest.py` 19项生产头文件检查通过；`bot_spell_forecast.py` 13项真实 `TimerAI.cpp` 计时器检查通过；原有 `BossPullGeometryTest.cpp` 31579项通过；最终WSL `mangosd` 链接达到100%。ASan在一次把多个测试与WSL调用串联的脚本中反复输出`DEADLYSIGNAL`，单独设置 `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1` 重跑计时器测试通过；该异常按测试运行环境记录，不据此宣称ASan全套稳定。未进行卡拉赞/暗影迷宫真实副本战斗验收，未部署、未重启、未reload、未写云端数据库、未push；真实验收仍需确认花环期间无主动位移、埃兰魔爆结算前持续出圈、王子按时间轴及时撤离及结束后回位。
+**2026-11-24 后续摩摩尔修复（替代上文“出圈拒因尚未闭环”的结论）**：原始日志追加确认Ohkem在15:49:25–39持有33711，覆盖第二轮音爆；`AuraHazardRules.h → PartyActive()` 使 `PartyPositionCoordinator.h → SlotFor()` 对全队提前返回hazard，而 `DpsFsm.cpp → TickAuraSeparation()` 仅移动光环持有者，其他队员因此无法进入音爆槽位。现新增可选机制危险共存许可，只让摩摩尔音爆期的非持有者取得机制槽位，普通阵型和持有者仍拒绝；`EncounterPositioning.h → MurmurAuraPathSafe()` 按持有者危险半径加受检角色combat reach及既有余量，检查实际路径终点与每段不得侵入、圈内只能单调退出。候选、执行和应急保护的路线评估均复检，不把解除全队门禁误当成路径已安全。
+
+`EncounterPositioning.h → TickMurmurBand()` 保留已经能近战的位置，超出近战时改为射程内侧目标，不再因近战上界及2码死区停在边缘或将磁力拉入后的盗贼外推；摩摩尔候选路线采用与执行相同的0.5码容差。`PartyPositionActions.cpp → MoveToPartySlotAction::Execute()` 在机制许可且路线真正下发后中断可中断的generic/channel并通知FSM；不绕过硬控、pullback或更高移动owner。新增节流的 `[MURMUR-MOVE]` 包括SlotFor、预约、控制、路线及启动拒因，不能仅凭move-out意图判断已出圈。
+
+`PlayerbotAI.cpp → UpdateAI()` 在移动/自身读条等待前调用 `EncounterPositioning.h → TryEmergencyProtection()`：仅真实音爆仍在读条、法师仍处于34码伤害圈内，按到37码安全槽位的完整可行路线、实际跑速加500ms余量作保守判断；预计来不及撤离或路径/移动被阻断时，先通过原生GCD/CD/控制施法检查，再中断自身读条并经普通施法API提前冰箱。不能把这一保守预测称为精确跨越34码边界的最短时间。音爆结束后的窗口不触发此分支，原低血保命规则保留；没有绕过技能预算或FSM锁。
+
+本轮离线验证提取真实生产函数并替换地图、PathFinder、Spell及角色环境：移动/中断30项、危险共存/路径28项均ASan/UBSan通过；前置冰箱65项UBSan通过，路径危险结果在冰箱夹具中为显式mock、真实路径函数由前述28项覆盖。负对照旧移动13项失败，单独换回旧SlotFor前缀时4名非持有者共存准入全部失败。`ExplosionMovementPolicyTest.cpp` 更新后4932项ASan/UBSan通过；最终WSL构建/链接退出0、error为0，2877个构建输入与选定源码逐一匹配，完整符号版MD5 `d4cf3182316b191c22099a3671e914e3`，剥离候选MD5 `1d0eff7363271cea500e30123facd53a`。候选排除仍暂停且未验收的二号Boss五个源文件修改，保留D盘原件并在构建后恢复WSL测试镜像。额外旧 `aran_combat_policy.py` 因RouteEnd、ZulAman和AoeCircle等桩接口过期未能编译，修改前生产头的对照也失败；本轮没有把它列为通过或顺带重写夹具。本轮未做真实导航/副本战斗复测，不能据此宣称线上免伤或DPS收益已验收。证据保存在 `_agent_tmp/murmur_fix_20261124/`。
+
+此前离线证据：`ExplosionMovementPolicyTest.cpp` 4920项通过；`EncounterMovementLockTest.py` 19项生产头文件检查通过；`bot_spell_forecast.py` 13项真实 `TimerAI.cpp` 计时器检查通过；原有 `BossPullGeometryTest.cpp` 31579项通过；最终WSL `mangosd` 链接达到100%。ASan在一次把多个测试与WSL调用串联的脚本中反复输出`DEADLYSIGNAL`，单独设置 `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1` 重跑计时器测试通过；该异常按测试运行环境记录，不据此宣称ASan全套稳定。未进行卡拉赞/暗影迷宫真实副本战斗验收，未部署、未重启、未reload、未写云端数据库、未push；真实验收仍需确认花环期间无主动位移、埃兰魔爆结算前持续出圈、王子按时间轴及时撤离及结束后回位。
 
 #### 2026-11-21 共用移动规则与艾兰转向崩溃修复
 
