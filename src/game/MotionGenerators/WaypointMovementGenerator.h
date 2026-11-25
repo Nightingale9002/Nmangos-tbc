@@ -29,6 +29,9 @@
 #include "MotionGenerators/WaypointManager.h"
 #include "Server/DBCStructure.h"
 #include "Entities/Object.h"
+#include <G3D/Vector3.h>
+
+#include <G3D/Vector3.h>
 
 #include <set>
 
@@ -73,7 +76,9 @@ class WaypointMovementGenerator<Creature>
     public:
         WaypointMovementGenerator(Creature&) :
             i_nextMoveTime(0), m_scriptTime(0), m_lastReachedWaypoint(0), m_pathId(0),
-            m_pathDuration(0), m_PathOrigin(), m_speedChanged(false), m_forcedMovement(FORCED_MOVEMENT_NONE)
+            m_pathDuration(0), m_PathOrigin(), m_speedChanged(false), m_forcedMovement(FORCED_MOVEMENT_NONE),
+            m_quagmirranPath(false), m_quagmirranLegActive(false), m_quagmirranFallback(false),
+            m_quagmirranPathType(0), m_quagmirranSplineId(0), m_quagmirranStarted(0)
         {}
         ~WaypointMovementGenerator() override { i_path = nullptr; }
         void Initialize(Creature& creature);
@@ -106,6 +111,11 @@ class WaypointMovementGenerator<Creature>
         void LoadPath(Creature& creature, int32 pathId, WaypointPathOrigin wpOrigin, uint32 overwriteEntry);
         uint32 BuildIntPath(Movement::PointsArray& path, Creature& creature, G3D::Vector3 const& endPos);
 
+        bool IsQuagmirranPath(Creature const& creature) const;
+        bool BuildQuagmirranPath(Movement::PointsArray& path, Creature& creature);
+        void UpdateQuagmirranPath(Creature& creature, uint32 diff);
+        void FinishQuagmirranLeg(Creature& creature, char const* result);
+
         void Stop(int32 time) { i_nextMoveTime.Reset(time); }
         bool Stopped(Creature& u);
         bool CanMove(int32 diff, Creature& u);
@@ -127,6 +137,15 @@ class WaypointMovementGenerator<Creature>
 
         bool m_speedChanged;
         ForcedMovement m_forcedMovement;
+
+        // Only the original Slave Pens emergence route uses single-leg recovery.
+        bool m_quagmirranPath;
+        bool m_quagmirranLegActive;
+        bool m_quagmirranFallback;
+        uint32 m_quagmirranPathType;
+        uint32 m_quagmirranSplineId;
+        uint32 m_quagmirranStarted;
+        G3D::Vector3 m_quagmirranDestination;
 
         ObjectGuid m_guid;
 };

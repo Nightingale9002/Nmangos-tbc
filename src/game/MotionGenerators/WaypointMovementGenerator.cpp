@@ -17,6 +17,9 @@
  */
 
 #include "MotionGenerators/WaypointMovementGenerator.h"
+#include "vmap/CapsuleSweep.h"
+#include "vmap/VMapFactory.h"
+#include <cmath>
 #include "Globals/ObjectMgr.h"
 #include "Entities/Player.h"
 #include "Entities/Creature.h"
@@ -34,6 +37,7 @@
 //-----------------------------------------------//
 void WaypointMovementGenerator<Creature>::LoadPath(Creature& creature, int32 pathId, WaypointPathOrigin wpOrigin, uint32 overwriteEntry)
 {
+    FinishQuagmirranLeg(creature, "path-reloaded");
     DETAIL_FILTER_LOG(LOG_FILTER_AI_AND_MOVEGENSS, "LoadPath: loading waypoint path for %s", creature.GetGuidStr().c_str());
 
     if (!overwriteEntry)
@@ -49,6 +53,8 @@ void WaypointMovementGenerator<Creature>::LoadPath(Creature& creature, int32 pat
         i_path = sWaypointMgr.GetPathFromOrigin(overwriteEntry, creature.GetDbGuid(), pathId, m_PathOrigin);
     }
     m_pathId = pathId;
+    m_quagmirranLegActive = false;
+    m_quagmirranPath = IsQuagmirranPath(creature);
 
     // No movement found for entry nor guid
     if (!i_path)
@@ -144,12 +150,14 @@ void WaypointMovementGenerator<Creature>::InitializeWaypointPath(Creature& u, in
 
 void WaypointMovementGenerator<Creature>::Finalize(Creature& creature)
 {
+    FinishQuagmirranLeg(creature, "finalized");
     creature.clearUnitState(UNIT_STAT_ROAMING | UNIT_STAT_ROAMING_MOVE);
     creature.SetWalk(!creature.hasUnitState(UNIT_STAT_RUNNING_STATE), false);
 }
 
 void WaypointMovementGenerator<Creature>::Interrupt(Creature& creature)
 {
+    FinishQuagmirranLeg(creature, "interrupted");
     // be sure we are not already interrupted before saving current pos
     if (creature.hasUnitState(UNIT_STAT_ROAMING_MOVE))
     {
@@ -263,6 +271,193 @@ void WaypointMovementGenerator<Creature>::OnArrived(Creature& creature)
     m_scriptTime = 0;
 }
 
+// The exception belongs to this encounter's original emergence route, not
+// to arbitrary waypoint movement or Quagmirran's combat/home generators.
+bool WaypointMovementGenerator<Creature>::IsQuagmirranPath(Creature const& creature) const
+{
+    if (creature.GetMapId() != 547 || creature.GetDbGuid() != 5470058 ||
+        creature.GetEntry() != 17942 || m_PathOrigin != PATH_FROM_ENTRY || m_pathId != 0 ||
+        !i_path || i_path->size() != 8)
+        return false;
+
+    static Vector3 const nodes[] = {
+        {-272.13f, -671.506f, 8.97024f}, {-261.614f, -675.772f, 10.5416f},
+        {-246.732f, -683.163f, 15.529f}, {-238.079f, -686.423f, 18.4731f},
+        {-227.735f, -690.909f, 22.0258f}, {-217.953f, -695.75f, 26.7694f},
+        {-204.013f, -702.269f, 37.2309f}, {-199.494f, -705.598f, 37.8027f}};
+    unsigned index = 0;
+    for (auto const& node : *i_path)
+    {
+        if (node.first != index + 1 ||
+            (Vector3(node.second.x, node.second.y, node.second.z) - nodes[index]).squaredMagnitude() > 0.0001f)
+            return false;
+        ++index;
+    }
+    return true;
+}
+
+bool WaypointMovementGenerator<Creature>::BuildQuagmirranPath(PointsArray& path, Creature& creature)
+{
+    Vector3 const start = path.front();
+    auto const& node = m_currentWaypointNode->second;
+    Vector3 const end(node.x, node.y, node.z);
+    PathFinder finder(&creature, true);
+    bool const calculated = finder.calculate(start, end, false);
+    m_quagmirranPathType = finder.getPathType();
+    m_quagmirranFallback = false;
+    char const* reason = "mmap";
+    bool accepted = calculated && m_quagmirranPathType == PATHFIND_NORMAL &&
+        finder.getPath().size() >= 2 && (finder.getPath().back() - end).squaredMagnitude() <= 1.f;
+    if (accepted)
+        path = finder.getPath();
+    else
+    {
+        // A resumed leg must still start on its original adjacent segment.
+        // Never turn a combat displacement, skipped node or loop into a shortcut.
+        Vector3 anchor(-281.09576f, -667.1385f, 9.402116f);
+        if (m_lastReachedWaypoint)
+        {
+            auto const previous = i_path->find(m_lastReachedWaypoint);
+            if (previous == i_path->end())
+                return false;
+            anchor = Vector3(previous->second.x, previous->second.y, previous->second.z);
+        }
+        Vector3 const leg = end - anchor;
+        float const length2 = leg.x * leg.x + leg.y * leg.y;
+        float const progress = length2 > 0.f ?
+            ((start.x - anchor.x) * leg.x + (start.y - anchor.y) * leg.y) / length2 : -1.f;
+        Vector3 const projected = anchor + leg * std::clamp(progress, 0.f, 1.f);
+        float const dx = start.x - projected.x, dy = start.y - projected.y;
+        reason = "off-original-segment";
+        accepted = m_lastReachedWaypoint == 6 && m_currentWaypointNode->first == 7 &&
+            progress >= -0.1f && progress <= 1.1f && dx * dx + dy * dy <= 4.f &&
+            std::fabs(start.z - projected.z) <= 4.f && !creature.GetTransport() && !creature.IsInCombat();
+
+        auto const* display = sCreatureDisplayInfoStore.LookupEntry(creature.GetDisplayId());
+        auto const* model = display ? sCreatureModelDataStore.LookupEntry(display->ModelId) : nullptr;
+        float const height = creature.GetCollisionHeight();
+        float const width = model ? creature.GetObjectScale() * model->Scale * display->scale * model->CollisionWidth : 0.f;
+        float const radius = 0.5f * std::min(width, height);
+        auto const* vmgr = VMAP::VMapFactory::createOrGetVMapManager();
+        if (accepted && (!vmgr->isHeightCalcEnabled() || !vmgr->isLineOfSightCalcEnabled() ||
+            !vmgr->IsMapTreeLoaded(creature.GetMapId()) || radius <= 0.f))
+        {
+            accepted = false;
+            reason = "collision-data-unavailable";
+        }
+        PointsArray direct{start};
+        unsigned const samples = std::max(1u, unsigned(std::ceil((end - start).magnitude() / 0.5f)));
+        for (unsigned i = 0; accepted && i <= samples; ++i)
+        {
+            Vector3 point = start + (end - start) * (float(i) / samples);
+            float const expectedZ = point.z;
+            float floor = creature.GetMap()->GetHeight(point.x, point.y, point.z, true);
+            float const water = creature.GetMap()->GetTerrain()->GetWaterLevel(point.x, point.y, point.z, &floor);
+            // Match Launch's WALK_IN_WATER rewrite, then validate that actual
+            // trajectory. Reject missing support, another floor or a cliff.
+            point.z = floor + 0.5f;
+            Vector3 const delta = point - direct.back();
+            float const horizontal = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+            reason = "unsupported-floor";
+            accepted = floor > INVALID_HEIGHT && std::isfinite(point.z) &&
+                std::fabs(point.z - expectedZ) <= 4.f &&
+                std::fabs(delta.z) <= (i == 0 ? 1.f : horizontal * 1.5f + 0.25f) &&
+                (water <= INVALID_HEIGHT || expectedZ <= water || std::fabs(point.z - expectedZ) <= 1.f);
+            if (accepted)
+            {
+                // Launch queries the already projected points again (except
+                // the first, which it replaces with the real start). A layer
+                // change on that second query invalidates our collision trace.
+                Vector3 const launchInput = i == 0 ? start : point;
+                float launchFloor = creature.GetMap()->GetHeight(launchInput.x, launchInput.y, launchInput.z, true);
+                float const launchWater = creature.GetMap()->GetTerrain()->GetWaterLevel(
+                    launchInput.x, launchInput.y, launchInput.z, &launchFloor);
+                float const launchZ = launchFloor > INVALID_HEIGHT && launchWater > INVALID_HEIGHT && launchInput.z <= launchWater
+                    ? launchFloor + 0.5f : launchInput.z;
+                reason = "unstable-floor-projection";
+                accepted = std::fabs(launchZ - point.z) <= 0.01f;
+            }
+            if (accepted)
+            {
+                reason = "body-collision";
+                Vector3 const from = direct.back();
+                accepted = creature.GetMap()->SweepCapsule({
+                    {from.x, from.y, from.z + radius}, {from.x, from.y, from.z + height - radius}, delta, radius}) >= 1.f;
+            }
+            if (accepted)
+            {
+                if (i == 0)
+                    direct.front() = point;
+                else
+                    direct.push_back(point);
+            }
+        }
+        if (accepted)
+        {
+            path = std::move(direct);
+            m_quagmirranFallback = true;
+            reason = "validated-direct";
+        }
+    }
+    sLog.outBasic("[QUAG-WAYPOINT] map=%u instance=%u entry=%u template=%u guid=%u path=%u origin=%u from=%u to=%u start=(%.3f,%.3f,%.3f) end=(%.3f,%.3f,%.3f) flags=0x%x accepted=%u mode=%s",
+        creature.GetMapId(), creature.GetInstanceId(), creature.GetEntry(), creature.GetCreatureInfo()->Entry,
+        creature.GetDbGuid(), m_pathId, uint32(m_PathOrigin), m_lastReachedWaypoint, m_currentWaypointNode->first,
+        start.x, start.y, start.z, end.x, end.y, end.z, m_quagmirranPathType, uint32(accepted), reason);
+    return accepted;
+}
+
+void WaypointMovementGenerator<Creature>::FinishQuagmirranLeg(Creature& creature, char const* result)
+{
+    if (!m_quagmirranLegActive)
+        return;
+    m_quagmirranLegActive = false;
+    sLog.outBasic("[QUAG-WAYPOINT] map=%u instance=%u guid=%u from=%u to=%u flags=0x%x fallback=%u result=%s elapsed=%u pos=(%.3f,%.3f,%.3f)",
+        creature.GetMapId(), creature.GetInstanceId(), creature.GetDbGuid(), m_lastReachedWaypoint,
+        m_currentWaypointNode->first, m_quagmirranPathType, uint32(m_quagmirranFallback), result,
+        creature.GetMap()->GetCurrentMSTime() - m_quagmirranStarted,
+        creature.GetPositionX(), creature.GetPositionY(), creature.GetPositionZ());
+}
+
+void WaypointMovementGenerator<Creature>::UpdateQuagmirranPath(Creature& creature, uint32 diff)
+{
+    if (creature.IsInCombat())
+    {
+        if (m_quagmirranLegActive && creature.movespline->GetId() == m_quagmirranSplineId)
+            creature.InterruptMoving();
+        FinishQuagmirranLeg(creature, "combat-interrupted");
+        return;
+    }
+    if (Stopped(creature) || m_speedChanged)
+    {
+        FinishQuagmirranLeg(creature, "paused-or-speed-changed");
+        if (!creature.movespline->Finalized())
+            creature.InterruptMoving();
+        if (CanMove(diff, creature))
+            SendNextWayPointPath(creature);
+    }
+    else if (!m_quagmirranLegActive)
+        SendNextWayPointPath(creature);
+    else if (creature.movespline->GetId() != m_quagmirranSplineId)
+    {
+        FinishQuagmirranLeg(creature, "spline-replaced");
+        Stop(1000);
+    }
+    else if (creature.movespline->Finalized())
+    {
+        Vector3 const actual(creature.GetPositionX(), creature.GetPositionY(), creature.GetPositionZ());
+        bool const arrived = (actual - m_quagmirranDestination).squaredMagnitude() <= 1.f;
+        FinishQuagmirranLeg(creature, arrived ? "arrived" : "stopped-short");
+        if (!arrived)
+        {
+            Stop(1000);
+            return;
+        }
+        OnArrived(creature);
+        if (!Stopped(creature))
+            SendNextWayPointPath(creature);
+    }
+}
+
 // return added travel time - TODO: implement caching of path
 uint32 WaypointMovementGenerator<Creature>::BuildIntPath(PointsArray& path, Creature& creature, Vector3 const& endPos)
 {
@@ -322,6 +517,7 @@ static const uint32 PreSendTime     = 1500;
 // build and send path to next node
 void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creature)
 {
+    FinishQuagmirranLeg(creature, "replanned");
     // make sure to reset spline index as its new path
     m_nodeIndexes.clear();
 
@@ -387,12 +583,23 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
     genPath.push_back(startPos);
 
     // compute path to next node and put it in the path
-    uint32 travelTime = BuildIntPath(genPath, creature, Vector3(nextNode->x, nextNode->y, nextNode->z));
+    uint32 travelTime = 0;
+    if (m_quagmirranPath)
+    {
+        if (creature.IsInCombat() || !BuildQuagmirranPath(genPath, creature))
+        {
+            creature.clearUnitState(UNIT_STAT_ROAMING_MOVE);
+            Stop(10000); // Bound retries/logging; a rejected leg never reaches a node.
+            return;
+        }
+    }
+    else
+        travelTime = BuildIntPath(genPath, creature, Vector3(nextNode->x, nextNode->y, nextNode->z));
 
     bool looped = false;
     auto currPointItr = m_currentWaypointNode;
     // add more node until travel time is big enough
-    while (!nextNode->delay && travelTime < MinimumPathTime)
+    while (!m_quagmirranPath && !nextNode->delay && travelTime < MinimumPathTime)
     {
         // we'll add path to node after this one too to make animation more smoother
         auto nodeAfterItr = currPointItr;
@@ -447,6 +654,17 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
     // send path to client
     m_pathDuration = init.Launch();
 
+    if (m_quagmirranPath)
+    {
+        m_quagmirranLegActive = m_pathDuration > 0;
+        m_quagmirranSplineId = creature.movespline->GetId();
+        m_quagmirranDestination = creature.movespline->FinalDestination();
+        m_quagmirranStarted = creature.GetMap()->GetCurrentMSTime();
+        if (!m_quagmirranLegActive)
+            Stop(1000);
+        return; // Wait for actual arrival; no concatenation or early pre-send.
+    }
+
     // remove presend time if next node have no delay
     if (nextNode->delay == 0)
         m_pathDuration -= PreSendTime;
@@ -472,6 +690,9 @@ bool WaypointMovementGenerator<Creature>::Update(Creature& creature, const uint3
     // This is quite handy for escort quests and other stuff
     if (creature.hasUnitState(UNIT_STAT_NOT_MOVE))
     {
+        if (m_quagmirranLegActive && creature.movespline->GetId() == m_quagmirranSplineId)
+            creature.InterruptMoving();
+        FinishQuagmirranLeg(creature, "movement-disabled");
         creature.clearUnitState(UNIT_STAT_ROAMING_MOVE);
         return true;
     }
@@ -480,6 +701,12 @@ bool WaypointMovementGenerator<Creature>::Update(Creature& creature, const uint3
     if (!i_path || i_path->empty())
     {
         creature.clearUnitState(UNIT_STAT_ROAMING_MOVE);
+        return true;
+    }
+
+    if (m_quagmirranPath)
+    {
+        UpdateQuagmirranPath(creature, diff);
         return true;
     }
 
@@ -641,6 +868,8 @@ bool WaypointMovementGenerator<Creature>::SetNextWaypoint(uint32 pointId)
     // Handle allow movement this way to not interact with PAUSED state.
     // If this function is called while PAUSED, it will move properly when unpaused.
     i_nextMoveTime.Reset(1);
+
+    m_quagmirranLegActive = false;
 
     // Set the point
     i_currentNode = pointId;

@@ -171,6 +171,10 @@ struct boss_curatorAI : public CombatAI
                     case 1: DoScriptText(SAY_SUMMON2, m_creature); break;
                 }
 
+                // Temporary flares can spawn on isolated pillar polygons. Let
+                // these instances chase directly before they acquire a target.
+                summoned->SetIgnoreMMAP(true);
+
                 // Flare start with aggro on it's target, should be immune to arcane
                 summoned->AI()->DoCastSpellIfCan(summoned, SPELL_ASTRAL_FLARE_PASSIVE, CAST_TRIGGERED | CAST_AURA_NOT_PRESENT);
                 summoned->AI()->DoCastSpellIfCan(summoned, SPELL_ASTRAL_FLARE_VISUAL, CAST_TRIGGERED | CAST_AURA_NOT_PRESENT);
