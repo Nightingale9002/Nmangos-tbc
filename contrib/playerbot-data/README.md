@@ -2,6 +2,8 @@
 
 当前入口为 `playerbot_data.py` 与 `tbc/manifest.json`，目标是角色数据库。不要执行旧的 bot SQL；本服bot增量及结构升级统一见 [模块SQL索引](<../../src/modules/PlayerBots/sql/characters/README.md>)，不使用 dev SQL 编号、最大编号标记或“缺表时回退世界库”。世界库只保留原生生物、物品、地图与副本数据。
 
+2026-11-25 的公共自定义策略基线已清理12个生物entry下19条重复驱散候选：18条纯驱散行删除，斯卡洛克混合行仅保留徽章解控；本表98→80行，其他表不变。旧包升级使用[定向清理补丁](<../../src/modules/PlayerBots/sql/characters/20261125_retire_redundant_boss_dispels.sql>)，不要为这次清理整包替换已有手调配置。该行数是包内公共策略基线，不是当前角色库或Boss规则总数。
+
 运行环境：Python 3 与 PyMySQL（`python -m pip install PyMySQL`）。口令通过 `PLAYERBOT_DB_PASSWORD` 环境变量提供，不写入参数、数据包或日志。
 
 ```sh

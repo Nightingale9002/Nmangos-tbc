@@ -258,9 +258,9 @@
       ],
       "policy": "replace",
       "file": "ai_playerbot_custom_strategy.jsonl.gz",
-      "rows": 98,
-      "sha256": "f15d04fa0b49d66ac102561b4d4aa605ce6d629f74e8724257a687bd31e5d59e",
-      "file_sha256": "fe7bc0a320454d60e23f4a05b168808e1a3530f81fb788a421f173239ca188c1"
+      "rows": 80,
+      "sha256": "e8119833f63180397238bea2b104ca2859760f5190b7b17a6955b48e9f4fec79",
+      "file_sha256": "3df6326ff54745715fa580555983d8fc42b28cc3c5cd10b7565f250f91aea26f"
     },
     "ai_playerbot_db_store": {
       "ddl": "CREATE TABLE `ai_playerbot_db_store` (\n  `id` bigint NOT NULL AUTO_INCREMENT,\n  `guid` bigint NOT NULL,\n  `preset` varchar(32) NOT NULL,\n  `key` varchar(32) NOT NULL,\n  `value` varchar(4000) DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  KEY `guid` (`guid`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
