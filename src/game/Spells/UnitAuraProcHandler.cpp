@@ -593,12 +593,57 @@ void Unit::ProcDamageAndSpellFor(ProcSystemArguments& argData, bool isVictim)
     }
 }
 
+static bool IsBlizzardArcaneConcentration(SpellEntry const* aura, SpellEntry const* spell)
+{
+    if (!spell || spell->SpellFamilyName != SPELLFAMILY_MAGE || !(spell->SpellFamilyFlags & uint64(0x80)))
+        return false;
+    switch (aura->Id)
+    {
+        case 11213: case 12574: case 12575: case 12576: case 12577:
+            return true;
+        default:
+            return false;
+    }
+}
+
 Unit::SpellProcEventTriggerCheck Unit::IsTriggeredAtSpellProcEvent(ProcExecutionData& data, SpellAuraHolder* holder, SpellProcEventEntry const*& spellProcEvent, bool (&canProc)[MAX_EFFECT_INDEX])
 {
     SpellEntry const* spellProto = holder->GetSpellProto();
 
+    bool blizzardStart = false;
+    if (IsBlizzardArcaneConcentration(spellProto, data.spellInfo))
+    {
+        if (data.isVictim)
+            return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_FAILED;
+        if (HasAura(26127)) // Enigma 3-piece: retain one roll per target hit by each tick.
+        {
+            if (data.procExtra & PROC_EX_CAST_END)
+                return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_FAILED;
+        }
+        else
+        {
+            // The accepted channel emits CAST_END once at launch, before its
+            // damage ticks. Child-spell casts and every hit are excluded.
+            if (data.procExtra != PROC_EX_CAST_END || !IsChanneledSpell(data.spellInfo))
+                return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_FAILED;
+            blizzardStart = true;
+        }
+    }
+
     // Get proc Event Entry
     spellProcEvent = sSpellMgr.GetSpellProcEvent(spellProto->Id);
+
+    // Override only the launch event's eligibility; retain the original event
+    // pointer, talent chance, family masks and native proc cooldown for callers.
+    SpellProcEventEntry launchEvent{};
+    SpellProcEventEntry const* requirements = spellProcEvent;
+    if (blizzardStart)
+    {
+        if (spellProcEvent) launchEvent = *spellProcEvent;
+        launchEvent.procEx = PROC_EX_CAST_END;
+        requirements = &launchEvent;
+    }
+    uint32 const eventProcEx = requirements ? requirements->procEx : uint32(PROC_EX_NONE);
 
     // Get EventProcFlag
     uint32 EventProcFlag;
@@ -611,7 +656,7 @@ Unit::SpellProcEventTriggerCheck Unit::IsTriggeredAtSpellProcEvent(ProcExecution
         return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_FAILED;
 
     // Check spellProcEvent data requirements
-    if (!SpellMgr::IsSpellProcEventCanTriggeredBy(spellProcEvent, EventProcFlag, data.spellInfo, data.procFlags, data.procExtra))
+    if (!SpellMgr::IsSpellProcEventCanTriggeredBy(requirements, EventProcFlag, data.spellInfo, data.procFlags, data.procExtra))
         return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_FAILED;
 
     // In most cases req get honor or XP from kill
@@ -735,26 +780,26 @@ Unit::SpellProcEventTriggerCheck Unit::IsTriggeredAtSpellProcEvent(ProcExecution
                         // unless they have proc ex defined for that
                         if (IsCastEndProcModifierAura(holder->GetSpellProto(), SpellEffectIndex(i), data.spellInfo))
                         {
-                            if (useCharges && data.procExtra != PROC_EX_CAST_END && spellProcEvent->procEx == PROC_EX_NONE)
+                            if (useCharges && data.procExtra != PROC_EX_CAST_END && eventProcEx == PROC_EX_NONE)
                             {
                                 canProc[i] = false;
                                 continue;
                             }
                         }
-                        else if (spellProcEvent->procEx == PROC_EX_NONE && data.procExtra == PROC_EX_CAST_END)
+                        else if (eventProcEx == PROC_EX_NONE && data.procExtra == PROC_EX_CAST_END)
                         {
                             canProc[i] = false;
                             continue;
                         }
                     }
                     // don't check dbc FamilyFlags if schoolMask exists
-                    else if (!aura->CanProcFrom(data.spellInfo, spellProcEvent->procEx, data.procExtra, data.damage != 0, data.absorb != 0, !spellProcEvent->schoolMask))
+                    else if (!aura->CanProcFrom(data.spellInfo, eventProcEx, data.procExtra, data.damage != 0, data.absorb != 0, !spellProcEvent->schoolMask))
                     {
                         canProc[i] = false;
                         continue;
                     }
                 }
-                else if (!aura->CanProcFrom(data.spellInfo, PROC_EX_NONE, data.procExtra, data.damage != 0, data.absorb != 0, true))
+                else if (!aura->CanProcFrom(data.spellInfo, eventProcEx, data.procExtra, data.damage != 0, data.absorb != 0, true))
                 {
                     canProc[i] = false;
                     continue;
