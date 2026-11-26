@@ -3,24 +3,24 @@
 -- 整合自：054（G'eras 分档）、054b（虚空旋涡BoP）、055（Exarch Nasuun 对话）、056（Anwehu 加条件）
 -- 用途：完整可重放，覆盖本批次所有改动的数据部分。
 -- 依赖条件 id（均 ≤65535，避 service uint16 截断坑）：
---   28023 = quest 10445《永恒水瓶》(G'eras P3 档门槛)
+--   28023 = quest 11178《督军之血》(G'eras 进阶档门槛；2026-11-26 替代10445，增量见267)
 --   28024 = quest 10959《背叛者之死》黑暗神殿·击杀伊利丹(Anwehu P5 档门槛)
--- 生效 reload（顺序重要）：conditions → npc_vendor → npc_vendor_template → item_template → npc_text
+-- 服务端启动加载；禁止在运行中 reload。已有环境本次仅执行增量267，不重放本整合包。
 -- =============================================================
 
 -- ########## 一、G'eras(guid96654/entry18525) 公正徽章装备分档 ##########
 -- 无条件档：装等≤115(110+115 Inferno) + 源生虚空(23572)
--- P3 档(需完成10445)：装等≥128(128/132/133/136) + 虚空旋涡(30183)
+-- 进阶档(需完成11178)：装等≥128(128/132/133/136) + 虚空旋涡(30183)
 -- 0a) 备份
 DROP TABLE IF EXISTS npc_vendor_bak_18525_20260830;
 CREATE TABLE npc_vendor_bak_18525_20260830 AS SELECT * FROM npc_vendor WHERE entry=18525;
 DROP TABLE IF EXISTS conditions_bak_28023_20260830;
 CREATE TABLE conditions_bak_28023_20260830 AS SELECT * FROM conditions WHERE condition_entry=28023;
 
--- 1a) 条件28023：已完成任务10445《永恒水瓶》
+-- 1a) 条件28023：已交付任务11178《督军之血》
 INSERT INTO conditions (condition_entry, type, value1, value2, value3, value4, flags, comments)
-VALUES (28023, 8, 10445, 0, 0, 0, 0, 'Gera badge P3 gate - quest 10445 Vials of Eternity')
-ON DUPLICATE KEY UPDATE comments=VALUES(comments);
+VALUES (28023, 8, 11178, 0, 0, 0, 0, 'Gera badge advanced gate - quest 11178 Blood of the Warlord rewarded')
+ON DUPLICATE KEY UPDATE value1=VALUES(value1), comments=VALUES(comments);
 
 -- 2a) P3 档物品挂条件（装等≥128 + 虚空旋涡30183）
 UPDATE npc_vendor nv
@@ -33,7 +33,7 @@ SELECT 'Gera P3挂条件' AS k, COUNT(*) AS v FROM npc_vendor nv JOIN item_templ
 SELECT 'Gera 无条件' AS k, COUNT(*) AS v FROM npc_vendor nv JOIN item_template i ON i.entry=nv.item WHERE nv.entry=18525 AND nv.condition_id=0;
 
 -- ########## 二、虚空旋涡(30183)改为拾取绑定(BoP) ##########
--- 防"一人完成10445兑换后交易给未完成者"绕过门槛；含掉落一并BoP
+-- 防"一人完成11178兑换后交易给未完成者"绕过门槛；含掉落一并BoP
 -- 0b) 备份
 DROP TABLE IF EXISTS item_template_bak_30183_20260830;
 CREATE TABLE item_template_bak_30183_20260830 AS SELECT * FROM item_template WHERE entry=30183;
@@ -91,12 +91,7 @@ SELECT COUNT(*) AS tpl_505_cond FROM npc_vendor_template WHERE entry=505 AND con
 SELECT condition_entry, type, value1, value2 FROM conditions WHERE condition_entry IN (28023,28024);
 
 -- =============================================================
--- 生效 reload（顺序）：
---   .reload conditions
---   .reload npc_vendor
---   .reload npc_vendor_template
---   .reload item_template
---   .reload npc_text
+-- 生效：服务端启动加载，禁止运行中 reload。
 -- 回滚（逐项）：
 --   G'eras 分档：
 --     UPDATE npc_vendor nv JOIN npc_vendor_bak_18525_20260830 b ON nv.entry=b.entry AND nv.item=b.item
