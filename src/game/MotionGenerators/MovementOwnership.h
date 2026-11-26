@@ -8,7 +8,7 @@
 enum class MovementOwner : std::uint8_t
 {
     Native, Ordinary, Follow, Combat, Stay, Opening, Pullback, ManualPullback, Arena, Formation,
-    Seat, Mechanic, Reaction, TrackedCone, CastAvoidance, AuraSeparation, Escape
+    Seat, Mechanic, Reaction, TrackedCone, CastAvoidance, AuraSeparation, Escape, MeleeEscape
 };
 
 constexpr unsigned MovementPriority(MovementOwner owner)
@@ -32,6 +32,7 @@ constexpr unsigned MovementPriority(MovementOwner owner)
         case MovementOwner::CastAvoidance: return 90;
         case MovementOwner::AuraSeparation: return 95;
         case MovementOwner::Escape: return 100;
+        case MovementOwner::MeleeEscape: return 110;
     }
     return 0;
 }
