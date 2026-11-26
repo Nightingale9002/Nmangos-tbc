@@ -4,6 +4,9 @@
  */
 
 #include "Combat/CombatLogRecorder.h"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/strategy/DpsFsm.h"
+#endif
 
 #include "Config/Config.h"
 #include "Entities/Creature.h"
@@ -230,6 +233,9 @@ namespace combatlog
         if (!caster || !spell)
             return;
 
+#ifdef ENABLE_PLAYERBOTS
+        ai::dpsfsm::ObserveHealCastSuccess(caster, spell->Id);
+#endif
         WriteLine("SPELL_CAST_SUCCESS", caster, target, spell->Id, 0, 0, 0);
     }
 
