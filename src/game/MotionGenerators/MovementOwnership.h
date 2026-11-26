@@ -24,6 +24,8 @@ constexpr unsigned MovementPriority(MovementOwner owner)
         case MovementOwner::Pullback: return 40;
         case MovementOwner::ManualPullback: return 41;
         case MovementOwner::Arena: return 45;
+        // Personal melee clearance yields to formation and encounter positioning.
+        case MovementOwner::MeleeEscape: return 49;
         case MovementOwner::Formation: return 50;
         case MovementOwner::Seat: return 60;
         case MovementOwner::Mechanic: return 70;
@@ -32,7 +34,6 @@ constexpr unsigned MovementPriority(MovementOwner owner)
         case MovementOwner::CastAvoidance: return 90;
         case MovementOwner::AuraSeparation: return 95;
         case MovementOwner::Escape: return 100;
-        case MovementOwner::MeleeEscape: return 110;
     }
     return 0;
 }
