@@ -220,6 +220,14 @@ void instance_karazhan::OnObjectCreate(GameObject* pGo)
                 pGo->RemoveFlag(GAMEOBJECT_FLAGS, GO_FLAG_IN_USE);
                 pGo->SetFlag(GAMEOBJECT_FLAGS, GO_FLAG_LOCKED);
             }
+            else if (m_auiEncounter[TYPE_ARAN] == FAIL || m_auiEncounter[TYPE_ARAN] == DONE)
+            {
+                // FAIL/DONE can arrive while the door's grid is unloaded.
+                pGo->SetGoState(GO_STATE_ACTIVE);
+                pGo->SetLootState(GO_READY);
+                pGo->RemoveFlag(GAMEOBJECT_FLAGS, GO_FLAG_IN_USE);
+                pGo->RemoveFlag(GAMEOBJECT_FLAGS, GO_FLAG_LOCKED);
+            }
             break;
         case GO_MASTERS_TERRACE_DOOR_1:
         case GO_MASTERS_TERRACE_DOOR_2:
