@@ -2872,6 +2872,37 @@ bool WorldObject::GetExpireTime(SpellEntry const& spellEntry, TimePoint& expireT
     return false;
 }
 
+void WorldObject::GetCooldownRemainingMs(SpellEntry const& spellEntry, uint32& spellMs, uint32& categoryMs, uint32& gcdMs, bool& permanent) const
+{
+    TimePoint const now = IsInWorld() ? GetMap()->GetCurrentClockTime() : World::GetCurrentClockTime();
+    auto remaining = [&now](TimePoint const& expiry) -> uint32
+    {
+        if (expiry <= now)
+            return 0;
+        return uint32(std::min<int64>(std::chrono::duration_cast<std::chrono::milliseconds>(expiry - now).count(), UINT32_MAX));
+    };
+    spellMs = categoryMs = gcdMs = 0;
+    permanent = false;
+    TimePoint expiry;
+    auto spellItr = m_cooldownMap.FindBySpellId(spellEntry.Id);
+    if (spellItr != m_cooldownMap.end())
+    {
+        permanent = spellItr->second->IsPermanent();
+        if (spellItr->second->GetSpellCDExpireTime(expiry))
+            spellMs = remaining(expiry);
+    }
+    auto categoryItr = m_cooldownMap.FindByCategory(spellEntry.Category);
+    if (categoryItr != m_cooldownMap.end())
+    {
+        permanent = permanent || categoryItr->second->IsPermanent();
+        if (categoryItr->second->GetCatCDExpireTime(expiry))
+            categoryMs = remaining(expiry);
+    }
+    auto gcdItr = m_GCDCatMap.find(spellEntry.StartRecoveryCategory);
+    if (gcdItr != m_GCDCatMap.end())
+        gcdMs = remaining(gcdItr->second);
+}
+
 bool WorldObject::IsSpellReady(SpellEntry const& spellEntry, ItemPrototype const* itemProto /*= nullptr*/) const
 {
     uint32 spellCategory = spellEntry.Category;

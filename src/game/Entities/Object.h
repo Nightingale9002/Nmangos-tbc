@@ -1141,6 +1141,8 @@ class WorldObject : public Object
         bool IsSpellReady(SpellEntry const& spellEntry, ItemPrototype const* itemProto = nullptr) const;
         bool IsSpellReady(uint32 spellId, ItemPrototype const* itemProto = nullptr) const;
         bool IsSpellOnPermanentCooldown(SpellEntry const& spellEntry) const;
+        // Read spell/category/normal-GCD timers for a non-item cast, without changing them.
+        void GetCooldownRemainingMs(SpellEntry const& spellEntry, uint32& spellMs, uint32& categoryMs, uint32& gcdMs, bool& permanent) const;
         bool HasGCDOrCooldownWithinMargin(SpellEntry const& spellEntry, ItemPrototype const* itemProto = nullptr);
         virtual void LockOutSpells(SpellSchoolMask schoolMask, uint32 duration);
         void PrintCooldownList(ChatHandler& chat) const;

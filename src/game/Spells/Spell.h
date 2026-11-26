@@ -502,7 +502,7 @@ class Spell
         using BotCastGate = bool (*)(Unit*, SpellEntry const*, Item*, Unit*);
         static BotCastGate& BotCastGateProvider()
         { static BotCastGate provider = nullptr; return provider; }
-        using BotTargetGate = bool (*)(Unit*, SpellEntry const*, Unit*, uint8, bool);
+        using BotTargetGate = bool (*)(Unit*, SpellEntry const*, Unit*, uint8, bool, Unit*);
         static BotTargetGate& BotTargetGateProvider()
         { static BotTargetGate provider = nullptr; return provider; }
         bool m_botNewTriggeredAction = false;

@@ -5144,7 +5144,7 @@ bool Spell::CheckBotTargets()
     {
         Unit* target = m_caster->GetMap()->GetUnit(info.targetGUID);
         if (target && !gate(m_caster, m_spellInfo, target, info.effectMask,
-            info.targetGUID == m_targets.getUnitTargetGuid())) return false;
+            info.targetGUID == m_targets.getUnitTargetGuid(), m_targets.getUnitTarget())) return false;
     }
     // Persistent ground effects have no unit list at creation. Preview their
     // initial footprint using the same engine area selector and modified radius.
@@ -5157,7 +5157,7 @@ bool Spell::CheckBotTargets()
         UnitList targets;
         FillAreaTargets(targets, radius, 0.f, PUSH_DEST_CENTER, SPELL_TARGETS_AOE_ATTACKABLE);
         for (Unit* target : targets)
-            if (!gate(m_caster, m_spellInfo, target, uint8(1 << i), false)) return false;
+            if (!gate(m_caster, m_spellInfo, target, uint8(1 << i), false, m_targets.getUnitTarget())) return false;
     }
     return true;
 }
