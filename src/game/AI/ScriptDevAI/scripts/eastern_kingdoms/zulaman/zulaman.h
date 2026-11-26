@@ -155,6 +155,20 @@ enum InstanceZA
     SPELL_RETURN_TO_SPIRIT_REALM    = 44035,
 };
 
+// Shared with encounter support that reads the native action countdown.
+enum NalorakkActions
+{
+    NALORAKK_ACTION_BERSERK,
+    NALORAKK_ACTION_BEAR_SHAPE,
+    NALORAKK_ACTION_SWIPE,
+    NALORAKK_ACTION_MANGLE,
+    NALORAKK_ACTION_SURGE,
+    NALORAKK_ACTION_SLASH,
+    NALORAKK_ACTION_REND,
+    NALORAKK_ACTION_ROAR,
+    NALORAKK_ACTION_MAX,
+};
+
 enum BossToChestIndex
 {
     INDEX_NALORAKK          = 0,
@@ -248,6 +262,9 @@ class instance_zulaman : public ScriptedInstance
 
         BearCharge const& GetBearCharge() const { return m_bearCharge; }
         void SetBearCharge(Creature const& bear, ObjectGuid target);
+        uint32 GetNalorakkBearCycle() const { return m_nalorakkBearCycle; }
+        void ResetNalorakkBearCycle() { m_nalorakkBearCycle = 1; }
+        void AdvanceNalorakkBearCycle() { ++m_nalorakkBearCycle; }
 
         void SetJanalaiHatcher(bool first, ObjectGuid guid) { m_janalaiHatchers[first ? 0 : 1] = guid; }
         void FinishJanalaiHatching() { m_janalaiHatchingFinished = true; }
@@ -294,6 +311,7 @@ class instance_zulaman : public ScriptedInstance
         uint32 m_akilzonRainStarted = 0;
         GuidSet m_akilzonStormMoving;
         BearCharge m_bearCharge;
+        uint32 m_nalorakkBearCycle = 1;
         ObjectGuid m_janalaiHatchers[2];
         bool m_janalaiHatchingFinished = false;
 

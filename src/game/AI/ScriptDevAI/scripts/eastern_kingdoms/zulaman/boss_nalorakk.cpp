@@ -56,19 +56,6 @@ enum
     SPELL_DEAFENING_ROAR    = 42398,
 };
 
-enum NalorakkActions
-{
-    NALORAKK_ACTION_BERSERK,
-    NALORAKK_ACTION_BEAR_SHAPE,
-    NALORAKK_ACTION_SWIPE,
-    NALORAKK_ACTION_MANGLE,
-    NALORAKK_ACTION_SURGE,
-    NALORAKK_ACTION_SLASH,
-    NALORAKK_ACTION_REND,
-    NALORAKK_ACTION_ROAR,
-    NALORAKK_ACTION_MAX,
-};
-
 struct boss_nalorakkAI : public CombatAI
 {
     boss_nalorakkAI(Creature* creature) : CombatAI(creature, NALORAKK_ACTION_MAX), m_instance(static_cast<instance_zulaman*>(creature->GetInstanceData()))
@@ -128,7 +115,10 @@ struct boss_nalorakkAI : public CombatAI
         DoScriptText(SAY_AGGRO, m_creature);
 
         if (m_instance)
+        {
+            m_instance->ResetNalorakkBearCycle();
             m_instance->SetData(TYPE_NALORAKK, IN_PROGRESS);
+        }
     }
 
     void JustDied(Unit* /*killer*/) override
@@ -158,6 +148,7 @@ struct boss_nalorakkAI : public CombatAI
                     DoScriptText(SAY_TOTROLL, m_creature);
                     ResetCombatAction(action, 45000);
                     m_bIsInBearForm = false;
+                    if (m_instance) m_instance->AdvanceNalorakkBearCycle();
                     // Reset troll form timers
                     DisableCombatAction(NALORAKK_ACTION_SLASH);
                     DisableCombatAction(NALORAKK_ACTION_REND);
