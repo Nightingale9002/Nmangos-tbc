@@ -8,7 +8,7 @@
 enum class MovementOwner : std::uint8_t
 {
     Native, Ordinary, Follow, Combat, Stay, Opening, Pullback, ManualPullback, Arena, Formation,
-    Seat, Mechanic, Reaction, TrackedCone, CastAvoidance, AuraSeparation, Escape, MeleeEscape
+    Seat, Mechanic, Reaction, TrackedCone, CastAvoidance, AuraSeparation, Escape, MeleeEscape, ManualPull
 };
 
 constexpr unsigned MovementPriority(MovementOwner owner)
@@ -22,7 +22,8 @@ constexpr unsigned MovementPriority(MovementOwner owner)
         case MovementOwner::Stay: return 32;
         case MovementOwner::Opening: return 35;
         case MovementOwner::Pullback: return 40;
-        case MovementOwner::ManualPullback: return 41;
+        case MovementOwner::ManualPullback: return 110;
+        case MovementOwner::ManualPull: return 110;
         case MovementOwner::Arena: return 45;
         // Personal melee clearance yields to formation and encounter positioning.
         case MovementOwner::MeleeEscape: return 49;
