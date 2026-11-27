@@ -32,6 +32,7 @@ Removed sometime prior to 2.1.
 #include "karazhan.h"
 #include "Spells/Spell.h"
 #include "AI/ScriptDevAI/base/CombatAI.h"
+#include "CuratorActions.h"
 
 enum
 {
@@ -71,15 +72,6 @@ enum
 };
 
 static uint32 astralFlareSpells[]{ SPELL_ASTRAL_FLARE_NE, SPELL_ASTRAL_FLARE_NW, SPELL_ASTRAL_FLARE_SE, SPELL_ASTRAL_FLARE_SW };
-
-enum CuratorActions
-{
-    CURATOR_ACTION_BERSERK,
-    CURATOR_ACTION_ARCANE_INFUSION,
-    CURATOR_ACTION_FLARE,
-    CURATOR_ACTION_HATEFUL_BOLT,
-    CURATOR_ACTION_MAX,
-};
 
 struct boss_curatorAI : public CombatAI
 {
