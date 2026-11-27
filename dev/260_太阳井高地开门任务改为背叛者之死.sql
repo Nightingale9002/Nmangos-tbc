@@ -1,4 +1,5 @@
 -- World database. Area trigger 4889 is the entrance to Sunwell Plateau (580).
+-- Historical gate, superseded by patch 268 on 2026-11-27. Apply 268 last.
 -- The server loads this row at startup.
 START TRANSACTION;
 

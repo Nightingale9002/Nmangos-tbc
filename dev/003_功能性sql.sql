@@ -9,7 +9,8 @@ UPDATE `tbcmangos`.`areatrigger_teleport` SET `required_quest_done` = '10445' WH
 UPDATE `tbcmangos`.`areatrigger_teleport` SET `required_quest_done` = '10949' WHERE (`id` = '4598');
 UPDATE `tbcmangos`.`areatrigger_teleport` SET `required_quest_done` = '10901' WHERE (`id` = '4416');
 
-UPDATE quest_template SET PrevQuestId = 11007 WHERE Entry = 11550;   -- 欺诈者降临前置 = 通关风暴要塞
+-- 历史规划：以下11550/4889/4887三项已被替代；重放本文件时须按顺序补跑260、261、268。
+UPDATE quest_template SET PrevQuestId = 11007 WHERE Entry = 11550;   -- 旧：欺诈者降临前置 = 通关风暴要塞
 
 -- 太阳之井高地入口：完成"大难不死"(11492) 才能进
 UPDATE areatrigger_teleport SET required_quest_done = 11492 WHERE id = 4889;
