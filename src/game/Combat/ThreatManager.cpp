@@ -25,6 +25,7 @@
 #include "Globals/ObjectAccessor.h"
 #include "Entities/UnitEvents.h"
 #include "Spells/SpellAuras.h"
+#include <cstdlib>
 
 //==============================================================
 //================= ThreatCalcHelper ===========================
@@ -647,6 +648,19 @@ void ThreatManager::setCurrentVictim(HostileReference* hostileReference)
                 oldVictim ? int(iOwner->CanReachWithMeleeAttack(oldVictim)) : 0,
                 newVictim->GetName(), hostileReference->getThreat(),
                 int(iOwner->CanReachWithMeleeAttack(newVictim)));
+            if (iOwner->GetMapId() == 568 && iOwner->GetEntry() == 23576
+                && std::getenv("BOT_NALORAKK_TRACE"))
+                sLog.outString("[NALORAKK-THREAT-SWITCH] tick=%u inst=%u boss=%u old=%u oldThreat=%.1f oldHostile=%u oldTaunt=%u oldOnline=%u oldSuppressedNow=%u new=%u newThreat=%.1f newHostile=%u newTaunt=%u newOnline=%u newSuppressedNow=%u",
+                    WorldTimer::getMSTime(), iOwner->GetInstanceId(), iOwner->GetGUIDLow(),
+                    oldVictim ? oldVictim->GetGUIDLow() : 0,
+                    iCurrentVictim ? iCurrentVictim->getThreat() : 0.0f,
+                    iCurrentVictim ? uint32(iCurrentVictim->GetHostileState()) : uint32(-1),
+                    iCurrentVictim ? uint32(iCurrentVictim->GetTauntState()) : uint32(-1),
+                    uint32(iCurrentVictim && iCurrentVictim->isOnline()),
+                    uint32(oldVictim && iOwner->IsSuppressedTarget(oldVictim)),
+                    newVictim->GetGUIDLow(), hostileReference->getThreat(),
+                    uint32(hostileReference->GetHostileState()), uint32(hostileReference->GetTauntState()),
+                    uint32(hostileReference->isOnline()), uint32(iOwner->IsSuppressedTarget(newVictim)));
         }
 
         iOwner->SendHeituChangeCurrentVictimOpcode(hostileReference);
