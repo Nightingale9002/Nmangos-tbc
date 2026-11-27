@@ -271,6 +271,17 @@ void Transport::TeleportTransport(uint32 newMapid, float x, float y, float z, fl
         UpdateModelPosition();
 }
 
+void GenericTransport::RemoveFromWorld()
+{
+    // Grid unloading deletes elevators after this call. Detach passengers while
+    // the transport is still alive, so their movement/pathfinding cannot retain it.
+    // RemovePassenger also removes pets, so it can erase more than one entry.
+    while (!m_passengers.empty())
+        RemovePassenger(static_cast<Unit*>(*m_passengers.begin()));
+
+    GameObject::RemoveFromWorld();
+}
+
 bool GenericTransport::AddPassenger(Unit* passenger, bool adjustCoords)
 {
     if (m_passengers.find(passenger) == m_passengers.end())
