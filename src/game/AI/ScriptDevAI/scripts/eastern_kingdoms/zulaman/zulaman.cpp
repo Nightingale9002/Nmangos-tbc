@@ -443,6 +443,7 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             m_janalaiHatchingFinished = false;
             m_janalaiHatcherReleased = false;
             SetJanalaiHatchedEggs(0, 0);
+            ResetJanalaiHatcherWaves();
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ALTAR_TORCH_DRAGONHAWK_GOD, true);

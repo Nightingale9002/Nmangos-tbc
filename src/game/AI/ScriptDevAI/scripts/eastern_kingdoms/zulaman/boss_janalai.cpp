@@ -141,6 +141,7 @@ struct boss_janalaiAI : public CombatAI
 
         m_uiEggsHatchedLeft = 0;
         m_uiEggsHatchedRight = 0;
+        if (m_instance) m_instance->ResetJanalaiHatcherWaves();
 
         m_bHasHatchedEggs   = false;
         m_bIsEnraged        = false;
@@ -295,12 +296,15 @@ struct boss_janalaiAI : public CombatAI
 
                 Creature* hatcher1 = m_creature->GetMap()->GetCreature(m_hatcherOneGuid);
                 Creature* hatcher2 = m_creature->GetMap()->GetCreature(m_hatcherTwoGuid);
+                bool summoned = false;
 
                 if (!hatcher1 || !hatcher1->IsAlive())
-                    DoCastSpellIfCan(nullptr, SPELL_SUMMON_HATCHER_1, CAST_TRIGGERED);
+                    summoned = DoCastSpellIfCan(nullptr, SPELL_SUMMON_HATCHER_1, CAST_TRIGGERED) == CAST_OK;
 
                 if (!hatcher2 || !hatcher2->IsAlive())
-                    DoCastSpellIfCan(nullptr, SPELL_SUMMON_HATCHER_2, CAST_TRIGGERED);
+                    summoned = (DoCastSpellIfCan(nullptr, SPELL_SUMMON_HATCHER_2, CAST_TRIGGERED) == CAST_OK) || summoned;
+
+                if (summoned && m_instance) m_instance->AdvanceJanalaiHatcherWave();
 
                 ResetCombatAction(action, 90000);
                 return;

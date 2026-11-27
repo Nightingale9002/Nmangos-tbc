@@ -70,6 +70,7 @@ struct ThreatManager {
 };
 struct CreatureAI {
     virtual ~CreatureAI()=default;
+    virtual void Reset(){}
     virtual void JustSummoned(Creature*){}
     std::vector<uint32> events;
     void SendAIEvent(AIEventType e,Creature*,Creature*,uint32=0){events.push_back(e);}
@@ -125,6 +126,7 @@ struct instance_zulaman:InstanceData {
     Map* instance; uint32 m_auiEncounter[32]={};
     ObjectGuid m_janalaiHatchers[2]; bool m_janalaiHatchingFinished=false;
     bool m_janalaiHatcherReleased=false; uint8 m_janalaiHatchedEggs[2]={};
+    uint32 m_janalaiHatcherWaves=0;
     explicit instance_zulaman(Map* m):instance(m){m->instance=this;}
     uint32 GetData(uint32 type) const{return m_auiEncounter[type];}
     void DoChestEvent(uint32){}
@@ -135,14 +137,27 @@ struct instance_zulaman:InstanceData {
     }}
 };
 // KEEP_METHOD
-struct boss_janalaiAI:CreatureAI {
+struct CombatAI:CreatureAI {void Reset() override{}};
+enum {CAST_OK,CAST_FAIL,CAST_TRIGGERED};
+void DoScriptText(int,Creature*){}
+void DespawnGuids(std::vector<ObjectGuid>& guids){guids.clear();}
+struct boss_janalaiAI:CombatAI {
     Creature* m_creature; instance_zulaman* m_instance;
     uint8 m_uiEggsHatchedLeft=0,m_uiEggsHatchedRight=0;
     ObjectGuid m_hatcherOneGuid,m_hatcherTwoGuid; std::vector<ObjectGuid> m_summons;
     bool summonDisabled=false, hatchAllDisabled=false;
+    bool m_bHasHatchedEggs=false,m_bIsEnraged=false,m_bIsFlameWall=false;
+    bool firstCastOk=true,secondCastOk=true;uint32 casts=0,resetTimer=0;
     boss_janalaiAI(Creature* c,instance_zulaman* i):m_creature(c),m_instance(i){}
     void DisableCombatAction(uint32){summonDisabled=true;}
     void SetActionReadyStatus(uint32,bool ready){hatchAllDisabled=!ready;}
+    int DoCastSpellIfCan(Unit*,uint32 spell,uint32){++casts;return
+        (spell==SPELL_SUMMON_HATCHER_1?firstCastOk:secondCastOk)?CAST_OK:CAST_FAIL;}
+    void ResetCombatAction(uint32,uint32 delay){resetTimer=delay;}
+    // BOSS_RESET
+    void SummonHatchers(){uint32 action=JANALAI_ACTION_SUMMON_HATCHER;
+    // SUMMON_ACTION
+    }
     // JUST_SUMMONED
 };
 namespace ai::janalai {
@@ -233,6 +248,31 @@ void killedHatchlingsStillCount() {
         && !f.instance.GetJanalaiHatcherToKeep() && f.ai.summonDisabled && f.ai.hatchAllDisabled,
         "all forty consumed eggs finish native hatching even when all hatchlings die");
 }
+void nativeSummonWaves() {
+    Fixture f;
+    check(f.instance.GetJanalaiHatcherWaves()==0,"new encounter has no native hatcher summons");
+    f.ai.SummonHatchers();
+    check(f.instance.GetJanalaiHatcherWaves()==1 && f.ai.casts==2,"two successful hatcher casts count as one native wave");
+    check(f.ai.resetTimer==90000,"native hatcher recurrence is preserved");
+    f.ai.SummonHatchers();
+    check(f.instance.GetJanalaiHatcherWaves()==2,"second native summon action advances the receiving boundary");
+    auto& first=f.hatcher(true);auto& second=f.hatcher(false);
+    f.ai.SummonHatchers();
+    check(f.instance.GetJanalaiHatcherWaves()==2 && f.ai.casts==4,"both surviving hatchers do not fabricate a new wave");
+    first.alive=false;f.ai.firstCastOk=false;
+    f.ai.SummonHatchers();
+    check(f.instance.GetJanalaiHatcherWaves()==2,"failed native summon does not advance wave");
+    second.alive=false;f.ai.secondCastOk=true;f.ai.SummonHatchers();
+    check(f.instance.GetJanalaiHatcherWaves()==3,"one successful native hatcher is sufficient for one wave");
+    f.instance.SetData(TYPE_JANALAI,FAIL);
+    check(f.instance.GetJanalaiHatcherWaves()==0,"wipe clears native summon count");
+    f.ai.SummonHatchers();f.instance.SetData(TYPE_JANALAI,IN_PROGRESS);
+    check(f.instance.GetJanalaiHatcherWaves()==0,"new aggro clears previous summon count");
+    f.ai.SummonHatchers();f.ai.Reset();
+    check(f.instance.GetJanalaiHatcherWaves()==0,"boss Reset clears native summon count");
+    f.ai.SummonHatchers();f.instance.SetData(TYPE_JANALAI,DONE);
+    check(f.instance.GetJanalaiHatcherWaves()==0,"completed encounter clears native summon count");
+}
 void readOnlyObserver() {
     Fixture f;Player main,paladin,dps;Group group;
     unsigned id=201;
@@ -261,7 +301,7 @@ void readOnlyObserver() {
     f.boss.dbguid=0;JanalaiSnapshot(&main,&f.boss,true);
     check(sLog.lines.empty() && f.map.store.scans==1,"untracked, wrong map and non-native bosses do not scan or log");
 }
-int main(){nativeRelease();killedHatchlingsStillCount();readOnlyObserver();std::cout<<"{\"checks\":"<<checks<<",\"failed\":"<<failures
+int main(){nativeRelease();killedHatchlingsStillCount();nativeSummonWaves();readOnlyObserver();std::cout<<"{\"checks\":"<<checks<<",\"failed\":"<<failures
     <<",\"scope\":\"native production hatching and observer with explicit world/threat stubs\"}\n";return failures?1:0;}
 '''
 
@@ -302,10 +342,13 @@ def main():
         'CONSTANTS': '\n'.join(constants),
         'INSTANCE_METHODS': '\n'.join(block(header, sig) for sig in (
             'void SetJanalaiHatcher(', 'void ReleaseJanalaiHatcher(', 'void SetJanalaiHatchedEggs(',
-            'uint8 GetJanalaiHatchedEggs(', 'void FinishJanalaiHatching(')),
+            'uint8 GetJanalaiHatchedEggs(', 'uint32 GetJanalaiHatcherWaves(',
+            'void AdvanceJanalaiHatcherWave(', 'void ResetJanalaiHatcherWaves(', 'void FinishJanalaiHatching(')),
         'KEEP_METHOD': block(instance, 'ObjectGuid instance_zulaman::GetJanalaiHatcherToKeep('),
         'RESET_CASE': set_data[start:set_data.index('case TYPE_HALAZZI:', start)],
         'JUST_SUMMONED': block(boss, 'void JustSummoned('),
+        'BOSS_RESET': block(boss, 'void Reset() override'),
+        'SUMMON_ACTION': block(boss, 'case JANALAI_ACTION_SUMMON_HATCHER:').split(':', 1)[1],
         'TANKS': block(tactics, 'struct Tanks\n')+';',
         'ASSIGN_TANKS': block(tactics, 'inline Tanks AssignTanks('),
         'HATCHER_CONSTANTS': '\n'.join(re.search(r'constexpr uint32 '+name+r'\s*=\s*[^;]+;', tactics)[0]

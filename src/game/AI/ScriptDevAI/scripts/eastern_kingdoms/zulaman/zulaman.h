@@ -278,6 +278,9 @@ class instance_zulaman : public ScriptedInstance
             m_janalaiHatchedEggs[1] = right;
         }
         uint8 GetJanalaiHatchedEggs(bool left) const { return m_janalaiHatchedEggs[left ? 0 : 1]; }
+        uint32 GetJanalaiHatcherWaves() const { return m_janalaiHatcherWaves; }
+        void AdvanceJanalaiHatcherWave() { ++m_janalaiHatcherWaves; }
+        void ResetJanalaiHatcherWaves() { m_janalaiHatcherWaves = 0; }
         void FinishJanalaiHatching() { m_janalaiHatchingFinished = true; }
         ObjectGuid GetJanalaiHatcherToKeep() const;
 
@@ -327,6 +330,7 @@ class instance_zulaman : public ScriptedInstance
         bool m_janalaiHatchingFinished = false;
         bool m_janalaiHatcherReleased = false;
         uint8 m_janalaiHatchedEggs[2] = {0, 0};
+        uint32 m_janalaiHatcherWaves = 0;
 
         GuidSet sAkilzonTrashGuidSet;
 
