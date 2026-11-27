@@ -52,6 +52,8 @@ enum
     SPELL_FIRE_BOMB_CHANNEL         = 42621,
     SPELL_FIRE_BOMB_THROW           = 42628,                // triggers 42629
     SPELL_FIRE_BOMB_EXPLODE         = 42631,                // triggers 42630
+    SPELL_FIRE_BOMB_DAMAGE          = 42630,
+    FIRE_BOMB_EXPLODE_DELAY         = 3500,
 
     // NPCs
     NPC_FIRE_BOMB                   = 23920,
@@ -177,8 +179,26 @@ struct boss_janalaiAI : public CombatAI
         if (eventType == AI_EVENT_CUSTOM_A)
         {
             m_creature->RemoveAurasDueToSpell(SPELL_FIRE_BOMB_CHANNEL);
-            ResetTimer(JANALAI_EXPLODE_BOMBS, 3500);
+            ResetTimer(JANALAI_EXPLODE_BOMBS, FIRE_BOMB_EXPLODE_DELAY);
         }
+    }
+
+    bool GetSpellCastForecast(uint32 spell, uint32& remaining) const override
+    {
+        if (spell != SPELL_FIRE_BOMB_DAMAGE || !m_creature->IsAlive() || !m_creature->IsInCombat())
+            return false;
+        // Read the native timer, never a bomb's visual-aura age. While the
+        // channel is active the post-channel delay is a conservative bound.
+        if (m_creature->HasAura(SPELL_FIRE_BOMB_CHANNEL))
+            remaining = FIRE_BOMB_EXPLODE_DELAY;
+        else if (!GetCustomActionRemaining(JANALAI_EXPLODE_BOMBS, remaining))
+            return false;
+        // Players plan before the creature timers settle this map update.
+        // Also charge planning time already spent within the current tick.
+        uint64 const pending = uint64(m_creature->GetMap()->GetCurrentUpdateDiff())
+            + WorldTimer::getMSTimeDiff(WorldTimer::tickTime(), WorldTimer::getMSTime());
+        remaining = pending < remaining ? remaining - uint32(pending) : 0;
+        return true;
     }
 
     void JustSummoned(Creature* summoned) override

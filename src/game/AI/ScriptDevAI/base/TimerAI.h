@@ -108,6 +108,14 @@ class TimerManager
 
         virtual void GetAIInformation(ChatHandler& reader);
 
+        bool GetCustomActionRemaining(uint32 index, uint32& remaining) const
+        {
+            auto const it = m_timers.find(index);
+            if (it == m_timers.end() || it->second.disabled) return false;
+            remaining = it->second.timer;
+            return true;
+        }
+
     protected:
         void AddTimer(uint32 id, Timer&& timer);
     private:
