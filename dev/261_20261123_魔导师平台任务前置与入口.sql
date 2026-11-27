@@ -1,6 +1,6 @@
 -- World database. Quest templates and entrance requirements are loaded at startup.
--- Custom quest prerequisites superseded by patch 268 on 2026-11-27.
--- Apply 268 last. The former character quest reset script is retired; do not run it.
+-- Custom quest prerequisites superseded by consolidated patch 269 on 2026-11-27.
+-- Apply 269 last. The former character quest reset script is retired; do not run it.
 START TRANSACTION;
 
 -- Kael'thas and the Verdant Sphere -> Enter, the Deceiver... -> Magisters' Terrace.

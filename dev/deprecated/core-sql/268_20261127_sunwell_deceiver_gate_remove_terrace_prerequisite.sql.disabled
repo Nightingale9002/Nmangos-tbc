@@ -1,3 +1,4 @@
+-- RETIRED 2026-11-27: consolidated into patch 269. DO NOT EXECUTE.
 -- World database. Supersedes the custom quest routing in patches 003/260/261.
 -- The Fall of the Betrayer -> Enter, the Deceiver... -> Sunwell Plateau.
 -- Remove the extra prerequisite for the Magisters' Terrace quest.

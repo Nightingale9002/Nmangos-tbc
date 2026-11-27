@@ -1,4 +1,4 @@
--- RETIRED 2026-11-27: patch 268 removes the extra prerequisite. DO NOT EXECUTE.
+-- RETIRED 2026-11-27: consolidated patch 269 removes the extra prerequisite. DO NOT EXECUTE.
 -- Historical character database reset for patch 261; preserved for reference only.
 -- The archive keeps the original progress for quest 11488.
 CREATE TABLE IF NOT EXISTS character_queststatus_backup_261 LIKE character_queststatus;

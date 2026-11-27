@@ -1,3 +1,4 @@
+-- RETIRED 2026-11-27: use the rollback for consolidated patch 269.
 -- World database. Roll back only the exact condition written by patch 267.
 UPDATE conditions
 SET value1 = 10445,
