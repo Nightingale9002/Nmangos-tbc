@@ -1582,6 +1582,43 @@ struct npc_aoe_damage_triggerAI : public ScriptedAI
 
     uint32 m_uiAuraPassive;
 
+    bool GetGroundDamageWarning(uint32& spell, float& radius) const override
+    {
+        uint32 remaining = 0;
+        if (!m_creature->IsAlive() || m_creature->HasAura(m_uiAuraPassive)
+            || !GetCustomActionRemaining(1, remaining) || !remaining) return false;
+        SpellEntry const* aura = sSpellTemplate.LookupEntry<SpellEntry>(m_uiAuraPassive);
+        if (!aura) return false;
+        for (uint8 effect = 0; effect < MAX_EFFECT_INDEX; ++effect)
+        {
+            SpellEntry const* damage = sSpellTemplate.LookupEntry<SpellEntry>(aura->EffectTriggerSpell[effect]);
+            if (!damage) continue;
+            float damageRadius = 0.0f;
+            for (uint8 hit = 0; hit < MAX_EFFECT_INDEX; ++hit)
+                if (damage->Effect[hit] == SPELL_EFFECT_SCHOOL_DAMAGE)
+                    if (SpellRadiusEntry const* entry = sSpellRadiusStore.LookupEntry(damage->EffectRadiusIndex[hit]))
+                        damageRadius = std::max(damageRadius, GetSpellRadius(entry));
+            if (damageRadius <= 0.0f) continue;
+            spell = damage->Id;
+            radius = damageRadius;
+            return true;
+        }
+        return false;
+    }
+
+    bool GetSpellCastForecast(uint32 spell, uint32& remaining) const override
+    {
+        uint32 damage = 0;
+        float radius = 0.0f;
+        if (!GetGroundDamageWarning(damage, radius) || damage != spell
+            || !GetCustomActionRemaining(1, remaining)) return false;
+        // Read the existing first-activation timer without advancing it.
+        uint64 const pending = uint64(m_creature->GetMap()->GetCurrentUpdateDiff())
+            + WorldTimer::getMSTimeDiff(WorldTimer::tickTime(), WorldTimer::getMSTime());
+        remaining = pending < remaining ? remaining - uint32(pending) : 0;
+        return true;
+    }
+
     inline uint32 GetTimer()
     {
         return 2500; // adjust in future if other void zones are different this is for NPC_VOID_ZONE

@@ -32,6 +32,9 @@ class CreatureAI : public UnitAI
         virtual void Reset();
         // Optional authoritative script timeline, milliseconds until cast start.
         virtual bool GetSpellCastForecast(uint32 /*spell*/, uint32& /*remaining*/) const { return false; }
+        // Optional discovery of an initial harmless ground warning. Its live
+        // deadline is supplied by GetSpellCastForecast for this damage spell.
+        virtual bool GetGroundDamageWarning(uint32& /*spell*/, float& /*radius*/) const { return false; }
 
         virtual void OnRemoveFromWorld() {}
 
