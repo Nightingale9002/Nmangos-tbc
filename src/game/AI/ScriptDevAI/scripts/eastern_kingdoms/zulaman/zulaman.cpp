@@ -441,6 +441,8 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             m_janalaiHatchers[0] = ObjectGuid();
             m_janalaiHatchers[1] = ObjectGuid();
             m_janalaiHatchingFinished = false;
+            m_janalaiHatcherReleased = false;
+            SetJanalaiHatchedEggs(0, 0);
             if (data == DONE)
             {
                 SetDoorStateExplicit(instance, GO_ALTAR_TORCH_DRAGONHAWK_GOD, true);
@@ -984,7 +986,7 @@ void instance_zulaman::SetBearCharge(Creature const& bear, ObjectGuid target)
 
 ObjectGuid instance_zulaman::GetJanalaiHatcherToKeep() const
 {
-    if (m_janalaiHatchingFinished || GetData(TYPE_JANALAI) != IN_PROGRESS)
+    if (m_janalaiHatchingFinished || m_janalaiHatcherReleased || GetData(TYPE_JANALAI) != IN_PROGRESS)
         return {};
     for (ObjectGuid const& guid : m_janalaiHatchers)
         if (Creature* hatcher = guid ? instance->GetCreature(guid) : nullptr; hatcher && hatcher->IsAlive())

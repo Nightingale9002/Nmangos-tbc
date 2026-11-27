@@ -208,11 +208,19 @@ struct boss_janalaiAI : public CombatAI
                 m_summons.push_back(summoned->GetObjectGuid());
                 break;
             case NPC_HATCHLING: // forwarded from hatcher
+            {
                 if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER))
                     summoned->AI()->AttackStart(target);
                 summoned->SetInCombatWithZone();
                 // Count the Hatched eggs
-                summoned->GetPositionY() > 1100.0f ? ++m_uiEggsHatchedLeft : ++m_uiEggsHatchedRight;
+                uint8& hatched = summoned->GetPositionY() > 1100.0f ? m_uiEggsHatchedLeft : m_uiEggsHatchedRight;
+                ++hatched;
+                if (m_instance)
+                    m_instance->SetJanalaiHatchedEggs(m_uiEggsHatchedLeft, m_uiEggsHatchedRight);
+                // Bots keep one hatcher only until its current side is empty.
+                // This observation does not alter the native side-switch/egg actions.
+                if (hatched == MAX_EGGS_ON_SIDE && m_instance)
+                    m_instance->ReleaseJanalaiHatcher();
                 // Notify the script when all the eggs were hatched
                 if (m_uiEggsHatchedRight == MAX_EGGS_ON_SIDE && m_uiEggsHatchedLeft == MAX_EGGS_ON_SIDE)
                 {
@@ -236,6 +244,7 @@ struct boss_janalaiAI : public CombatAI
                         hatcher->AI()->SendAIEvent(AI_EVENT_CUSTOM_B, m_creature, hatcher, PATH_ID_RIGHT_SHORT);
                 }
                 break;
+            }
         }
     }
 

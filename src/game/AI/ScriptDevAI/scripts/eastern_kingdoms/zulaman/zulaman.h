@@ -266,7 +266,18 @@ class instance_zulaman : public ScriptedInstance
         void ResetNalorakkBearCycle() { m_nalorakkBearCycle = 1; }
         void AdvanceNalorakkBearCycle() { ++m_nalorakkBearCycle; }
 
-        void SetJanalaiHatcher(bool first, ObjectGuid guid) { m_janalaiHatchers[first ? 0 : 1] = guid; }
+        void SetJanalaiHatcher(bool first, ObjectGuid guid)
+        {
+            m_janalaiHatchers[first ? 0 : 1] = guid;
+            m_janalaiHatcherReleased = false;
+        }
+        void ReleaseJanalaiHatcher() { m_janalaiHatcherReleased = true; }
+        void SetJanalaiHatchedEggs(uint8 left, uint8 right)
+        {
+            m_janalaiHatchedEggs[0] = left;
+            m_janalaiHatchedEggs[1] = right;
+        }
+        uint8 GetJanalaiHatchedEggs(bool left) const { return m_janalaiHatchedEggs[left ? 0 : 1]; }
         void FinishJanalaiHatching() { m_janalaiHatchingFinished = true; }
         ObjectGuid GetJanalaiHatcherToKeep() const;
 
@@ -314,6 +325,8 @@ class instance_zulaman : public ScriptedInstance
         uint32 m_nalorakkBearCycle = 1;
         ObjectGuid m_janalaiHatchers[2];
         bool m_janalaiHatchingFinished = false;
+        bool m_janalaiHatcherReleased = false;
+        uint8 m_janalaiHatchedEggs[2] = {0, 0};
 
         GuidSet sAkilzonTrashGuidSet;
 
