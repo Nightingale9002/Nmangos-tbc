@@ -74,6 +74,8 @@ namespace Movement
             uint32          time_passed;
             int32           point_Idx;
             int32           point_Idx_offset;
+            bool            playerMovement;
+            uint32          playerMovementSyncTime;
 
             void init_spline(const MoveSplineInitArgs& args);
         protected:
@@ -128,6 +130,14 @@ namespace Movement
             bool isFacingPoint() const { return splineflags.final_point; }
             bool isFacingTarget() const { return splineflags.final_target; }
             bool isFacingAngle() const { return splineflags.final_angle; }
+            bool UsesPlayerMovement() const { return playerMovement; }
+            void ClearPlayerMovement() { playerMovement = false; }
+            bool PlayerMovementSyncDue()
+            {
+                if (time_passed - playerMovementSyncTime < 100) return false;
+                playerMovementSyncTime = time_passed;
+                return true;
+            }
             const Vector3 FinalDestination() const;
             const Vector3 CurrentDestination() const { return Initialized() ? spline.getPoint(point_Idx + 1) : Vector3();}
             int32 currentPathIdx() const;

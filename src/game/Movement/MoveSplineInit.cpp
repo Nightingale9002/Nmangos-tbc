@@ -331,6 +331,15 @@ namespace Movement
         }
 
         args.flags.enter_cycle = args.flags.cyclic;
+        // Check after terrain processing, which may enable flying. This protocol
+        // is opt-in; NPCs, real players and ordinary splines keep monster-move.
+        if (args.playerMovement && (!unit.IsPlayer() || !IsServerDrivenMover(unit) ||
+            !args.flags.final_angle || args.flags.flying || args.flags.falling ||
+            args.flags.cyclic || transportInfo || transport))
+        {
+            return 0;
+        }
+
         uint32 moveFlags = unit.m_movementInfo.GetMovementFlags();
         if (args.flags.runmode)
             moveFlags &= ~MOVEFLAG_WALK_MODE;
@@ -338,6 +347,12 @@ namespace Movement
             moveFlags |= MOVEFLAG_WALK_MODE;
 
         moveFlags |= (MOVEFLAG_SPLINE_ENABLED | MOVEFLAG_FORWARD);
+        if (args.playerMovement || move_spline.UsesPlayerMovement())
+            moveFlags &= ~(MOVEFLAG_FORWARD | MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_LEFT | MOVEFLAG_STRAFE_RIGHT);
+        if (args.playerMovement)
+            moveFlags &= ~MOVEFLAG_SPLINE_ENABLED;
+        else
+            moveFlags |= MOVEFLAG_FORWARD;
 
         if (args.velocity == 0.f) // Explicit scripted velocities still take precedence.
         {
@@ -380,8 +395,21 @@ namespace Movement
 
         args.splineId = splineCounter++;
 
+        if (move_spline.UsesPlayerMovement() && !move_spline.Finalized())
+        {
+            unit.UpdateSplinePosition();
+            SendPlayerMovement(unit, true);
+        }
+
         unit.m_movementInfo.SetMovementFlags(MovementFlags(moveFlags));
         move_spline.Initialize(args);
+
+        if (args.playerMovement)
+        {
+            unit.UpdateSplinePosition();
+            SendPlayerMovement(unit);
+            return move_spline.Duration();
+        }
 
         WorldPacket data(SMSG_MONSTER_MOVE, 64);
         data << unit.GetPackGUID();
@@ -404,10 +432,17 @@ namespace Movement
     void MoveSplineInit::Stop(bool forceSend /*= false*/)
     {
         MoveSpline& move_spline = *unit.movespline;
+        bool const playerMovement = move_spline.UsesPlayerMovement();
+        bool const serverDriven = IsServerDrivenMover(unit);
 
         // No need to stop if we are not moving
         if (!forceSend && move_spline.Finalized())
             return;
+
+        // A stop can occur between periodic position samples. Relocate before
+        // discarding the spline so the server and its stop packet share one point.
+        if (serverDriven && !move_spline.Finalized())
+            unit.UpdateSplinePosition();
 
         TransportInfo* transportInfo = unit.GetTransportInfo();
         // TODO: merge these two together
@@ -423,13 +458,21 @@ namespace Movement
 
         // there is a big chance that current position is unknown if current state is not finalized, need compute it
         // this also allows calculate spline position and update map position in much greater intervals
-        if (!move_spline.Finalized())
+        if (!serverDriven && !move_spline.Finalized())
             real_position = move_spline.ComputePosition();
 
         if (GroundBotStopZ(unit, real_position.x, real_position.y, real_position.z))
         {
             static_cast<Player&>(unit).SetPosition(real_position.x, real_position.y, real_position.z, real_position.orientation);
             unit.m_movementInfo.ChangePosition(real_position.x, real_position.y, real_position.z, real_position.orientation);
+        }
+
+        // InterruptMoving already relocated; collision stops already published
+        // their last safe point. Neither finalized path may be evaluated again.
+        if (serverDriven)
+        {
+            unit.m_movementInfo.ChangePosition(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(), unit.GetOrientation());
+            unit.m_movementInfo.stime = World::GetCurrentMSTime();
         }
 
         if (args.path.empty())
@@ -453,6 +496,13 @@ namespace Movement
                 (unit.IsLevitating() || unit.IsHovering()))
             args.flags.flying = true;
         unit.m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEFLAG_FORWARD | MOVEFLAG_SPLINE_ENABLED));
+        if (playerMovement)
+        {
+            SendPlayerMovement(unit, true);
+            args.playerMovement = false;
+            move_spline.Initialize(args);
+            return;
+        }
         move_spline.Initialize(args);
 
         WorldPacket data(SMSG_MONSTER_MOVE, 64);
@@ -471,6 +521,57 @@ namespace Movement
         data << move_spline.GetId();
         data << uint8(MonsterMoveStop);
         unit.SendMessageToAllWhoSeeMeMove(data, ObjectGuid());
+    }
+
+    void MoveSplineInit::SendPlayerMovement(Unit& unit, bool stop)
+    {
+        MovementFlags const mask = MovementFlags(MOVEFLAG_FORWARD | MOVEFLAG_BACKWARD |
+            MOVEFLAG_STRAFE_LEFT | MOVEFLAG_STRAFE_RIGHT);
+        uint32 const previous = unit.m_movementInfo.GetMovementFlags() & mask;
+        uint32 direction = 0;
+        if (!stop)
+        {
+            Vector3 const delta = unit.movespline->CurrentDestination() -
+                Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ());
+            float const relative = std::remainder(std::atan2(delta.y, delta.x) - unit.GetOrientation(), 2.f * M_PI_F);
+            // Player movement has eight directions; the checked server spline
+            // remains authoritative and sends position corrections every 100 ms.
+            unsigned const octant = unsigned(int(std::floor(relative / (M_PI_F / 4.f) + 0.5f)) + 8) % 8;
+            uint32 const directions[] = { MOVEFLAG_FORWARD, MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_LEFT,
+                MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD,
+                MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_RIGHT, MOVEFLAG_STRAFE_RIGHT,
+                MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_RIGHT };
+            direction = directions[octant];
+        }
+        unit.m_movementInfo.RemoveMovementFlag(MovementFlags(mask | MOVEFLAG_SPLINE_ENABLED));
+        unit.m_movementInfo.AddMovementFlag(MovementFlags(direction));
+        unit.m_movementInfo.ChangePosition(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(), unit.GetOrientation());
+        unit.m_movementInfo.stime = World::GetCurrentMSTime();
+        auto send = [&](Opcodes opcode)
+        {
+            WorldPacket packet(opcode, 64);
+            packet << unit.GetPackGUID();
+            packet << unit.m_movementInfo;
+            unit.SendMessageToAllWhoSeeMeMove(packet, ObjectGuid());
+        };
+        uint32 const side = MOVEFLAG_STRAFE_LEFT | MOVEFLAG_STRAFE_RIGHT;
+        uint32 const longitudinal = MOVEFLAG_FORWARD | MOVEFLAG_BACKWARD;
+        if (stop)
+        {
+            if (previous & side) send(MSG_MOVE_STOP_STRAFE);
+            send(MSG_MOVE_STOP);
+        }
+        else if (previous != direction)
+        {
+            if ((previous & side) && !(direction & side)) send(MSG_MOVE_STOP_STRAFE);
+            if ((previous & longitudinal) && !(direction & longitudinal)) send(MSG_MOVE_STOP);
+            if (direction & longitudinal)
+                send(direction & MOVEFLAG_BACKWARD ? MSG_MOVE_START_BACKWARD : MSG_MOVE_START_FORWARD);
+            if (direction & side)
+                send(direction & MOVEFLAG_STRAFE_LEFT ? MSG_MOVE_START_STRAFE_LEFT : MSG_MOVE_START_STRAFE_RIGHT);
+        }
+        else
+            send(MSG_MOVE_HEARTBEAT);
     }
 
     MoveSplineInit::MoveSplineInit(Unit& m) : unit(m), m_pathRejected(false)

@@ -12162,6 +12162,7 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
             && i_motionMaster.GetCurrentMovementGeneratorType() == FALL_MOTION_TYPE;
     }
 #endif
+    bool const playerMovement = movespline->UsesPlayerMovement();
     bool const broadcastPosition = serverBotKnockback || serverBotFall;
 #ifdef BUILD_METRICS
     metric::duration<std::chrono::microseconds> meas("unit.updatesplinemovement", {
@@ -12180,14 +12181,15 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         { return Movement::MovementSegmentClear(*this, from, to); };
         if (!Movement::AdvanceSplineWithCollision(*movespline, t_diff, clear, safe))
         {
-            // Interrupt first: Stop() must use this safe world position, not
-            // ComputePosition() on the segment beyond a newly closed door.
-            DisableSpline();
+            // AdvanceSplineWithCollision already interrupted the spline. Publish
+            // only the last safe position, including the player-movement stop.
             if (IsPlayer())
                 static_cast<Player*>(this)->SetPosition(safe.x, safe.y, safe.z, safe.orientation);
             else
                 GetMap()->CreatureRelocation(static_cast<Creature*>(this), safe.x, safe.y, safe.z, safe.orientation);
             m_movementInfo.ChangePosition(safe.x, safe.y, safe.z, safe.orientation);
+            if (!playerMovement)
+                DisableSpline();
             m_lastMoveTime = GetMap()->GetCurrentClockTime();
             Movement::MoveSplineInit stop(*this);
             stop.Stop(true);
@@ -12199,14 +12201,21 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         movespline->updateState(t_diff);
     bool arrived = movespline->Finalized();
 
-    if (arrived)
+    if (arrived && !playerMovement)
         DisableSpline();
 
     m_movesplineTimer.Update(t_diff);
-    if (m_movesplineTimer.Passed() || arrived)
+    if ((playerMovement ? movespline->PlayerMovementSyncDue() : m_movesplineTimer.Passed()) || arrived)
     {
         m_movesplineTimer.Reset(broadcastPosition ? 100 : POSITION_UPDATE_DELAY);
         UpdateSplinePosition();
+        if (playerMovement)
+        {
+            if (arrived)
+                DisableSpline();
+            else
+                Movement::MoveSplineInit::SendPlayerMovement(*this);
+        }
         if (broadcastPosition)
         {
             m_movementInfo.ChangePosition(GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation());
@@ -12312,6 +12321,11 @@ void Unit::SendFlightSplineSyncIfNeeded()
 
 void Unit::DisableSpline()
 {
+    if (movespline->UsesPlayerMovement())
+    {
+        Movement::MoveSplineInit::SendPlayerMovement(*this, true);
+        movespline->ClearPlayerMovement();
+    }
     m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEFLAG_SPLINE_ENABLED | MOVEFLAG_FORWARD));
     movespline->_Interrupt();
 }
@@ -12320,6 +12334,12 @@ void Unit::EndSpline()
 {
     m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEFLAG_SPLINE_ENABLED | MOVEFLAG_FORWARD));
     movespline->_Finalize();
+    if (movespline->UsesPlayerMovement())
+    {
+        UpdateSplinePosition();
+        Movement::MoveSplineInit::SendPlayerMovement(*this, true);
+        movespline->ClearPlayerMovement();
+    }
 }
 
 // This will create a new creature and set the current unit as the controller of that new creature

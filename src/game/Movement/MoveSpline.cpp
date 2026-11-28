@@ -41,7 +41,7 @@ namespace Movement
         if (splineflags.falling)
             computeFallElevation(c.z);
 
-        if (splineflags.done && splineflags.isFacing())
+        if ((splineflags.done || playerMovement) && splineflags.isFacing())
         {
             if (splineflags.final_angle)
                 c.orientation = facing.angle;
@@ -143,6 +143,8 @@ namespace Movement
         facing = args.facing;
         m_Id = args.splineId;
         point_Idx_offset = args.path_Idx_offset;
+        playerMovement = args.playerMovement;
+        playerMovementSyncTime = 0;
         time_passed = 0;
 
         // detect Stop command
@@ -155,7 +157,7 @@ namespace Movement
         init_spline(args);
     }
 
-    MoveSpline::MoveSpline() : m_Id(0), speed(0), time_passed(0), point_Idx(0), point_Idx_offset(0)
+    MoveSpline::MoveSpline() : m_Id(0), speed(0), time_passed(0), point_Idx(0), point_Idx_offset(0), playerMovement(false), playerMovementSyncTime(0)
     {
         splineflags.done = true;
     }

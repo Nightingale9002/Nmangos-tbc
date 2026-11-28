@@ -53,6 +53,11 @@ namespace Movement
             void SetFacing(Vector3 const& spot);
             void SetFacing(const WorldObject* target);
 
+            // Ground bot carry only: use player movement packets for visible
+            // strafe/backpedal while the server retains its checked spline.
+            void SetPlayerMovement() { args.playerMovement = true; }
+            static void SendPlayerMovement(Unit& unit, bool stop = false);
+
             /* Initializes movement by path
              * @param path - array of points, shouldn't be empty
              * @param pointId - Id of fisrt point of the path. Example: when third path point will be done it will notify that pointId + 3 done
