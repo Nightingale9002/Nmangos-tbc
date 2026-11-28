@@ -1,0 +1,419 @@
+// Extracted production decisions surrounded by deterministic interface stubs.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+#define ENABLE_PLAYERBOTS
+template<class... Types> void Debug(Types const&...) {}
+#define PFDBG_MSG(...) Debug(__VA_ARGS__)
+using uint32 = std::uint32_t;
+constexpr float INVALID_HEIGHT = -100000.f;
+constexpr int TYPEID_UNIT = 3, TYPEID_PLAYER = 4;
+constexpr uint32 CREATURE_EXTRA_FLAG_WALK_IN_WATER = 1;
+constexpr int UNIT_FIELD_FLAGS = 0, UNIT_FLAG_SWIMMING = 0x8000;
+constexpr int SMSG_SPLINE_MOVE_START_SWIM = 1, SMSG_SPLINE_MOVE_STOP_SWIM = 2;
+constexpr int CONFIG_FLOAT_CREATURE_SWIM_SURFACE_DEPTH_FACTOR = 0;
+constexpr int CONFIG_FLOAT_CREATURE_SWIM_START_DEPTH_FACTOR = 1;
+enum UnitMoveType { MOVE_WALK, MOVE_RUN, MOVE_RUN_BACK, MOVE_SWIM,
+                    MOVE_SWIM_BACK, MOVE_FLIGHT, MOVE_FLIGHT_BACK };
+@MOVEMENT_FLAGS@
+struct Vector3
+{
+    float x = 0, y = 0, z = 0;
+    Vector3() = default;
+    Vector3(float a, float b, float c) : x(a), y(b), z(c) {}
+};
+using PointsArray = std::vector<Vector3>;
+struct GridMapLiquidData { float level = 0, depth_level = 0; };
+constexpr int MAP_ALL_LIQUIDS = 0xffff;
+struct MovementInfo
+{
+    uint32 flags = 0;
+    Vector3 position;
+    bool HasMovementFlag(MovementFlags flag) const { return (flags & flag) != 0; }
+    void AddMovementFlag(MovementFlags flag) { flags |= flag; }
+    void RemoveMovementFlag(MovementFlags flag) { flags &= ~flag; }
+    uint32 GetMovementFlags() const { return flags; }
+    void ChangePosition(float x, float y, float z, float) { position = {x, y, z}; }
+    @SPEED_TYPE@
+};
+struct Surface { float water = 10, floor = 0; };
+struct Terrain
+{
+    std::function<Surface(float, float, float)> sample = [](float, float, float) { return Surface{}; };
+    float GetWaterLevel(float x, float y, float z, float* floor) const
+    {
+        auto point = sample(x, y, z);
+        if (floor) *floor = point.floor;
+        return point.water;
+    }
+    int getLiquidStatus(float x, float y, float z, int, GridMapLiquidData* liquid) const
+    {
+        auto point = sample(x, y, z);
+        liquid->level = point.water;
+        liquid->depth_level = point.floor;
+        return point.water > INVALID_HEIGHT;
+    }
+};
+struct Creature;
+struct Unit;
+struct Map
+{
+    Terrain terrain;
+    Terrain const* GetTerrain() const { return &terrain; }
+    float GetHeight(float x, float y, float z, bool) const { return terrain.sample(x, y, z).floor; }
+    void CreatureRelocation(Creature*, float, float, float, float);
+};
+struct CreatureInfo { uint32 ExtraFlags = 0; };
+struct MoveSpline
+{
+    bool finalized = true;
+    Vector3 current{0, 0, 8};
+    bool Finalized() const { return finalized; }
+};
+struct WorldPacket
+{
+    int opcode;
+    explicit WorldPacket(int op) : opcode(op) {}
+    WorldPacket& operator<<(int) { return *this; }
+};
+struct World
+{
+    float surfaceFactor = .75f, startFactor = .5f;
+    float getConfig(int key) const { return key == CONFIG_FLOAT_CREATURE_SWIM_SURFACE_DEPTH_FACTOR ? surfaceFactor : startFactor; }
+} sWorld;
+namespace Movement { class MoveSplineInit; bool IsServerDrivenMover(Unit const&); }
+struct Unit
+{
+    int type = TYPEID_UNIT;
+    bool realPlayer = false, clientControlled = false, alive = true, canSwim = true;
+    bool flying = false, levitating = false, hovering = false, inWorld = true;
+    bool transport = false, transportInfo = false, inWater = true;
+    float height = 2.f;
+    Vector3 pos{0, 0, 8};
+    Map mapStorage;
+    Map* map = &mapStorage;
+    MoveSpline splineStorage;
+    MoveSpline* movespline = &splineStorage;
+    MovementInfo m_movementInfo;
+    uint32 unitFlags = 0;
+    int packets = 0, swimPackets = 0, stopPackets = 0, syncs = 0;
+    int swimSpeedUpdates = 0, flightSpeedUpdates = 0, speedNotifications = 0;
+    int launches = 0, launchResult = 1;
+    Vector3 launchedDestination;
+    bool IsPlayer() const { return type == TYPEID_PLAYER; }
+    bool IsCreature() const { return type == TYPEID_UNIT; }
+    int GetTypeId() const { return type; }
+    bool IsClientControlled() const { return clientControlled; }
+    bool IsAlive() const { return alive; }
+    bool CanSwim() const { return canSwim; }
+    bool IsFlying() const { return flying; }
+    bool IsLevitating() const { return levitating; }
+    bool IsHovering() const { return hovering; }
+    bool IsInWorld() const { return inWorld; }
+    bool IsInWater() const { return inWater; }
+    void* GetTransport() const { return transport ? (void*)this : nullptr; }
+    void* GetTransportInfo() const { return transportInfo ? (void*)this : nullptr; }
+    Map* GetMap() const { return map; }
+    Terrain const* GetTerrain() const { return map->GetTerrain(); }
+    float GetPositionX() const { return pos.x; }
+    float GetPositionY() const { return pos.y; }
+    float GetPositionZ() const { return pos.z; }
+    float GetOrientation() const { return 0; }
+    float GetCollisionHeight() const { return height; }
+    int GetPackGUID() const { return 1; }
+    void SetFlag(int, uint32 flag) { unitFlags |= flag; }
+    void RemoveFlag(int, uint32 flag) { unitFlags &= ~flag; }
+    void SendMessageToSet(WorldPacket const& packet, bool)
+    {
+        ++packets;
+        if (packet.opcode == SMSG_SPLINE_MOVE_START_SWIM) ++swimPackets;
+        else ++stopPackets;
+    }
+    bool HasMovementFlag(MovementFlags flag) const { return m_movementInfo.HasMovementFlag(flag); }
+    void UpdateSplinePosition() { ++syncs; pos = movespline->current; }
+    void UpdateSpeed(UnitMoveType type_, bool) { if (type_ == MOVE_SWIM) ++swimSpeedUpdates; else if (type_ == MOVE_FLIGHT) ++flightSpeedUpdates; }
+    void propagateSpeedChange() { ++speedNotifications; }
+    void Relocate(float x, float y, float z, float) { pos = {x, y, z}; }
+    float GetSpeed(UnitMoveType type_) const { return type_ == MOVE_SWIM ? 4.f : type_ == MOVE_WALK ? 2.f : 7.f; }
+    float GetSwimSurfaceDepth() const;
+    float GetSwimStartDepth() const;
+    float GetSwimDepthForWaterDepth(float) const;
+    bool ShouldSwimAtCurrentPosition(float* = nullptr, float* = nullptr) const;
+    void SetSwim(bool);
+    bool SinkToSwimOriginDepth(bool);
+    void UpdateSwimState();
+};
+struct Player : Unit
+{
+    Player() { type = TYPEID_PLAYER; clientControlled = true; }
+    bool isRealPlayer() { return realPlayer; }
+    void SetPosition(float x, float y, float z, float o) { Relocate(x, y, z, o); }
+};
+struct Creature : Unit
+{
+    CreatureInfo info;
+    CreatureInfo const* GetCreatureInfo() const { return &info; }
+};
+void Map::CreatureRelocation(Creature* unit, float x, float y, float z, float o) { unit->Relocate(x, y, z, o); }
+namespace Movement
+{
+    @SERVER_MOVER@
+    @RESTORE_DEPTH@
+    class MoveSplineInit
+    {
+        Unit& unit;
+        Vector3 destination;
+    public:
+        explicit MoveSplineInit(Unit& actor) : unit(actor) {}
+        void MoveTo(float x, float y, float z) { destination = {x, y, z}; }
+        void SetWalk(bool) {}
+        int Launch() { ++unit.launches; unit.launchedDestination = destination; return unit.launchResult; }
+    };
+}
+@UNIT_METHODS@
+void Unit::UpdateSwimState()
+{
+    @UPDATE_SWIM@
+}
+struct Args
+{
+    struct Flags { bool falling = false; } flags;
+    std::vector<Vector3> path;
+    float velocity = 0.f, slowed = 0.f;
+};
+void RewriteWater(Unit& unit, Args& args, void* transport = nullptr, void* transportInfo = nullptr, bool pathEmpty = false)
+{
+    @WATER_BLOCK@
+}
+void SelectVelocity(Unit& unit, Args& args, uint32 moveFlags)
+{
+    @VELOCITY_BLOCK@
+}
+struct MovementAction
+{
+    Player* bot;
+    explicit MovementAction(Player* player) : bot(player) {}
+    void UpdateMovementState();
+};
+@ACTION_METHOD@
+static int checks = 0;
+void Check(bool condition, std::string const& message)
+{
+    ++checks;
+    if (!condition) { std::cerr << "FAIL " << message << '\n'; std::exit(1); }
+}
+bool Near(float lhs, float rhs) { return std::fabs(lhs - rhs) < .001f; }
+template<class Actor> void SwimLifecycle(std::string const& name)
+{
+    Actor unit;
+    Check(unit.ShouldSwimAtCurrentPosition(), name + " deep water starts swim");
+    unit.UpdateSwimState();
+    Check(unit.HasMovementFlag(MOVEFLAG_SWIMMING), name + " update enters swim");
+    Check(unit.swimPackets == 1, name + " one start packet");
+    Check(unit.speedNotifications == 1, name + " swim transition notifies movement generator");
+    unit.UpdateSwimState();
+    Check(unit.swimPackets == 1, name + " unchanged state sends no packet");
+    Check(unit.speedNotifications == 1, name + " unchanged state does not notify movement generator");
+    unit.mapStorage.terrain.sample = [](float, float, float) { return Surface{10, 8.5f}; };
+    Check(unit.ShouldSwimAtCurrentPosition(), name + " shallow hysteresis retains swim");
+    unit.UpdateSwimState();
+    Check(unit.HasMovementFlag(MOVEFLAG_SWIMMING), name + " shallow update retains swim");
+    unit.mapStorage.terrain.sample = [](float, float, float) { return Surface{10, 9.5f}; };
+    unit.UpdateSwimState();
+    Check(!unit.HasMovementFlag(MOVEFLAG_SWIMMING) && unit.stopPackets == 1, name + " shoreline stops swim");
+    Check(unit.speedNotifications == 2, name + " shoreline transition notifies movement generator");
+    unit.mapStorage.terrain.sample = [](float, float, float) { return Surface{INVALID_HEIGHT, 0}; };
+    Check(!unit.ShouldSwimAtCurrentPosition(), name + " dry ground is not swimming");
+    unit.SetSwim(true);
+    unit.UpdateSwimState();
+    Check(!unit.HasMovementFlag(MOVEFLAG_SWIMMING), name + " leaving water clears swim");
+    unit.alive = false;
+    unit.SetSwim(true);
+    int const packets = unit.packets;
+    unit.UpdateSwimState();
+    Check(unit.HasMovementFlag(MOVEFLAG_SWIMMING) && unit.packets == packets, name + " corpse state is left alone");
+}
+template<class Actor> void WaterPath(std::string const& name)
+{
+    Actor unit;
+    Args args;
+    args.path = {{0, 0, 8}, {3, 0, 10}, {5, 0, 4}, {10, 0, 12.5f}};
+    RewriteWater(unit, args);
+    Check(Near(args.path[0].z, 8), name + " real path start retained");
+    Check(Near(args.path[1].z, 8.5f), name + " surface point submerged to model depth");
+    Check(Near(args.path[2].z, 4), name + " deliberate dive depth retained");
+    Check(Near(args.path[3].z, 12.5f), name + " bridge point retained");
+    Check(unit.HasMovementFlag(MOVEFLAG_SWIMMING), name + " path enters swimming");
+    SelectVelocity(unit, args, unit.m_movementInfo.flags | MOVEFLAG_WALK_MODE);
+    Check(Near(args.velocity, 4), name + " swimming spline uses swimming speed");
+    args.velocity = 12;
+    SelectVelocity(unit, args, MOVEFLAG_SWIMMING);
+    Check(Near(args.velocity, 12), name + " explicit script speed retained");
+    args.velocity = 0;
+    args.slowed = .75f;
+    SelectVelocity(unit, args, MOVEFLAG_SWIMMING);
+    Check(Near(args.velocity, 3), name + " swim slow applied");
+    unit.mapStorage.terrain.sample = [](float, float, float) { return Surface{10, 9.8f}; };
+    args.path = {{0, 0, 9.8f}, {1, 0, 9.8f}};
+    RewriteWater(unit, args);
+    Check(Near(args.path[1].z, 10), name + " extremely shallow water stays below surface");
+}
+template<class Actor> void RequestedDepth(std::string const& name)
+{
+    Actor unit;
+    Args surface;
+    surface.path = {{0, 0, 0}, {5, 0, 0}, {10, 0, 0}}; // navmesh seabed
+    Movement::RestoreSwimPathDepth(unit, surface.path, {10, 0, 10});
+    Check(Near(surface.path[0].z, 0), name + " depth restoration leaves start for Launch to replace");
+    Check(Near(surface.path[1].z, 9) && Near(surface.path[2].z, 10), name + " surface request restored from seabed");
+    Movement::RestoreSwimPathDepth(unit, surface.path, {10, 0, 10});
+    Check(Near(surface.path[1].z, 9) && Near(surface.path[2].z, 10), name + " repeated surface restoration does not drift");
+    surface.path[0] = unit.pos; // actual Launch start replacement
+    RewriteWater(unit, surface);
+    Check(Near(surface.path[2].z, 8.5f), name + " surface request uses legal swim origin instead of seabed");
+    Args dive;
+    dive.path = {{0, 0, 0}, {5, 0, 0}, {10, 0, 0}};
+    Movement::RestoreSwimPathDepth(unit, dive.path, {10, 0, 4});
+    Check(Near(dive.path[1].z, 6) && Near(dive.path[2].z, 4), name + " explicit dive preserved through navigation");
+    Movement::RestoreSwimPathDepth(unit, dive.path, {10, 0, 4});
+    Check(Near(dive.path[1].z, 6) && Near(dive.path[2].z, 4), name + " repeated dive restoration does not drift");
+    dive.path[0] = unit.pos;
+    RewriteWater(unit, dive);
+    Check(Near(dive.path[2].z, 4), name + " explicit dive survives Launch bounds");
+    PointsArray incomplete = {{0, 0, 0}, {5, 0, 0}};
+    Movement::RestoreSwimPathDepth(unit, incomplete, {100, 0, 4});
+    Check(Near(incomplete.back().x, 5), name + " incomplete path endpoint not extended");
+    unit.mapStorage.terrain.sample = [](float x, float, float) {
+        return x >= 8 ? Surface{INVALID_HEIGHT, 11} : Surface{};
+    };
+    PointsArray shore = {{0, 0, 0}, {5, 0, 0}, {10, 0, 11}};
+    Movement::RestoreSwimPathDepth(unit, shore, {10, 0, 11});
+    Check(Near(shore.back().z, 11), name + " dry shoreline destination retained");
+    Check(Near(shore[1].z, 9), name + " land request swims toward surface");
+    unit.mapStorage.terrain.sample = [](float, float, float) { return Surface{}; };
+    PointsArray bridge = {{0, 0, 0}, {5, 0, 12.5f}, {10, 0, 0}};
+    Movement::RestoreSwimPathDepth(unit, bridge, {10, 0, 10});
+    Check(Near(bridge[1].z, 12.5f), name + " bridge point not pulled into liquid below");
+    unit.transport = true;
+    PointsArray local = {{0, 0, 0}, {10, 0, 0}};
+    Movement::RestoreSwimPathDepth(unit, local, {10, 0, 10});
+    Check(Near(local.back().z, 0), name + " transport local route untouched");
+}
+template<class Actor> void SinkGuard(std::string const& name)
+{
+    Actor unit;
+    unit.pos.z = 9.5f;
+    unit.movespline->finalized = false;
+    Check(!unit.SinkToSwimOriginDepth(true) && unit.launches == 0, name + " sink cannot replace active route");
+    unit.movespline->finalized = true;
+    Check(unit.SinkToSwimOriginDepth(true) && unit.launches == 1, name + " stationary shallow origin can sink");
+    Check(Near(unit.launchedDestination.z, 8.5f), name + " sink uses adaptive depth");
+    unit.inWorld = false;
+    Check(unit.SinkToSwimOriginDepth(false) && Near(unit.pos.z, 8.5f), name + " create-time origin sinks");
+}
+template<class Actor> void FutureWater(std::string const& name)
+{
+    Actor unit;
+    unit.pos = {0, 0, 12};
+    unit.mapStorage.terrain.sample = [](float x, float, float) {
+        return x < 2 ? Surface{INVALID_HEIGHT, 12} : Surface{};
+    };
+    Args args;
+    args.path = {unit.pos, {5, 0, 10}, {10, 0, 10}};
+    RewriteWater(unit, args);
+    Check(Near(args.path[1].z, 8.5f), name + " future lake points receive water height bounds");
+    Check(!unit.HasMovementFlag(MOVEFLAG_SWIMMING), name + " future lake does not start swim on shore");
+    SelectVelocity(unit, args, unit.m_movementInfo.flags);
+    Check(Near(args.velocity, 7), name + " shore start retains run speed");
+    unit.pos = {5, 0, 8.5f};
+    unit.movespline->finalized = false;
+    unit.UpdateSwimState();
+    Check(unit.HasMovementFlag(MOVEFLAG_SWIMMING) && unit.speedNotifications == 1,
+          name + " actual lake entry changes speed type and notifies active generator");
+    Check(unit.launches == 0, name + " lake entry cannot replace active route with sink");
+    args.velocity = 0;
+    SelectVelocity(unit, args, unit.m_movementInfo.flags);
+    Check(Near(args.velocity, 4), name + " relaunched water movement uses swim speed");
+    Args facing;
+    facing.path = {unit.pos, {10, 0, 10}};
+    RewriteWater(unit, facing, nullptr, nullptr, true);
+    Check(Near(facing.path[1].z, 10), name + " facing-only request does not rewrite water depth");
+}
+int main()
+{
+    SwimLifecycle<Creature>("NPC");
+    SwimLifecycle<Player>("bot");
+    WaterPath<Creature>("NPC");
+    WaterPath<Player>("bot");
+    RequestedDepth<Creature>("NPC");
+    RequestedDepth<Player>("bot");
+    SinkGuard<Creature>("NPC");
+    SinkGuard<Player>("bot");
+    FutureWater<Creature>("NPC");
+    FutureWater<Player>("bot");
+    Creature npc;
+    npc.SetSwim(true);
+    Check((npc.unitFlags & UNIT_FLAG_SWIMMING) != 0, "NPC carries creature swim field");
+    Player bot;
+    bot.SetSwim(true);
+    Check(bot.unitFlags == 0, "bot has no creature-only swim field");
+    bot.SetSwim(true);
+    Check(bot.speedNotifications == 1, "repeating SetSwim(true) notifies only once");
+    bot.SetSwim(false);
+    bot.SetSwim(false);
+    Check(bot.speedNotifications == 2, "repeating SetSwim(false) notifies only once");
+    Player real;
+    real.realPlayer = true;
+    real.SetSwim(true);
+    real.UpdateSwimState();
+    Check(!real.ShouldSwimAtCurrentPosition() && real.packets == 0 && real.m_movementInfo.flags == 0,
+          "real client state not acquired by server");
+    real.m_movementInfo.AddMovementFlag(MOVEFLAG_SWIMMING);
+    real.UpdateSwimState();
+    real.SetSwim(false);
+    Check(real.HasMovementFlag(MOVEFLAG_SWIMMING) && real.packets == 0, "real client's existing swim flag retained");
+    Args args;
+    args.path = {{0, 0, 10}, {5, 0, 4}};
+    RewriteWater(real, args);
+    Check(Near(args.path[0].z, 10), "real client's water path untouched");
+    npc.info.ExtraFlags = CREATURE_EXTRA_FLAG_WALK_IN_WATER;
+    Check(!npc.ShouldSwimAtCurrentPosition(), "seabed walking creature excluded");
+    npc.m_movementInfo.flags = 0;
+    args.path = {{0, 0, 4}, {1, 0, 4}};
+    RewriteWater(npc, args);
+    Check(Near(args.path[1].z, .5f) && !npc.HasMovementFlag(MOVEFLAG_SWIMMING), "seabed walker stays on bottom");
+    for (int mode = 0; mode < 5; ++mode)
+    {
+        Player special;
+        special.flying = mode == 0;
+        special.levitating = mode == 1;
+        special.hovering = mode == 2;
+        special.transport = mode == 3;
+        if (mode == 4) special.m_movementInfo.AddMovementFlag(MOVEFLAG_WATERWALKING);
+        Check(!special.ShouldSwimAtCurrentPosition(), "special locomotion does not acquire swim state");
+    }
+    Player moving;
+    moving.pos.z = 12;
+    moving.movespline->finalized = false;
+    moving.movespline->current.z = 8;
+    MovementAction action(&moving);
+    action.UpdateMovementState();
+    Check(moving.syncs == 1 && moving.HasMovementFlag(MOVEFLAG_SWIMMING), "bot action observes current spline position");
+    Check(moving.swimSpeedUpdates == 1, "bot swim speed updated on transition");
+    action.UpdateMovementState();
+    Check(moving.swimSpeedUpdates == 1 && moving.swimPackets == 1, "repeated bot action has no redundant swim update");
+    moving.movespline->current.z = 11;
+    action.UpdateMovementState();
+    Check(moving.swimSpeedUpdates == 2 && !moving.HasMovementFlag(MOVEFLAG_SWIMMING), "bot exit updates speed once");
+    moving.flying = true;
+    action.UpdateMovementState();
+    Check(moving.flightSpeedUpdates == 1, "existing flight speed branch retained");
+    MovementAction realAction(&real);
+    realAction.UpdateMovementState();
+    Check(real.syncs == 0 && real.swimSpeedUpdates == 0, "real player action leaves swim and spline state alone");
+    std::cout << "PASS server swimming fixture: " << checks << " assertions\n";
+}

@@ -19,6 +19,7 @@
 #include "MoveSplineInit.h"
 #include "MoveSpline.h"
 #include "BotGroundMovement.h"
+#include "MovementCollision.h"
 #include "packet_builder.h"
 #include "Entities/Unit.h"
 #include "Entities/Creature.h"
@@ -41,6 +42,8 @@ namespace Movement
         {
             PathFinder path(&unit);
             bool const calculated = path.calculate(dest.x, dest.y, dest.z, forceDestination);
+            if (calculated && !(path.getPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH | PATHFIND_SHORT)))
+                RestoreSwimPathDepth(unit, path.getPath(), dest);
             MovebyPath(path.getPath());
             // A failed PathFinder still carries a two-point shortcut. Ground
             // bots must not execute that shortcut as a valid route through air.
@@ -73,6 +76,8 @@ namespace Movement
             return 0;
         if (m_pathRejected)
         {
+            if (!unit.movespline->Finalized())
+                unit.UpdateSplinePosition();
             Stop(true);
             return 0;
         }
@@ -138,10 +143,12 @@ namespace Movement
         // z=-92.4), and re-writing land path points to groundZ+0.5 dragged
         // creatures straight through the floor into the basement. The
         // navmesh decides walkability; land units keep their path z.
-        if (unit.GetTypeId() == TYPEID_UNIT)
+        if (!pathEmpty && Movement::IsServerDrivenMover(unit) && !transport && !transportInfo &&
+            !unit.IsFlying() && !unit.IsLevitating() && !unit.IsHovering() && !args.flags.falling &&
+            !unit.m_movementInfo.HasMovementFlag(MOVEFLAG_WATERWALKING))
         {
-            CreatureInfo const* cinfo = static_cast<Creature const&>(unit).GetCreatureInfo();
-            bool const walkInWater = (cinfo->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER) != 0;
+            bool const walkInWater = unit.GetTypeId() == TYPEID_UNIT &&
+                (static_cast<Creature const&>(unit).GetCreatureInfo()->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER) != 0;
             bool const canSwim = unit.CanSwim();
             // [WATER-POINT] Water handling is now per path-point, not gated on the
             // unit being inside water at Launch time. A patrol that STARTS on shore
@@ -166,8 +173,9 @@ namespace Movement
                 bool sawUnderwater = false;
                 Map const* map = unit.GetMap();
                 auto terrain = map->GetTerrain();
-                for (auto& p : args.path)
+                for (size_t pointIndex = 1; pointIndex < args.path.size(); ++pointIndex)
                 {
+                    auto& p = args.path[pointIndex];
                     float const origZ = p.z;
                     float groundZ = map->GetHeight(p.x, p.y, p.z, true);
                     if (groundZ <= INVALID_HEIGHT)
@@ -222,15 +230,14 @@ namespace Movement
                 }
 
                 // [SWIM-FLAG] A swim-capable creature whose path enters a water body
-                // must enter the SWIMMING state now, so the spline carries the swim
-                // movement flag and the client plays the swim animation. The z
-                // correction alone leaves it "walking through water". Unit::Update
-                // clears the flag when the unit surfaces (z > surface + 0.5).
-                if (sawUnderwater && canSwim && !walkInWater && unit.IsAlive() &&
+                // Enter SWIMMING only when the mover is actually in deep water.
+                // Future water points must not give the land part swim speed;
+                // Unit::Update switches state and re-paths at the shoreline.
+                if (sawUnderwater && canSwim && !walkInWater && unit.IsAlive() && unit.ShouldSwimAtCurrentPosition() &&
                     !unit.m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING))
                 {
                     unit.SetSwim(true);
-                    PFDBG_MSG(&unit, "MoveSplineInit set-swim: path enters water -> SWIMMING");
+                    PFDBG_MSG(&unit, "MoveSplineInit set-swim: current position in water -> SWIMMING");
                 }
             }
         }
@@ -332,9 +339,9 @@ namespace Movement
 
         moveFlags |= (MOVEFLAG_SPLINE_ENABLED | MOVEFLAG_FORWARD);
 
-        if (args.velocity == 0.f) // ignore swim speed and flight speed because its not used in generic scripting - always possible to override
+        if (args.velocity == 0.f) // Explicit scripted velocities still take precedence.
         {
-            args.velocity = unit.GetSpeed(MovementInfo::GetSpeedType(MovementFlags(moveFlags & ~(MOVEFLAG_FLYING | MOVEFLAG_SWIMMING))));
+            args.velocity = unit.GetSpeed(MovementInfo::GetSpeedType(MovementFlags(moveFlags & ~MOVEFLAG_FLYING)));
             if (args.slowed != 0.f) // when set always > 0.5
                 args.velocity *= args.slowed;
         }
@@ -353,6 +360,21 @@ namespace Movement
         {
             sLog.outCustomLog("Invalid movement during root. Entry: %u IsImmobilized %s, moveflags %u", unit.GetEntry(), unit.IsImmobilizedState() ? "true" : "false", moveFlags);
             sLog.traceLog();
+            return 0;
+        }
+
+        // Validate the exact linear route that will be sent, after replacing
+        // its start and adjusting water heights. Both MoveTo and MovebyPath
+        // come through here; PathFinder success alone is not a wall test.
+        if (!pathEmpty && !args.flags.isSmooth() && !args.flags.falling && ChecksMovementCollision(unit) &&
+            (!MovementPathClear(unit, args.path) ||
+             (args.flags.cyclic && !MovementSegmentClear(unit, args.path.back(), args.path[args.flags.enter_cycle ? 1 : 0])) ||
+             !BotCombatGroundPathReachable(unit, args.path)))
+        {
+            PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: collision or pursuer cannot reach route, pathPoints=%zu", args.path.size());
+            if (!move_spline.Finalized())
+                unit.UpdateSplinePosition();
+            Stop(true);
             return 0;
         }
 

@@ -47,6 +47,7 @@
 #include "MotionGenerators/MovementGenerator.h"
 #include "Movement/MoveSplineInit.h"
 #include "Movement/BotGroundMovement.h"
+#include "Movement/MovementCollision.h"
 #include "Movement/BotKnockbackCollision.h"
 #include "vmap/CapsuleSweep.h"
 #include "Movement/MoveSpline.h"
@@ -538,8 +539,9 @@ void Unit::Update(const uint32 diff)
     // 下面的 `else if (swimming) SetSwim(false)` 上，把尸体/刚死的怪的游泳字段清掉并广播 STOP_SWIM，
     // 而复活后移动标志本来就是"已游泳"，`SetSwim(true)`（只在状态变化时发包）便永远不再触发，
     // 客户端因此收不到 START_SWIM，只能一直播走路（抓包证据：字段被设了 0x8000 却没有任何 START_SWIM）。
-    if (IsAlive() && GetTypeId() == TYPEID_UNIT && CanSwim() &&
-        !(static_cast<Creature const*>(this)->GetCreatureInfo()->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER))
+    if (IsAlive() && Movement::IsServerDrivenMover(*this) && CanSwim() &&
+        (GetTypeId() != TYPEID_UNIT ||
+         !(static_cast<Creature const*>(this)->GetCreatureInfo()->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER)))
     {
         bool const swimming = m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING);
         bool const wantSwim = ShouldSwimAtCurrentPosition();
@@ -549,7 +551,8 @@ void Unit::Update(const uint32 diff)
             if (!swimming)
             {
                 // 进入游泳时先把原点沉到客户端会播游泳的深度，否则它会继续"走在水面"直到自己沉下去
-                SinkToSwimOriginDepth(true);
+                if (movespline->Finalized())
+                    SinkToSwimOriginDepth(true);
                 SetSwim(true);
             }
             else if (movespline->Finalized())
@@ -12169,7 +12172,31 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         { "instance_id", std::to_string(GetInstanceId()) }
     }, 1000);
 #endif
-    movespline->updateState(t_diff);
+    if (!movespline->IsFalling() && movespline->_Spline().mode() == Movement::SplineBase::ModeLinear &&
+        Movement::ChecksMovementCollision(*this))
+    {
+        Movement::Location safe;
+        auto clear = [this](G3D::Vector3 const& from, G3D::Vector3 const& to)
+        { return Movement::MovementSegmentClear(*this, from, to); };
+        if (!Movement::AdvanceSplineWithCollision(*movespline, t_diff, clear, safe))
+        {
+            // Interrupt first: Stop() must use this safe world position, not
+            // ComputePosition() on the segment beyond a newly closed door.
+            DisableSpline();
+            if (IsPlayer())
+                static_cast<Player*>(this)->SetPosition(safe.x, safe.y, safe.z, safe.orientation);
+            else
+                GetMap()->CreatureRelocation(static_cast<Creature*>(this), safe.x, safe.y, safe.z, safe.orientation);
+            m_movementInfo.ChangePosition(safe.x, safe.y, safe.z, safe.orientation);
+            m_lastMoveTime = GetMap()->GetCurrentClockTime();
+            Movement::MoveSplineInit stop(*this);
+            stop.Stop(true);
+            m_movesplineTimer.Reset(POSITION_UPDATE_DELAY);
+            return;
+        }
+    }
+    else
+        movespline->updateState(t_diff);
     bool arrived = movespline->Finalized();
 
     if (arrived)
@@ -13213,13 +13240,17 @@ bool Unit::ShouldSwimAtCurrentPosition(float* outWaterLevel, float* outGround) c
     if (!IsAlive())
         return false;
 
-    if (GetTypeId() != TYPEID_UNIT || !CanSwim() || !GetMap())
+    if (!Movement::IsServerDrivenMover(*this) || !CanSwim() || !GetMap() ||
+        GetTransport() || GetTransportInfo() || IsFlying() || IsLevitating() || IsHovering() ||
+        m_movementInfo.HasMovementFlag(MOVEFLAG_WATERWALKING))
         return false;
 
-    Creature const* creature = static_cast<Creature const*>(this);
-    CreatureInfo const* cinfo = creature->GetCreatureInfo();
-    if (!cinfo || (cinfo->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER))
-        return false;
+    if (GetTypeId() == TYPEID_UNIT)
+    {
+        CreatureInfo const* cinfo = static_cast<Creature const*>(this)->GetCreatureInfo();
+        if (!cinfo || (cinfo->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER))
+            return false;
+    }
 
     float liquidBottom = INVALID_HEIGHT;
     float const waterLevel = GetMap()->GetTerrain()->GetWaterLevel(GetPositionX(), GetPositionY(),
@@ -13282,7 +13313,7 @@ float Unit::GetSwimDepthForWaterDepth(float waterDepth) const
 // 位置的认知里，还是走路）；建 create 之前调用时用 false，位置直接写进 create 块。
 bool Unit::SinkToSwimOriginDepth(bool sendMove)
 {
-    if (GetTypeId() != TYPEID_UNIT || IsClientControlled())
+    if (!Movement::IsServerDrivenMover(*this) || !movespline->Finalized())
         return false;
 
     float waterLevel = INVALID_HEIGHT;
@@ -13308,13 +13339,15 @@ bool Unit::SinkToSwimOriginDepth(bool sendMove)
         Movement::MoveSplineInit init(*this);
         init.MoveTo(x, y, targetZ);
         init.SetWalk(true);
-        init.Launch();
-        return true;
+        return init.Launch() != 0;
     }
 
     if (IsInWorld() && GetMap())
     {
-        GetMap()->CreatureRelocation(static_cast<Creature*>(this), x, y, targetZ, o);
+        if (IsPlayer())
+            static_cast<Player*>(this)->SetPosition(x, y, targetZ, o);
+        else
+            GetMap()->CreatureRelocation(static_cast<Creature*>(this), x, y, targetZ, o);
         m_movementInfo.ChangePosition(x, y, targetZ, o);
     }
     else
@@ -13842,9 +13875,10 @@ void Unit::SetLevitate(bool enable)
 
 void Unit::SetSwim(bool enable)
 {
-    if (IsClientControlled())
+    if (!Movement::IsServerDrivenMover(*this))
         return;
 
+    bool const changed = m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING) != enable;
     if (enable)
         m_movementInfo.AddMovementFlag(MOVEFLAG_SWIMMING);
     else
@@ -13862,6 +13896,12 @@ void Unit::SetSwim(bool enable)
         else
             RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SWIMMING);
     }
+
+    // Changing speed type need not change its numeric rate (often both are
+    // 1.0). Notify the active generator so a running spline adopts swim/run
+    // speed when it crosses a shoreline.
+    if (changed)
+        propagateSpeedChange();
 
     if (!IsInWorld()) // is sent on add to map
         return;

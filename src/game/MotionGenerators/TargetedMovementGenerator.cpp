@@ -26,6 +26,7 @@
 #include "Entities/Player.h"
 #include "World/World.h"
 #include "Movement/MoveSpline.h"
+#include "Movement/MovementCollision.h"
 #include "Maps/GridMap.h"
 #include "Maps/MapManager.h"
 #include "Grids/GridNotifiers.h"
@@ -312,10 +313,10 @@ void ChaseMovementGenerator::HandleTargetedMovement(Unit& owner, const uint32& t
     {
         targetMoved = this->RequiresNewPosition(owner, dest); // uses transport coordinates
 
-        // Re-path when the creature enters/leaves water so the chase spline
+        // Re-path when the server mover enters/leaves water so the chase spline
         // matches the new movement mode (otherwise it keeps walking the old
         // land path into the water and can get stuck / evade).
-        if (owner.GetTypeId() == TYPEID_UNIT)
+        if (Movement::IsServerDrivenMover(owner))
         {
             bool const swimNow = owner.m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING);
             if (swimNow != m_lastSwimState)
@@ -882,6 +883,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     }
 
     auto& path = this->i_path->getPath();
+    Movement::RestoreSwimPathDepth(owner, path, G3D::Vector3(x, y, z));
     if (path.size() < 2)
     {
         m_reachable = false;
@@ -932,7 +934,12 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
         init.SetCombatSlowed(1.f - ((30.f - std::min(owner.GetHealthPercent(), 30.f)) * 1.67) / 100);
     if (target)
         init.SetFacing(i_target.getTarget());
-    init.Launch();
+    if (!init.Launch())
+    {
+        _clearUnitStateMove(owner);
+        m_reachable = false;
+        return false;
+    }
 
     this->i_target->GetPosition(i_lastTargetPos.x, i_lastTargetPos.y, i_lastTargetPos.z, owner.GetTransport());
 
@@ -1308,6 +1315,8 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
         }
     }
 
+    Movement::RestoreSwimPathDepth(owner, path, G3D::Vector3(x, y, z));
+
     if ((i_path->getPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT)) ||
         (owner.GetTypeId() == TYPEID_UNIT && !owner.IsFlying() && !owner.IsInWater() &&
          (i_path->getPathType() & PATHFIND_NOT_USING_PATH)))
@@ -1341,7 +1350,7 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
                 continue;
 
             if (i != 1)
-                path.resize(i + 1);
+                path.resize(i);
             else if (!IsUnstuckAllowed(owner))
                 return false;
             else
@@ -1365,6 +1374,13 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
         // Follow's owner is Unit-typed; never down-cast to Creature without a
         // check (a Player owner would be UB). Creatures/pets relocate normally;
         // anything else falls back to a plain relocate (no teleport-snap).
+        if (Movement::ChecksMovementCollision(owner))
+        {
+            Movement::PointsArray const relocation = {
+                G3D::Vector3(owner.GetPositionX(), owner.GetPositionY(), owner.GetPositionZ()), G3D::Vector3(x, y, z)};
+            if (!Movement::MovementPathClear(owner, relocation) || !Movement::BotCombatGroundPathReachable(owner, relocation))
+                return false;
+        }
         if (owner.GetTypeId() == TYPEID_UNIT)
         {
             owner.GetMap()->CreatureRelocation(static_cast<Creature*>(&owner), x, y, z, o);
@@ -1410,7 +1426,11 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
     init.SetVelocity(GetSpeed(owner));
     if (!i_target->IsMoving())
         init.SetFacing(i_target->GetOrientation());
-    init.Launch();
+    if (!init.Launch())
+    {
+        _clearUnitStateMove(owner);
+        return false;
+    }
 
     return true;
 }
@@ -1603,8 +1623,8 @@ void FollowMovementGenerator::HandleTargetedMovement(Unit& owner, const uint32& 
         }
     }
 
-    // Re-path when the pet enters/leaves water (same reasoning as Chase).
-    if (owner.GetTypeId() == TYPEID_UNIT)
+    // Re-path when the server mover enters/leaves water (same as Chase).
+    if (Movement::IsServerDrivenMover(owner))
     {
         bool const swimNow = owner.m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING);
         if (swimNow != m_lastSwimState)

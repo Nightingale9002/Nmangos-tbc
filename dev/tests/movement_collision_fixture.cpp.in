@@ -1,0 +1,476 @@
+// Only actor state, ray/path responses and observation capture are stubbed.
+// MovementCollision.h owns every decision; the real MoveSpline engine advances.
+#pragma once
+#include "Common.h"
+#include "Movement/MoveSpline.h"
+#include "Maps/GridMapDefines.h"
+#include <functional>
+#include <iostream>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <utility>
+
+@ENUMS@
+
+using Movement::Vector3;
+using Movement::PointsArray;
+
+struct Unit;
+struct ThreatManager
+{
+    Unit* owner=nullptr;
+    Unit* getOwner() const { return owner; }
+};
+struct HostileReference
+{
+    ThreatManager* source=nullptr;
+    HostileReference* following=nullptr;
+    bool online=true;
+    ThreatManager* getSource() const { return source; }
+    HostileReference* next() const { return following; }
+    bool isOnline() const { return online; }
+};
+struct HostileRefManager
+{
+    HostileReference* first=nullptr;
+    HostileReference* getFirst() { return first; }
+};
+struct Ray
+{
+    Vector3 from, to;
+    bool ignoreM2;
+};
+struct Map
+{
+    mutable std::vector<Ray> rays;
+    std::function<bool(Ray const&)> observation;
+    bool IsInLineOfSight(float x1, float y1, float z1, float x2, float y2, float z2, bool ignoreM2) const
+    {
+        Ray ray{{x1,y1,z1},{x2,y2,z2},ignoreM2};
+        rays.push_back(ray);
+        return !observation || observation(ray);
+    }
+};
+struct MotionMaster
+{
+    bool isEmpty = true;
+    MovementGeneratorType type = IDLE_MOTION_TYPE;
+    bool empty() const { return isEmpty; }
+    MovementGeneratorType GetCurrentMovementGeneratorType() const { return type; }
+};
+struct MovementInfo
+{
+    uint32 flags = MOVEFLAG_NONE;
+    bool HasMovementFlag(MovementFlags mask) const { return (flags & mask) != 0; }
+};
+struct Terrain
+{
+    GridMapLiquidStatus getLiquidStatus(float, float, float, uint8, GridMapLiquidData*) const
+    { throw std::runtime_error("swim-depth terrain is outside this collision fixture's scope"); }
+};
+struct Unit
+{
+    bool inWorld=true, alive=true, player=false, clientControlled=false, flying=false;
+    bool levitating=false, hovering=false, inWater=false, transport=false, transportInfo=false;
+    bool combat=false, walk=true, swim=false, hostile=true;
+    float height=2.f, reach=1.f;
+    Vector3 position{};
+    Map* map=nullptr;
+    Unit* victim=nullptr;
+    std::vector<Unit const*> attackers;
+    HostileRefManager hostileRefs;
+    MotionMaster motion;
+    Terrain terrain;
+    MovementInfo m_movementInfo;
+    Movement::MoveSpline ownedSpline;
+    Movement::MoveSpline* movespline = &ownedSpline;
+    bool IsInWorld() const { return inWorld; }
+    bool IsAlive() const { return alive; }
+    bool IsPlayer() const { return player; }
+    bool IsCreature() const { return !player; }
+    bool IsClientControlled() const { return clientControlled; }
+    bool IsFlying() const { return flying; }
+    bool IsLevitating() const { return levitating; }
+    bool IsHovering() const { return hovering; }
+    bool IsInWater() const { return inWater; }
+    bool IsInCombat() const { return combat; }
+    bool CanWalk() const { return walk; }
+    bool CanSwim() const { return swim; }
+    bool IsHostileTo(Unit const*) const { return hostile; }
+    bool IsEnemy(Unit const*) const { return hostile; }
+    void const* GetTransport() const { return transport ? this : nullptr; }
+    void const* GetTransportInfo() const { return transportInfo ? this : nullptr; }
+    MotionMaster const* GetMotionMaster() const { return &motion; }
+    Map* GetMap() const { return map; }
+    Terrain const* GetTerrain() const { return &terrain; }
+    float GetCollisionHeight() const { return height; }
+    float GetCombinedCombatReach(Unit const*, bool) const { return reach; }
+    float GetPositionX() const { return position.x; }
+    float GetPositionY() const { return position.y; }
+    float GetPositionZ() const { return position.z; }
+    Unit const* GetVictim() const { return victim; }
+    std::vector<Unit const*> const& getAttackers() const { return attackers; }
+    HostileRefManager const& getHostileRefManager() const { return hostileRefs; }
+    std::string GetGuidStr() const { return "fixture-unit"; }
+};
+struct Player : Unit
+{
+    bool real=false;
+    Player() { player=true; swim=true; }
+    bool isRealPlayer() { return real; }
+};
+struct CreatureInfo { uint32 ExtraFlags=0; };
+struct Creature : Unit
+{
+    CreatureInfo info;
+    CreatureInfo const* GetCreatureInfo() const { return &info; }
+};
+struct PathReply
+{
+    bool calculated=true;
+    PathType type=PATHFIND_NORMAL;
+    PointsArray route;
+    Vector3 requestedEnd{};
+};
+struct PathCall { Unit const* owner; Vector3 start, destination; };
+class PathFinder
+{
+    Unit const* owner;
+    PathReply reply;
+public:
+    static inline std::vector<Unit const*> owners;
+    static inline std::vector<PathCall> calls;
+    static inline std::function<PathReply(Unit const*,Vector3 const&,Vector3 const&)> observation;
+    explicit PathFinder(Unit const* source) : owner(source) { owners.push_back(source); }
+    bool calculate(Vector3 const& start, Vector3 const& destination)
+    {
+        calls.push_back({owner,start,destination});
+        reply = observation ? observation(owner,start,destination) : PathReply{true,PATHFIND_NORMAL,{start,destination},destination};
+        return reply.calculated;
+    }
+    PointsArray const& getPath() const { return reply.route; }
+    PathType getPathType() const { return reply.type; }
+    Vector3 getActualEndPosition() const { return reply.requestedEnd; }
+    static void Reset() { owners.clear(); calls.clear(); observation={}; }
+};
+// @END_OBSERVATION_API@
+
+#include "@HEADER@"
+#include "Movement/MoveSplineInitArgs.h"
+
+// Falling is explicitly excluded by the production movement collision policy.
+// Fail if a tested linear spline unexpectedly enters that unrelated subsystem.
+namespace Movement
+{
+    float computeFallTime(float, bool) { throw std::runtime_error("unexpected falling-time calculation"); }
+    float computeFallElevation(float) { throw std::runtime_error("unexpected falling elevation"); }
+    float computeFallElevation(float, bool, float) { throw std::runtime_error("unexpected falling elevation"); }
+}
+
+static unsigned checks=0, cases=0;
+static void Check(bool value, char const* message)
+{
+    if (!value) throw std::runtime_error(message);
+    ++checks;
+}
+static bool Near(float a, float b) { return std::fabs(a-b)<.002f; }
+static bool Near(Vector3 const& a, Vector3 const& b) { return (a-b).squaredLength()<.00001f; }
+static bool Axis(Ray const& ray) { return Near(ray.from.x,ray.to.x) || Near(ray.from.y,ray.to.y); }
+static void Init(Movement::MoveSpline& spline, PointsArray const& path, bool cyclic=false, bool enter=false)
+{
+    Movement::MoveSplineInitArgs args;
+    args.path=path;
+    args.velocity=4.f;
+    args.flags.cyclic=cyclic;
+    args.flags.enter_cycle=enter;
+    spline.Initialize(args);
+}
+template<class Test> static void Case(char const* label, Test test)
+{
+    PathFinder::Reset();
+    test();
+    ++cases;
+    std::cout << "PASS " << label << '\n';
+}
+struct Combat
+{
+    Map map;
+    Player bot;
+    Unit enemy;
+    Combat()
+    {
+        bot.map=enemy.map=&map;
+        bot.combat=true;
+        bot.victim=&enemy;
+        enemy.victim=&bot;
+        enemy.position={-4,0,0};
+    }
+};
+
+int main() try
+{
+    Case("ordinary NPC, bot and swimming policy", []
+    {
+        Unit npc;
+        Check(Movement::ChecksMovementCollision(npc), "ordinary NPC must be checked");
+        npc.inWater=true;
+        npc.m_movementInfo.flags=MOVEFLAG_SWIMMING;
+        Check(Movement::ChecksMovementCollision(npc), "swimming must not bypass walls");
+        Player bot;
+#ifdef ENABLE_PLAYERBOTS
+        Check(Movement::ChecksMovementCollision(bot), "server bot is checked");
+#else
+        Check(!Movement::ChecksMovementCollision(bot), "core-only player is not server driven");
+#endif
+        bot.real=true;
+        Check(!Movement::ChecksMovementCollision(bot), "real player remains client driven");
+        npc.clientControlled=true;
+        Check(!Movement::ChecksMovementCollision(npc), "client controlled creature remains excluded");
+    });
+    Case("forced movement and transport exclusions", []
+    {
+        for (auto field : {&Unit::alive,&Unit::inWorld})
+        {
+            Unit u; u.*field=false;
+            Check(!Movement::ChecksMovementCollision(u), "inactive unit excluded");
+        }
+        for (auto field : {&Unit::transport,&Unit::transportInfo,&Unit::flying,&Unit::levitating,&Unit::hovering})
+        {
+            Unit u; u.*field=true;
+            Check(!Movement::ChecksMovementCollision(u), "transport/air movement excluded");
+        }
+        for (uint32 flag : {uint32(MOVEFLAG_FALLING),uint32(MOVEFLAG_FALLINGFAR),uint32(MOVEFLAG_JUMPING)})
+        {
+            Unit u; u.m_movementInfo.flags=flag;
+            Check(!Movement::ChecksMovementCollision(u), "forced flag excluded");
+        }
+        for (MovementGeneratorType type : {FALL_MOTION_TYPE,EFFECT_MOTION_TYPE,TAXI_MOTION_TYPE})
+        {
+            Unit u; u.motion.isEmpty=false; u.motion.type=type;
+            Check(!Movement::ChecksMovementCollision(u), "forced generator excluded");
+        }
+    });
+    Case("two body rays include M2 and preserve endpoint elevations", []
+    {
+        Map map; Unit u; u.map=&map; u.height=4.f;
+        Check(Movement::MovementSegmentClear(u,{0,1,2},{5,6,7}), "clear body accepted");
+        Check(map.rays.size()==2, "both center and upper body tested");
+        Check(Near(map.rays[0].from.z,4.f)&&Near(map.rays[0].to.z,9.f), "center height scales with actor");
+        Check(Near(map.rays[1].from.z,5.6f)&&Near(map.rays[1].to.z,10.6f), "upper height scales with actor");
+        Check(!map.rays[0].ignoreM2&&!map.rays[1].ignoreM2, "both rays include M2");
+        map.rays.clear();
+        map.observation=[](Ray const& ray) { return ray.from.z<5.f; };
+        Check(!Movement::MovementSegmentClear(u,{0,1,2},{5,6,7}), "upper-only obstacle rejects move");
+        Check(map.rays.size()==2, "upper obstacle was actually queried");
+        map.rays.clear();
+        Check(Movement::MovementSegmentClear(u,{1,2,3},{1,2,3})&&map.rays.empty(), "stationary move has no ray");
+    });
+    Case("corner route remains segmented; shortcut through wall rejected", []
+    {
+        Map map; Unit u; u.map=&map;
+        map.observation=[](Ray const& ray) { return Axis(ray); };
+        PointsArray path{{0,0,0},{0,4,0},{4,4,0}};
+        Check(Movement::MovementPathClear(u,path), "safe turn must not be replaced by an inside chord");
+        Check(map.rays.size()==4, "two rays per actual route segment");
+        Check(!Movement::MovementSegmentClear(u,path.front(),path.back()), "inside chord crosses fixture wall");
+        map.observation=[](Ray const& ray) { return ray.to.x<3.f; };
+        Check(!Movement::MovementPathClear(u,path), "blocked later segment rejects route");
+    });
+#ifdef ENABLE_PLAYERBOTS
+    Case("reverse path uses enemy capabilities and in-flight spline position", []
+    {
+        Combat f;
+        f.enemy.position={-40,0,0};
+        Init(*f.enemy.movespline,{{-4,0,0},{0,0,0}});
+        f.enemy.movespline->updateState(500);
+        Vector3 const expected=f.enemy.movespline->ComputePosition();
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "ordinary enemy-accessible path accepted");
+        Check(PathFinder::owners.size()==1&&PathFinder::owners[0]==&f.enemy, "reverse owner is pursuer not swimming bot");
+        Check(!PathFinder::owners[0]->CanSwim()&&f.bot.CanSwim(), "fixture distinguishes pursuer and bot capabilities");
+        Check(PathFinder::calls.size()==1&&Near(PathFinder::calls[0].start,expected), "start is actual moving enemy position");
+    });
+    Case("INCOMPLETE uses actual route end, 3D reach and body LOS", []
+    {
+        Combat f; f.bot.height=4.f;
+        PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
+        { return PathReply{true,PATHFIND_INCOMPLETE,{start,{end.x,end.y,end.z-5}},end}; };
+        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "same XY on lower floor is out of 3D reach");
+        PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
+        { return PathReply{true,PATHFIND_INCOMPLETE,{start,{end.x-.5f,end.y,end.z}},end}; };
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "partial path within true reach and LOS is useful");
+        f.map.rays.clear();
+        f.map.observation=[](Ray const& r) { return !(Near(r.from.x,3.5f)&&Near(r.to.x,4.f)); };
+        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "wall in remaining melee gap rejects incomplete route");
+        Ray const& gap=f.map.rays.back();
+        Check(Near(gap.from.z,1.f)&&Near(gap.to.z,2.f)&&!gap.ignoreM2, "melee-gap LOS uses both actor heights and includes M2");
+    });
+    Case("bad path statuses and short/failed observations rejected", []
+    {
+        Combat f;
+        for (PathType type : {PATHFIND_BLANK,PATHFIND_NOPATH,PATHFIND_SHORTCUT,PATHFIND_NOT_USING_PATH,PATHFIND_SHORT,
+                              PathType(PATHFIND_NORMAL|PATHFIND_NOPATH),PathType(PATHFIND_INCOMPLETE|PATHFIND_SHORTCUT)})
+        {
+            PathFinder::observation=[type](Unit const*,Vector3 const& start,Vector3 const& end)
+            { return PathReply{true,type,{start,end},end}; };
+            Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "non-navigable status rejected");
+        }
+        PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
+        { return PathReply{false,PATHFIND_NORMAL,{start,end},end}; };
+        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "failed calculate rejected");
+        PathFinder::observation=[](Unit const*,Vector3 const&,Vector3 const& end)
+        { return PathReply{true,PATHFIND_NORMAL,{end},end}; };
+        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "single-point route rejected");
+    });
+    Case("current target and active attackers are deduplicated", []
+    {
+        Combat f; Unit second, unrelated, otherVictim;
+        second.map=unrelated.map=&f.map;
+        second.victim=&f.bot;
+        unrelated.victim=&otherVictim;
+        f.bot.attackers={&f.enemy,&f.enemy,&second,&unrelated};
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{8,0,0}}), "two actual pursuers can reach route");
+        Check(PathFinder::owners.size()==2, "target appearing as attacker is checked once");
+        Check(PathFinder::owners[0]==&f.enemy&&PathFinder::owners[1]==&second, "unrelated attacker is excluded");
+        Check(PathFinder::calls.size()==4, "one reused pathfinder per pursuer over two samples");
+    });
+    Case("healer threat reference guards pre-aggro movement and deduplicates all sources", []
+    {
+        for (bool online : {true,false})
+        {
+            PathFinder::Reset();
+            Combat f; Unit tank;
+            f.bot.victim=nullptr;
+            f.bot.attackers.clear();
+            f.enemy.victim=&tank;
+            ThreatManager threat{&f.enemy};
+            HostileReference ref{&threat,nullptr,online};
+            f.bot.hostileRefs.first=&ref;
+            PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
+            { return PathReply{true,PATHFIND_NOPATH,{start,end},end}; };
+            Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}),
+                  "healer without victim or attackers cannot move beyond a threat owner's reach");
+            Check(PathFinder::owners.size()==1&&PathFinder::owners[0]==&f.enemy,
+                  "online and offline references both resolve the tank-attacking enemy");
+            Check(PathFinder::calls.size()==1&&f.enemy.GetVictim()==&tank,
+                  "guard runs before the enemy switches aggro to the healer");
+            PathFinder::Reset();
+            f.bot.victim=&f.enemy;
+            f.bot.attackers={&f.enemy};
+            f.enemy.victim=&f.bot;
+            Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}),
+                  "accessible route remains available with duplicate reference sources");
+            Check(PathFinder::owners.size()==1&&PathFinder::calls.size()==1,
+                  "current victim, actual attacker and threat reference use one reverse pathfinder");
+        }
+    });
+    Case("reverse route body obstruction rejects accessible endpoint", []
+    {
+        Combat f;
+        PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
+        { return PathReply{true,PATHFIND_NORMAL,{start,{-4,4,0},{4,4,0},end},end}; };
+        f.map.observation=[](Ray const& r) { return !(Near(r.from.y,4.f)&&Near(r.to.y,4.f)&&r.to.x>r.from.x); };
+        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "endpoint reach cannot hide obstructed reverse route");
+    });
+    Case("intermediate water and ledge samples reject reachable final point", []
+    {
+        for (bool ledge : {false,true})
+        {
+            Combat f;
+            PathFinder::Reset();
+            PathFinder::observation=[ledge](Unit const* owner,Vector3 const& start,Vector3 const& end)
+            {
+                if (Near(end.x,4.f))
+                {
+                    if (ledge) return PathReply{true,PATHFIND_INCOMPLETE,{start,{end.x,end.y,end.z-6.f}},end};
+                    if (!owner->CanSwim()) return PathReply{true,PATHFIND_NOPATH,{start,end},end};
+                }
+                return PathReply{true,PATHFIND_NORMAL,{start,end},end};
+            };
+            Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{12,0,0}}), "accessible end cannot hide inaccessible middle");
+            Check(PathFinder::calls.size()==1&&Near(PathFinder::calls[0].destination.x,4.f), "removed middle points are resampled");
+            Check(PathFinder::calls[0].owner==&f.enemy, "water test uses land enemy capabilities");
+        }
+    });
+    Case("noncombat and irrelevant enemies do not impose reverse paths", []
+    {
+        Combat f; f.bot.combat=false;
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}})&&PathFinder::owners.empty(), "noncombat route remains available");
+        f.bot.combat=true; f.enemy.alive=false;
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}})&&PathFinder::owners.empty(), "dead target ignored");
+        f.enemy.alive=true; f.enemy.inWater=true;
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}})&&PathFinder::owners.empty(), "already swimming enemy does not trigger ground reach guard");
+    });
+#endif
+    Case("real spline crosses multiple corner segments in one tick without a chord", []
+    {
+        Movement::MoveSpline spline; Init(spline,{{0,0,0},{0,4,0},{4,4,0},{4,8,0}});
+        std::vector<Ray> observations;
+        auto clear=[&](Vector3 const& from,Vector3 const& to)
+        { Ray r{from,to,false}; observations.push_back(r); return Axis(r); };
+        Movement::Location safe;
+        Check(Movement::AdvanceSplineWithCollision(spline,2501,clear,safe), "legitimate corner route survives a long tick");
+        Check(observations.size()==3, "two full segments and one partial segment are observed");
+        Check(Near(safe,{4,6,0})&&!spline.Finalized(), "partial final segment is published safely");
+        Check(Near(observations[0].to,{0,4,0})&&Near(observations[1].to,{4,4,0}), "real waypoints retained");
+    });
+    Case("closing door stops at last safe waypoint before unsafe publish", []
+    {
+        Movement::MoveSpline spline; Init(spline,{{0,0,0},{0,4,0},{4,4,0},{4,8,0}});
+        Movement::Location safe;
+        auto open=[](Vector3 const&,Vector3 const&) { return true; };
+        Check(Movement::AdvanceSplineWithCollision(spline,500,open,safe), "first tick advances while door is open");
+        unsigned calls=0;
+        auto closed=[&](Vector3 const&,Vector3 const& to) { ++calls; return to.x<.1f; };
+        Check(!Movement::AdvanceSplineWithCollision(spline,2500,closed,safe), "door closing rejects later segment");
+        Check(spline.Finalized()&&Near(safe,{0,4,0}), "interrupted spline returns last fully safe location");
+        Check(calls==2, "no later segments checked after first obstruction");
+        Check(!Near(spline.ComputePosition(),safe), "caller must publish returned safe point, not advanced spline position");
+    });
+    Case("blocked partial segment never publishes partial unsafe location", []
+    {
+        Movement::MoveSpline spline; Init(spline,{{0,0,0},{0,4,0}});
+        Movement::Location safe;
+        auto closed=[](Vector3 const&,Vector3 const& to) { return to.y<1.f; };
+        Check(!Movement::AdvanceSplineWithCollision(spline,500,closed,safe), "door inside partial first segment blocks");
+        Check(spline.Finalized()&&Near(safe,{0,0,0}), "unsafe partial location is not returned as safe");
+    });
+    Case("real spline arrival checks the final leg and finalizes normally", []
+    {
+        Movement::MoveSpline spline; Init(spline,{{0,0,0},{0,4,0},{4,4,0}});
+        unsigned calls=0; Movement::Location safe;
+        auto clear=[&](Vector3 const& from,Vector3 const& to) { ++calls; return Axis({from,to,false}); };
+        Check(Movement::AdvanceSplineWithCollision(spline,spline.Duration()+100,clear,safe), "arrival accepted");
+        Check(spline.Finalized()&&Near(safe,{4,4,0})&&calls==2, "arrival checks actual last endpoint exactly once");
+    });
+    Case("real cyclic spline checks wrap edges without cross-cycle chords", []
+    {
+        for (bool enter : {false,true})
+        {
+            Movement::MoveSpline spline;
+            PointsArray path{{0,0,0},{0,4,0},{4,4,0},{4,0,0}};
+            if (enter) path.insert(path.begin(),{-4,0,0});
+            Init(spline,path,true,enter);
+            unsigned calls=0; Movement::Location safe;
+            auto clear=[&](Vector3 const& from,Vector3 const& to) { ++calls; return Axis({from,to,false}); };
+            Check(Movement::AdvanceSplineWithCollision(spline,spline.Duration()+1500,clear,safe), "cycle/enter-cycle preserves actual edges");
+            Check(!spline.Finalized()&&calls>=5, "cycle remains active after complete wrap and next partial tick");
+        }
+    });
+    Case("door closing on cycle wrap keeps last safe cycle vertex", []
+    {
+        Movement::MoveSpline spline; Init(spline,{{0,0,0},{0,4,0},{4,4,0},{4,0,0}},true);
+        Movement::Location safe;
+        auto clear=[](Vector3 const& from,Vector3 const& to)
+        { return !(Near(from.y,0.f)&&Near(to.y,0.f)&&from.x>to.x+.1f); };
+        Check(!Movement::AdvanceSplineWithCollision(spline,spline.Duration()+100,clear,safe), "cycle return edge is checked");
+        Check(spline.Finalized()&&Near(safe,{4,0,0}), "blocked cycle return never wraps safe position through door");
+    });
+    std::cout << "PASS cases=" << cases << " checks=" << checks << " real_spline=1 game_test=0\n";
+    return 0;
+}
+catch (std::exception const& e)
+{
+    std::cerr << "FAIL " << e.what() << '\n';
+    return 1;
+}
