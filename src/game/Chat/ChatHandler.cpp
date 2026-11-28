@@ -40,6 +40,7 @@
 #ifdef ENABLE_PLAYERBOTS
 #include "playerbot/playerbot.h"
 #include "playerbot/RandomPlayerbotMgr.h"
+#include "playerbot/strategy/Event.h"
 #endif
 
 bool WorldSession::CheckChatMessage(std::string& msg, bool addon/* = false*/)
@@ -81,6 +82,9 @@ bool WorldSession::CheckChatMessage(std::string& msg, bool addon/* = false*/)
 
 void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
 {
+#ifdef ENABLE_PLAYERBOTS
+    uint64 const botCommandId = ai::Event::NextCommandId();
+#endif
     uint32 type;
     uint32 lang;
 
@@ -200,17 +204,17 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
 #ifdef ENABLE_PLAYERBOTS
             if (GetSecurity() > SEC_PLAYER && GetPlayer()->IsGameMaster())
             {
-                sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", TEAM_BOTH_ALLOWED, lang);
+                sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", TEAM_BOTH_ALLOWED, lang, botCommandId);
             }
             else
             {
-                sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", GetPlayer()->GetTeam(), lang);
+                sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", GetPlayer()->GetTeam(), lang, botCommandId);
             }
 
             // apply to own bots
             if (_player->GetPlayerbotMgr())
             {
-                _player->GetPlayerbotMgr()->HandleCommand(type, msg, lang);
+                _player->GetPlayerbotMgr()->HandleCommand(type, msg, lang, botCommandId);
             }
 #endif
 
@@ -303,7 +307,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
 #ifdef ENABLE_PLAYERBOTS
             if (player->GetPlayerbotAI())
             {
-                player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang);
+                player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang, botCommandId);
                 GetPlayer()->m_speakTime = 0;
                 GetPlayer()->m_speakCount = 0;
             }
@@ -355,7 +359,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
                 Player* player = itr->getSource();
                 if (player && player->GetPlayerbotAI() && player->IsInGroup(GetPlayer(), true))
                 {
-                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang);
+                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang, botCommandId);
                     GetPlayer()->m_speakTime = 0;
                     GetPlayer()->m_speakCount = 0;
                 }
@@ -394,12 +398,12 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
                 {
                     if (bot->GetGuildId() == GetPlayer()->GetGuildId())
                     {
-                        bot->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang);
+                        bot->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang, botCommandId);
                     }
                 });
             }
 
-            sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", GetPlayer()->GetTeam(), lang);
+            sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", GetPlayer()->GetTeam(), lang, botCommandId);
 #endif
 
             break;
@@ -469,7 +473,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
                 Player* player = itr->getSource();
                 if (player && player->GetPlayerbotAI())
                 {
-                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang);
+                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang, botCommandId);
                     GetPlayer()->m_speakTime = 0;
                     GetPlayer()->m_speakCount = 0;
                 }
@@ -514,7 +518,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
                 Player* player = itr->getSource();
                 if (player && player->GetPlayerbotAI())
                 {
-                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang);
+                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang, botCommandId);
                     GetPlayer()->m_speakTime = 0;
                     GetPlayer()->m_speakCount = 0;
                 }
@@ -558,7 +562,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
                 Player* player = itr->getSource();
                 if (player && player->GetPlayerbotAI())
                 {
-                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang);
+                    player->GetPlayerbotAI()->HandleCommand(type, msg, *GetPlayer(), lang, botCommandId);
                     GetPlayer()->m_speakTime = 0;
                     GetPlayer()->m_speakCount = 0;
                 }
@@ -642,17 +646,17 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recv_data)
                     // if GM apply to all random bots
                     if (GetSecurity() > SEC_PLAYER && GetPlayer()->IsGameMaster())
                     {
-                        sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", TEAM_BOTH_ALLOWED, lang);
+                        sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", TEAM_BOTH_ALLOWED, lang, botCommandId);
                     }
                     else
                     {
-                        sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", GetPlayer()->GetTeam(), lang);
+                        sRandomPlayerbotMgr.HandleCommand(type, msg, *_player, "", GetPlayer()->GetTeam(), lang, botCommandId);
                     }
 
                     // apply to own bots
                     if (_player->GetPlayerbotMgr() && chn->GetFlags() & 0x18)
                     {
-                        _player->GetPlayerbotMgr()->HandleCommand(type, msg, lang);
+                        _player->GetPlayerbotMgr()->HandleCommand(type, msg, lang, botCommandId);
                     }
 #endif
                 }
