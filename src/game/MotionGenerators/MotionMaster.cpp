@@ -47,12 +47,6 @@
 
 #include <cassert>
 
-namespace
-{
-    // Minimum falling distance required to launch a FallMovement generator.
-    constexpr float g_moveFallMinFallDistance = 0.5f;
-}
-
 class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
 {
     public:
@@ -1000,7 +994,7 @@ bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback
     }
 
     // Abort too if the ground is very near
-    if (fabs(z - tz) < g_moveFallMinFallDistance)
+    if (fabs(z - tz) < Movement::MinFallDistance)
         return false;
 
     if (groundBot)

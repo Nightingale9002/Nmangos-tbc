@@ -609,6 +609,7 @@ uint32 instance_zulaman::GetData(uint32 type) const
         case TYPE_KRAZ:
         case TYPE_ASHLI:
         case TYPE_HARKOR:
+        case TYPE_AKILZON_GAUNTLET:
             return m_auiEncounter[type];
         case TYPE_RAND_VENDOR_1: return m_auiRandVendor[0];
         case TYPE_RAND_VENDOR_2: return m_auiRandVendor[1];

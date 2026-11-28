@@ -9,6 +9,9 @@
 
 namespace Movement
 {
+    // Minimum falling distance required to launch a FallMovement generator.
+    constexpr float MinFallDistance = 0.5f;
+
     // Server-driven players have no client to settle their feet after a spline.
     // Keep this separate from scripted creature placement and client movement.
     inline bool GroundBotMaySettle(Unit& unit)
@@ -42,6 +45,13 @@ namespace Movement
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || maxDrop <= 0.0f)
             return false;
         floor = unit.GetTerrain()->GetHeightStatic(x, y, z, false);
+        // Navmesh feet may sit slightly below the ADT. This is no meaningful
+        // fall, and discarding that nearby surface would expose a lower layer.
+        if (std::isfinite(floor) && floor > INVALID_HEIGHT && floor > z && floor - z < MinFallDistance)
+        {
+            floor = INVALID_HEIGHT_VALUE;
+            return false;
+        }
         if (!std::isfinite(floor) || floor <= INVALID_HEIGHT || floor > z || z - floor > maxDrop)
             floor = INVALID_HEIGHT_VALUE;
         float hitX = x, hitY = y;

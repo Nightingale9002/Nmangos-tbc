@@ -1,0 +1,181 @@
+// The production header supplies all floor-selection decisions. These stubs
+// supply terrain/ray observations only; this is not a map or game simulation.
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+@CONSTANTS@
+
+struct Terrain
+{
+    float height = INVALID_HEIGHT_VALUE;
+    unsigned reads = 0;
+    float GetHeightStatic(float, float, float, bool vmaps)
+    {
+        if (vmaps) throw std::runtime_error("expected ADT-only query");
+        ++reads;
+        return height;
+    }
+    bool IsInWater(float, float, float) const { return false; }
+};
+
+struct Map
+{
+    std::vector<float> hits;
+    bool malformed = false;
+    float malformedZ = 0.f;
+    unsigned reads = 0;
+    float sourceZ = 0.f, destinationZ = 0.f;
+    bool GetHitPosition(float x, float y, float z, float& endX, float& endY, float& endZ, float modifier)
+    {
+        if (x != endX || y != endY || modifier != 0.f)
+            throw std::runtime_error("expected unmodified vertical ray");
+        ++reads;
+        sourceZ = z;
+        destinationZ = endZ;
+        if (malformed) { endZ = malformedZ; return true; }
+        bool hit = false;
+        float closest = endZ;
+        for (float candidate : hits)
+            if (candidate <= z && candidate >= closest)
+            {
+                closest = candidate;
+                hit = true;
+            }
+        if (hit) endZ = closest;
+        return hit;
+    }
+};
+
+struct Unit
+{
+    Terrain terrain;
+    Map map;
+    Terrain* GetTerrain() { return &terrain; }
+    Map* GetMap() { return &map; }
+};
+
+#include "Movement/BotGroundMovement.h"
+
+unsigned checks = 0;
+void Check(bool value, char const* label)
+{
+    if (!value) throw std::runtime_error(label);
+    ++checks;
+}
+bool Near(float a, float b) { return std::fabs(a - b) < .0001f; }
+
+int main() try
+{
+    // Recorded eagle-route feet/ADT pair: no upper floor and no lower ray.
+    for (float probe : {0.f, 2.f})
+    {
+        Unit unit;
+        unit.terrain.height = 27.045258f;
+        unit.map.hits = {8.6f};
+        float floor = 123.f;
+        Check(!Movement::GroundBotFloorZ(unit, 211.15f, 1497.02f, 26.64f, MAX_FALL_DISTANCE, floor, probe), "eagle near ADT refuses fall");
+        Check(floor == INVALID_HEIGHT_VALUE && unit.map.reads == 0, "eagle rejects upper floor before ray");
+    }
+    for (float delta : {.405f, .499f})
+    {
+        Unit unit;
+        unit.terrain.height = delta;
+        unit.map.hits = {-18.f};
+        float floor = 123.f;
+        Check(!Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor), "strict near ADT guard");
+        Check(floor == INVALID_HEIGHT_VALUE && unit.map.reads == 0, "guard does not publish an upper floor");
+    }
+    // The original native threshold is strictly less than 0.5, not <= 0.5.
+    for (float delta : {.5f, .501f, 1.f, 50.f})
+        for (float probe : {0.f, 2.f})
+        {
+            Unit unit;
+            unit.terrain.height = delta;
+            unit.map.hits = {-18.f, -30.f};
+            float floor = 123.f;
+            Check(Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor, probe), "far ADT uses real lower floor");
+            Check(Near(floor, -18.f) && floor <= 0.f, "cave never lifts feet to ADT");
+            Check(unit.map.reads == 1 && unit.map.sourceZ == probe && unit.map.destinationZ == -100.f, "cave ray preserves probe and range");
+        }
+    for (float delta : {0.f, -.2f, -20.f})
+    {
+        Unit unit;
+        unit.terrain.height = delta;
+        float floor = 123.f;
+        Check(Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor), "equal or lower ADT preserved");
+        Check(Near(floor, delta) && unit.map.destinationZ == delta, "valid ADT bounds ray");
+    }
+    {
+        Unit unit;
+        unit.terrain.height = -30.f;
+        unit.map.hits = {-18.f, -25.f};
+        float floor = 123.f;
+        Check(Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor), "real fall remains available");
+        Check(floor == -18.f && unit.map.destinationZ == -30.f, "first platform selected above ADT");
+    }
+    // A knockback continuation probes exactly at the clipped feet. Starting
+    // two yards higher would cross the ceiling and must still be refused.
+    for (float probe : {0.f, 2.f})
+    {
+        Unit unit;
+        unit.terrain.height = 50.f;
+        unit.map.hits = {.1f, -18.f};
+        float floor = 123.f;
+        bool found = Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor, probe);
+        Check(found == (probe == 0.f), "knockback zero probe stays below ceiling");
+        Check(unit.map.sourceZ == probe, "ceiling does not rewrite ray origin");
+        if (found) Check(floor == -18.f, "knockback still falls to true cave floor");
+    }
+    for (float delta : {-100.f, -100.001f})
+    {
+        Unit unit;
+        unit.map.hits = {delta};
+        float floor = 123.f;
+        bool found = Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor);
+        Check(found == (delta == -100.f), "maximum fall range remains bounded");
+        Check(unit.map.destinationZ == -100.f, "missing ADT does not extend range");
+    }
+    for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .1f})
+    {
+        Unit unit;
+        unit.map.malformed = true;
+        unit.map.malformedZ = bad;
+        float floor = 123.f;
+        Check(!Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor), "invalid or above-feet hit refused");
+    }
+    for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), INVALID_HEIGHT_VALUE})
+    {
+        Unit unit;
+        unit.terrain.height = bad;
+        unit.map.hits = {-18.f};
+        float floor = 123.f;
+        Check(Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, 100.f, floor), "missing ADT retains valid collision floor");
+        Check(floor == -18.f, "collision fallback stays below feet");
+    }
+    for (unsigned axis = 0; axis != 3; ++axis)
+    {
+        Unit unit;
+        float position[3] = {1.f, 2.f, 0.f};
+        position[axis] = std::numeric_limits<float>::quiet_NaN();
+        float floor = 123.f;
+        Check(!Movement::GroundBotFloorZ(unit, position[0], position[1], position[2], 100.f, floor), "nonfinite coordinate refused");
+        Check(unit.terrain.reads == 0 && unit.map.reads == 0, "nonfinite coordinate performs no geometry reads");
+    }
+    for (float drop : {0.f, -1.f})
+    {
+        Unit unit;
+        float floor = 123.f;
+        Check(!Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, drop, floor), "nonpositive range refused");
+        Check(unit.terrain.reads == 0 && unit.map.reads == 0, "invalid range performs no geometry reads");
+    }
+    std::cout << "BotGroundFloor: " << checks << " production-header checks passed\n";
+}
+catch (std::exception const& error)
+{
+    std::cerr << "BotGroundFloor failed after " << checks << " checks: " << error.what() << '\n';
+    return 1;
+}
