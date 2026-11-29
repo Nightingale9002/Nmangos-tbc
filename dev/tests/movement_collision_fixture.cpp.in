@@ -290,7 +290,7 @@ int main() try
         Check(!PathFinder::owners[0]->CanSwim()&&f.bot.CanSwim(), "fixture distinguishes pursuer and bot capabilities");
         Check(PathFinder::calls.size()==1&&Near(PathFinder::calls[0].start,expected), "start is actual moving enemy position");
     });
-    Case("INCOMPLETE uses actual route end, 3D reach and body LOS", []
+    Case("INCOMPLETE uses actual route end and 3D reach without LOS", []
     {
         Combat f; f.bot.height=4.f;
         PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
@@ -298,12 +298,11 @@ int main() try
         Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "same XY on lower floor is out of 3D reach");
         PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
         { return PathReply{true,PATHFIND_INCOMPLETE,{start,{end.x-.5f,end.y,end.z}},end}; };
-        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "partial path within true reach and LOS is useful");
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "partial path within true reach is useful");
         f.map.rays.clear();
         f.map.observation=[](Ray const& r) { return !(Near(r.from.x,3.5f)&&Near(r.to.x,4.f)); };
-        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "wall in remaining melee gap rejects incomplete route");
-        Ray const& gap=f.map.rays.back();
-        Check(Near(gap.from.z,1.f)&&Near(gap.to.z,2.f)&&!gap.ignoreM2, "melee-gap LOS uses both actor heights and includes M2");
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "terminal LOS does not veto reachable candidate");
+        Check(f.map.rays.empty(), "reverse reachability does not cast terminal or route LOS rays");
     });
     Case("bad path statuses and short/failed observations rejected", []
     {
@@ -364,13 +363,14 @@ int main() try
                   "current victim, actual attacker and threat reference use one reverse pathfinder");
         }
     });
-    Case("reverse route body obstruction rejects accessible endpoint", []
+    Case("reverse navmesh reachability does not add route LOS", []
     {
         Combat f;
         PathFinder::observation=[](Unit const*,Vector3 const& start,Vector3 const& end)
         { return PathReply{true,PATHFIND_NORMAL,{start,{-4,4,0},{4,4,0},end},end}; };
         f.map.observation=[](Ray const& r) { return !(Near(r.from.y,4.f)&&Near(r.to.y,4.f)&&r.to.x>r.from.x); };
-        Check(!Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "endpoint reach cannot hide obstructed reverse route");
+        Check(Movement::BotCombatGroundPathReachable(f.bot,{{0,0,0},{4,0,0}}), "navmesh route is judged without extra reverse LOS");
+        Check(f.map.rays.empty(), "reverse route does not query body LOS");
     });
     Case("intermediate water and ledge samples reject reachable final point", []
     {

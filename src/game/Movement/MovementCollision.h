@@ -195,13 +195,9 @@ namespace Movement
                         return false;
                     auto const& route = reverse.getPath();
                     Vector3 const& end = route.back();
-                    // INCOMPLETE is usable only if its actual end can attack
-                    // the candidate. NPC melee's XY-only check is insufficient
-                    // for stacked floors; require 3D range and body LOS here.
-                    if ((end - destination).squaredLength() > reach * reach ||
-                        !MovementPathClear(*enemy, route) ||
-                        !bot.GetMap()->IsInLineOfSight(end.x, end.y, end.z + enemy->GetCollisionHeight() * 0.5f,
-                            destination.x, destination.y, destination.z + bot.GetCollisionHeight() * 0.5f, false))
+                    // INCOMPLETE is usable only if its actual end is within
+                    // the candidate's three-dimensional attack reach.
+                    if ((end - destination).squaredLength() > reach * reach)
                         return false;
                 }
             }
