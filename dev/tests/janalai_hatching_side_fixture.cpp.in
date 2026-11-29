@@ -1,0 +1,153 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <vector>
+using uint32 = std::uint32_t;
+using uint8 = std::uint8_t;
+enum SpellEffectIndex { EFFECT_INDEX_0, EFFECT_INDEX_1, EFFECT_INDEX_2 };
+enum AIEventType { AI_EVENT_CUSTOM_A, AI_EVENT_CUSTOM_B };
+enum { REACT_PASSIVE, REACT_AGGRESSIVE, WAYPOINT_MOTION_TYPE = 2, ATTACKING_TARGET_RANDOM = 0, SELECT_FLAG_PLAYER = 1, TRIGGERED_OLD_TRIGGERED = 1, CAST_OK = 0 };
+@CONSTANTS@
+struct SpellEntry { uint32 Id; };
+struct Unit;
+struct UnitAI { virtual ~UnitAI() = default; virtual void AttackStart(Unit*) {} };
+struct Unit {
+    virtual ~Unit() = default;
+    UnitAI* ai = nullptr;
+    uint32 entry = NPC_DRAGONHAWK_EGG;
+    float x = 0, y = 0;
+    bool alive = true;
+    uint32 hatchCalls = 0;
+    UnitAI* AI() { return ai; }
+    uint32 GetEntry() const { return entry; }
+    float GetPositionY() const { return y; }
+    void CastSpell(Unit*, uint32 spell, uint32) {
+        if (spell != SPELL_SUMMON_DRAGONHAWK) throw std::runtime_error("unexpected egg spell");
+        ++hatchCalls; alive = false;
+    }
+};
+struct ScriptedInstance {};
+struct MotionMaster {
+    uint32 path = 0;
+    uint32 GetPathId() const { return path; }
+    void Clear(bool, bool) { path = 0; }
+    void MoveIdle() { path = 0; }
+    void MoveWaypoint(uint32 p) { path = p; }
+};
+struct Creature : Unit {
+    MotionMaster motion;
+    ScriptedInstance instance;
+    std::function<void(uint32)> cast;
+    ScriptedInstance* GetInstanceData() { return &instance; }
+    MotionMaster* GetMotionMaster() { return &motion; }
+    void SetWalk(bool) {}
+    Unit* SelectAttackingTarget(int, int, void*, int) { return nullptr; }
+    void SetInCombatWithZone() {}
+    bool SelectHostileTarget() { return false; }
+};
+struct ScriptedAI : UnitAI {
+    Creature* m_creature;
+    explicit ScriptedAI(Creature* c) : m_creature(c) { c->ai = this; }
+    virtual void Reset() {}
+    virtual void MovementInform(uint32, uint32) {}
+    virtual void SpellHitTarget(Unit*, SpellEntry const*) {}
+    virtual void ReceiveAIEvent(AIEventType, Unit*, Unit*, uint32) {}
+    virtual void UpdateAI(uint32) {}
+    void SetReactState(int) {}
+    void SetCombatScriptStatus(bool) {}
+    void SetCombatMovement(bool) {}
+    int DoCastSpellIfCan(Unit*, uint32 spell) { if (m_creature->cast) m_creature->cast(spell); return CAST_OK; }
+    void DoMeleeAttackIfReady() {}
+};
+struct Spell {
+    Unit* caster;
+    uint32 maxTargets = 0;
+    Unit* GetCaster() const { return caster; }
+    void SetMaxAffectedTargets(uint32 n) { maxTargets = n; }
+};
+struct SpellScript {
+    virtual ~SpellScript() = default;
+    virtual bool OnCheckTarget(Spell const*, Unit*, SpellEffectIndex) const { return true; }
+    virtual void OnInit(Spell*) const {}
+};
+@HATCHER@
+@SPELL@
+static unsigned checks = 0;
+static void require(bool ok, char const* what) { ++checks; if (!ok) throw std::runtime_error(what); }
+static std::vector<Unit> eggs() {
+    std::vector<Unit> units;
+    for (auto const& point : std::vector<std::pair<float,float>>{ @EGGS@ }) {
+        Unit egg; egg.x = point.first; egg.y = point.second; units.push_back(egg);
+    }
+    return units;
+}
+static void arrive(npc_amanishi_hatcherAI& ai, Creature& caster, uint32 path, uint32 point = 3) {
+    caster.motion.path = path;
+    ai.MovementInform(WAYPOINT_MOTION_TYPE, point);
+}
+static void checkRoute(uint32 path, bool left, unsigned seed) {
+    Creature caster; caster.entry = 23818; caster.x = -43.581f; caster.y = left ? 1168.0f : 1132.0f;
+    npc_amanishi_hatcherAI ai(&caster); HatchEggs script; Spell spell{&caster};
+    auto targets = eggs();
+    unsigned radiusCandidates = 0;
+    for (auto& target : targets)
+        if (std::hypot(target.x-caster.x,target.y-caster.y) <= 99.f) ++radiusCandidates;
+    require(radiusCandidates == 40, "recorded stopped-short position must expose both platforms");
+    arrive(ai, caster, path, path == PATH_ID_LEFT_SHORT || path == PATH_ID_RIGHT_SHORT ? 1 : 3);
+    require(caster.motion.path == 0, "production arrival must clear the motion path before casting");
+    script.OnInit(&spell);
+    unsigned allowed = 0;
+    for (auto& target : targets) if (script.OnCheckTarget(&spell,&target,EFFECT_INDEX_0)) {
+        ++allowed; require((target.y > 1100.f) == left, "hatcher admitted an egg on the opposite platform");
+    }
+    require(allowed == 20, "hatcher must admit all twenty eggs on its selected route");
+    Unit unrelated; unrelated.entry = 1; unrelated.y = left ? 1210.f : 1085.f;
+    require(!script.OnCheckTarget(&spell,&unrelated,EFFECT_INDEX_0), "only dragonhawk eggs are hatch targets");
+    require(script.OnCheckTarget(&spell,&caster,EFFECT_INDEX_1), "self effect must remain admitted");
+    require(script.OnCheckTarget(&spell,&caster,EFFECT_INDEX_2), "unrelated effect must remain admitted");
+    std::mt19937 random(seed); std::vector<unsigned> limits, born;
+    caster.cast = [&](uint32 id) {
+        require(id == SPELL_HATCH_EGG_2, "native hatch spell changed");
+        Spell cast{&caster}; script.OnInit(&cast); limits.push_back(cast.maxTargets);
+        std::vector<Unit*> pool;
+        for (auto& target : targets) if (target.alive && std::hypot(target.x-caster.x,target.y-caster.y)<=99.f
+            && script.OnCheckTarget(&cast,&target,EFFECT_INDEX_0)) pool.push_back(&target);
+        std::shuffle(pool.begin(),pool.end(),random);
+        pool.resize(std::min<std::size_t>(pool.size(),cast.maxTargets)); born.push_back(pool.size());
+        SpellEntry info{id}; for (Unit* target : pool) ai.SpellHitTarget(target,&info);
+    };
+    ai.UpdateAI(999); require(born.empty(), "hatch cast started before native arrival delay");
+    ai.UpdateAI(1);
+    for (unsigned i=1;i<6;++i) { auto before=born.size(); ai.UpdateAI(4499);
+        require(born.size()==before,"native hatch interval shortened"); ai.UpdateAI(1); }
+    require(limits == std::vector<unsigned>({1,2,3,4,5,5}), "native progressive target limits changed");
+    require(born == std::vector<unsigned>({1,2,3,4,5,5}), "one side must finish at exactly twenty eggs");
+    unsigned hatched=0; for (auto const& target:targets) {
+        if ((target.y > 1100.f) == left) { require(!target.alive && target.hatchCalls==1,"selected egg missing or hatched twice"); ++hatched; }
+        else require(target.alive && target.hatchCalls==0,"opposite eggs were consumed");
+    }
+    require(hatched==20,"side count differs from native release threshold");
+    uint32 opposite = left ? PATH_ID_RIGHT_SHORT : PATH_ID_LEFT_SHORT;
+    ai.ReceiveAIEvent(AI_EVENT_CUSTOM_B,nullptr,&caster,opposite);
+    auto oldCasts=born.size(); ai.UpdateAI(9000); require(born.size()==oldCasts,"hatcher cast while switching sides");
+    ai.MovementInform(WAYPOINT_MOTION_TYPE,1); ai.UpdateAI(1000);
+    require(born.back()==5,"short-route arrival must select eggs on the new side");
+    ai.Reset(); Spell afterReset{&caster};
+    for (auto& target : targets) require(!script.OnCheckTarget(&afterReset,&target,EFFECT_INDEX_0),"reset retained stale hatch side");
+}
+int main() {
+    try {
+        for (unsigned seed=0;seed<32;++seed) {
+            checkRoute(PATH_ID_RIGHT,false,seed); checkRoute(PATH_ID_LEFT,true,seed);
+            checkRoute(PATH_ID_RIGHT_SHORT,false,seed); checkRoute(PATH_ID_LEFT_SHORT,true,seed);
+        }
+        Creature other; UnitAI otherAI; other.ai=&otherAI; HatchEggs script; Spell spell{&other};
+        script.OnInit(&spell); require(spell.maxTargets==1,"non-hatcher target limit changed");
+        Unit target; require(script.OnCheckTarget(&spell,&target,EFFECT_INDEX_0),"non-hatcher behavior changed");
+        std::cout << "Janalai native hatch-side regression passed: " << checks << " checks\n";
+    } catch (std::exception const& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
+}

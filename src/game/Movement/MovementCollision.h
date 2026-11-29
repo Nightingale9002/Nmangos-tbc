@@ -28,7 +28,7 @@ namespace Movement
         return !unit.IsClientControlled();
     }
 
-    // Ordinary server-driven movement, including swimming. Forced trajectories and
+    // Bot movement only, including swimming. Forced trajectories and
     // transport-local coordinates have their own movement/collision semantics.
     inline bool ChecksMovementCollision(Unit const& unit)
     {
@@ -37,7 +37,7 @@ namespace Movement
             unit.m_movementInfo.HasMovementFlag(MovementFlags(MOVEFLAG_FALLING | MOVEFLAG_FALLINGFAR | MOVEFLAG_JUMPING)))
             return false;
 
-        if (!IsServerDrivenMover(unit))
+        if (!unit.IsPlayer() || !IsServerDrivenMover(unit))
             return false;
 
         MotionMaster const* motion = unit.GetMotionMaster();
