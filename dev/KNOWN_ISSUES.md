@@ -17346,9 +17346,11 @@ Approach: dist > 30
 - **渐隐（fade）是暗牧的消仇恨填充**（短 CD、占 GCD，进"每 GCD 收益"比较）；暗牧是仇恨大户。
 - 多目标：目标数上限 **5**、优先血多；用**每 GCD 收益**判据决定铺不铺。
 
-**2026-11-29 加亚莱输出职责与首次实测中断**：`DpsFsm.cpp → TryEncounterAddFocus()/TickEncounterAddPriority()` 让非幼龙群怪DPS在危险处理后、普通站位及读条/反应等待前转火；近战先选中再追击，远程保留真实射程/LOS。有幼龙时法师/术士先群怪，保留原生放蛋keep和种子；`TryJanalaiHatcherControl()` 在输出距离内经原生准入尝试击晕/减速，控制拒绝不吞掉输出机会。57c7ad14首次单次实战观察37.269秒即SIGSEGV，末次Boss90.676%、十人存活、仅3只幼龙出生、尚无炸弹，不能视为全场通过。原生记录确认奶德844团刷、奶骑1078优先熊坦185、戒律牧1036优先防骑2138；元素萨对首个非keep孵化者使用frost shock，首左击杀，右侧仍keep，尚无首右释放后击杀耗时样本。
+**2026-11-29 加亚莱输出职责与首次实测中断**：`DpsFsm.cpp → TryEncounterAddFocus()/TickEncounterAddPriority()` 让非幼龙群怪DPS在危险处理后、普通站位及读条/反应等待前转火；近战先选中再追击，远程保留真实射程/LOS。有幼龙时法师/术士先群怪，保留原生放蛋keep和种子；`TryJanalaiHatcherControl()` 在输出距离内经原生准入尝试击晕/减速，控制拒绝不吞掉输出机会。57c7ad14首次单次实战观察37.269秒即SIGSEGV，末次Boss90.676%、十人存活、仅3只幼龙出生、尚无炸弹，不能视为全场通过。原生记录确认奶萨844团刷、奶骑1078优先熊坦185、戒律牧1036优先防骑2138；元素萨对首个非keep孵化者使用frost shock，首左击杀，右侧仍keep，尚无首右释放后击杀耗时样本。
 
-此次崩溃已定位并修复：kernel IP0x1e4efca位于 `TryJanalaiHatcherControl()`，空victim传入 `JanalaiTactics.h → IsHatcher()` 触发读取0x48；控制入口及同批 `TickBossStrategy()` 新门补充目标非空检查。新增空victim与正常仇恨等待夹具在旧实现由ASan/UBSan复现同一空指针，修复后90项生产函数与6项调用顺序检查通过，WSL完整构建MD5 `4529caa83d620282aba706207e8fe401`，本地8086已恢复该版本，十人复活脱战停在副本外。遵守每轮一次开战，修复后未再次开战；两波接怪/全场死亡/炸弹/保护与右侧孵化者击杀耗时仍缺本版完整实战。证据在 `_agent_tmp/janalai_continue_20261129/attempt8/`、`audit8/`、`fix18/`；崩溃版二进制另存本地backups。
+此次崩溃已定位并修复：kernel IP0x1e4efca位于 `TryJanalaiHatcherControl()`，空victim传入 `JanalaiTactics.h → IsHatcher()` 触发读取0x48；控制入口及同批 `TickBossStrategy()` 新门补充目标非空检查。新增空victim与正常仇恨等待夹具在旧实现由ASan/UBSan复现同一空指针，修复后90项生产函数与6项调用顺序检查通过，WSL完整构建MD5 `4529caa83d620282aba706207e8fe401`，本地8086已恢复该版本，十人复活脱战停在副本外。attempt8轮遵守一次开战，修复后当轮未再次开战；该时点尚无修复版完整实战，后续attempt9见下段。证据在 `_agent_tmp/janalai_continue_20261129/attempt8/`、`audit8/`、`fix18/`；崩溃版二进制另存本地backups。
+
+**2026-11-29 attempt9完整实战补充与更正**：同版4529caa8仅开战一次，72.746秒团灭，末次Boss87.534%，未再次崩溃。第一对先杀24504已在左右0/0孵化时完成；累计20只时左右计数10/10、keep仍为23818，直到累计40只、两侧20/20才解除，解除至死亡8.403–9.514秒，撤回“首20后已经解除、仅击杀太慢才放出后20”的解释。全场只出现第一对孵化者，40幼龙生7死33剩，不能把tracker前20/后20当作两轮。单体输出已有仇恨豁免：PossibleAttackTargetsValue.cpp → NoThreatWait()、AttackAction.cpp → ShouldControlThreat()、DpsFsm.cpp → EvalThreat()；本地两个entry无显式仇恨覆盖规则，keep禁杀独立生效；两种孵化者模板Rank均0，精英AOE额外门不适用，普通范围伤害同样豁免仇恨等待。左右计数混合的产生原因未运行确证，未据此改Boss脚本。10名玩家共11次死亡（吐息3、幼龙近战7、幼龙43299一次）；844实际为奶萨/rsham，旧称奶德更正，21169自我复活及其后20%血量存活采样确认第二次死亡，不能去重。术士在首只幼龙出生前即被吐息点名击杀。炸弹42630直接致死0、逃生失败/路径拒绝0，仅为本场记录，不称全场通过。终态封存后独立清理，十人存活脱战场外，PID419/8086及运行MD5保持。本轮未改生产逻辑、未编译/重启或再次开战；证据入口 _agent_tmp/janalai_continue_20261129/attempt9/RESULT.md 与 audit9/。
 
 ### 10.8 实现顺序（2026-11-01 定）
 1. **火法**（无新能力，复用 FillCand/rank/时间轴）
@@ -17381,7 +17383,7 @@ Idle → Prep(自身 buff/油)
 | **治疗术降级（rank）** | 按缺口选等级：从**最小的能覆盖缺口的等级**开始往上试（超大缺口才用顶级）；用 `SpellIdAtRank` + 每等级的实际治疗量（`spell_template` 的 EffectBasePoints × 系数）。参数 `rank_safety`（默认 1.0，留多少余量） |
 | **职责分配** | 2026-11-29 修正旧描述：消费现有 `heal_role`（0自动、1坦克、2团队、3驱散）和场景显式分配；至少三名可用机器人治疗且没有场景名单覆盖时，`DpsFsm.cpp → HealDutyFor()` 自动留一名主看团队，其余优先分别照看存活坦克；显式职责优先。旧 `ai_playerbot_heal_assignment` 表及“自动按专精已经生效”的描述不再作为实现依据。 |
 
-2026-11-29 加亚莱续测后的治疗分工（通用默认设置，十人三治疗夹具42项通过）：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶德844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，attempt8短窗已记录三项治疗分工及多目标治疗；该场服务器空目标崩溃中断，满血绷带与全场存活仍未验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
+2026-11-29 加亚莱续测后的治疗分工（通用默认设置，十人三治疗夹具42项通过）：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶萨844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，attempt8短窗已记录三项治疗分工及多目标治疗；该场服务器空目标崩溃中断，满血绷带与全场存活仍未验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
 
 ### 11.3 判据与参数
 - `emergency_hp`（默认 35%）、`tank_hp`（默认 85%）、`raid_hp`（默认 80%）
