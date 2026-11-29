@@ -109,7 +109,7 @@ class WaypointMovementGenerator<Creature>
 
     private:
         void LoadPath(Creature& creature, int32 pathId, WaypointPathOrigin wpOrigin, uint32 overwriteEntry);
-        uint32 BuildIntPath(Movement::PointsArray& path, Creature& creature, G3D::Vector3 const& endPos);
+        uint32 BuildIntPath(Movement::PointsArray& path, Creature& creature, G3D::Vector3 const& endPos, bool& generated, bool& complete);
 
         bool IsQuagmirranPath(Creature const& creature) const;
         bool BuildQuagmirranPath(Movement::PointsArray& path, Creature& creature);

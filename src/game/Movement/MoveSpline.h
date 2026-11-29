@@ -59,6 +59,7 @@ namespace Movement
                 Result_NextCycle    = 0x04,
                 Result_NextSegment  = 0x08,
             };
+            enum class TerminationReason { Running, Arrived, PrefixEnd, Interrupted, Blocked };
             friend class PacketBuilder;
         protected:
             MySpline        spline;
@@ -76,6 +77,16 @@ namespace Movement
             int32           point_Idx_offset;
             bool            playerMovement;
             uint32          playerMovementSyncTime;
+            bool            pathComplete;
+            PathOrigin      pathOrigin;
+            std::vector<int32> pathPointIds;
+            uint32          pathCycleSize;
+            uint32          cyclicPathStart = 1;
+            bool            pendingCycle = false;
+            bool            cyclePacketPending = false;
+            TerminationReason terminationReason;
+            Location        blockedPosition;
+            uint32          blockedSplineId = 0;
 
             void init_spline(const MoveSplineInitArgs& args);
         protected:
@@ -93,7 +104,15 @@ namespace Movement
             const MySpline& _Spline() const { return spline;}
             int32 _currentSplineIdx() const { return point_Idx;}
             void _Finalize();
-            void _Interrupt() { splineflags.done = true;}
+            void _Interrupt() { splineflags.done = true; terminationReason = TerminationReason::Interrupted; pendingCycle = cyclePacketPending = false; }
+            void _BlockAt(Location const& position, uint32 sourceId = 0)
+            {
+                blockedPosition = position;
+                blockedSplineId = sourceId ? sourceId : m_Id;
+                splineflags.done = true;
+                terminationReason = TerminationReason::Blocked;
+                pendingCycle = cyclePacketPending = false;
+            }
             float GetElapsedValue() const { return float(time_passed) / Duration(); }
 
         public:
@@ -123,6 +142,14 @@ namespace Movement
 
             uint32 GetId() const { return m_Id;}
             bool Finalized() const { return splineflags.done; }
+            bool Arrived() const { return terminationReason == TerminationReason::Arrived; }
+            bool IsPathPrefix() const { return terminationReason == TerminationReason::PrefixEnd; }
+            bool HasNavmeshPath() const { return pathOrigin == PathOrigin::Navmesh; }
+            bool IsPathComplete() const { return pathComplete; }
+            TerminationReason GetTerminationReason() const { return terminationReason; }
+            uint32 GetBlockedSplineId() const { return blockedSplineId; }
+            bool CyclePacketPending() const { return cyclePacketPending; }
+            void ClearCyclePacket() { cyclePacketPending = false; }
             bool IsFalling() const { return splineflags.falling && !Finalized(); }
             bool isCyclic() const { return splineflags.cyclic; }
             FacingInfo const& GetFacing() const { return facing; }

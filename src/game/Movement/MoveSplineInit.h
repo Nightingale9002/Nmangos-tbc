@@ -63,6 +63,8 @@ namespace Movement
              * @param pointId - Id of fisrt point of the path. Example: when third path point will be done it will notify that pointId + 3 done
              */
             void MovebyPath(const PointsArray& controls, int32 path_offset = 0);
+            void MovebyPath(PathFinder const& path, int32 path_offset = 0);
+            void MovebyPath(const PointsArray& controls, PathOrigin origin, bool complete, int32 path_offset = 0);
 
             /* Initializes simple A to B mition, A is current unit's position, B is destination
              */
@@ -114,8 +116,20 @@ namespace Movement
     inline void MoveSplineInit::MovebyPath(const PointsArray& controls, int32 path_offset)
     {
         m_pathRejected = false;
+        args.pathOrigin = PathOrigin::Unverified;
+        args.pathComplete = true;
+        args.pathPointIds.clear();
+        args.pathCycleSize = 0;
+        args.cyclicPathStart = 1;
         args.path_Idx_offset = path_offset;
         args.path.assign(controls.begin(), controls.end());
+    }
+
+    inline void MoveSplineInit::MovebyPath(const PointsArray& controls, PathOrigin origin, bool complete, int32 path_offset)
+    {
+        MovebyPath(controls, path_offset);
+        args.pathOrigin = origin;
+        args.pathComplete = complete;
     }
 
     inline void MoveSplineInit::MoveTo(float x, float y, float z, bool generatePath, bool forceDestination)

@@ -25,8 +25,8 @@ class PointMovementGenerator : public MovementGenerator
 {
     public:
         PointMovementGenerator(uint32 id, float x, float y, float z, float o, bool generatePath, uint32 forcedMovement, float speed = 0.f, ObjectGuid guid = ObjectGuid(), uint32 relayId = 0) :
-            m_x(x), m_y(y), m_z(z), m_o(o), m_speed(speed), m_generatePath(generatePath), m_forcedMovement(forcedMovement), m_id(id), m_speedChanged(false),
-            m_guid(guid), m_relayId(relayId) {}
+            m_x(x), m_y(y), m_z(z), m_o(o), m_speed(speed), m_generatePath(generatePath), m_forcedMovement(forcedMovement), m_splineId(0), m_id(id), m_speedChanged(false),
+            m_guid(guid), m_relayId(relayId), m_retryTime(0) {}
         PointMovementGenerator(uint32 id, float x, float y, float z, bool generatePath, uint32 forcedMovement, float speed = 0.f) :
             PointMovementGenerator(id, x, y, z, 0, generatePath, forcedMovement, speed) {}
 
@@ -48,12 +48,14 @@ class PointMovementGenerator : public MovementGenerator
         float m_x, m_y, m_z, m_o, m_speed;
         bool m_generatePath;
         uint32 m_forcedMovement;
+        uint32 m_splineId;
 
     private:
         uint32 m_id;
         bool m_speedChanged;
         ObjectGuid m_guid;
         uint32 m_relayId;
+        uint32 m_retryTime;
 };
 
 class RetreatMovementGenerator : public PointMovementGenerator

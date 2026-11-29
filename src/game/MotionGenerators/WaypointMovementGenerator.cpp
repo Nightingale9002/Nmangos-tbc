@@ -445,7 +445,7 @@ void WaypointMovementGenerator<Creature>::UpdateQuagmirranPath(Creature& creatur
     else if (creature.movespline->Finalized())
     {
         Vector3 const actual(creature.GetPositionX(), creature.GetPositionY(), creature.GetPositionZ());
-        bool const arrived = (actual - m_quagmirranDestination).squaredMagnitude() <= 1.f;
+        bool const arrived = creature.movespline->Arrived() && (actual - m_quagmirranDestination).squaredMagnitude() <= 1.f;
         FinishQuagmirranLeg(creature, arrived ? "arrived" : "stopped-short");
         if (!arrived)
         {
@@ -459,7 +459,7 @@ void WaypointMovementGenerator<Creature>::UpdateQuagmirranPath(Creature& creatur
 }
 
 // return added travel time - TODO: implement caching of path
-uint32 WaypointMovementGenerator<Creature>::BuildIntPath(PointsArray& path, Creature& creature, Vector3 const& endPos)
+uint32 WaypointMovementGenerator<Creature>::BuildIntPath(PointsArray& path, Creature& creature, Vector3 const& endPos, bool& generated, bool& complete)
 {
     Vector3 startPos = path.back();
     uint32 travelTime = 0;
@@ -467,7 +467,13 @@ uint32 WaypointMovementGenerator<Creature>::BuildIntPath(PointsArray& path, Crea
     float creatureSpeed = creature.GetSpeed(speedType);
 
     PathFinder pathfinder(&creature, true);
-    pathfinder.calculate(startPos, endPos, true);
+    bool const ground = !creature.IsFlying() && !creature.IsLevitating() && !creature.IsHovering() &&
+        !creature.IsInWater() && !creature.GetTransport() && !creature.GetTransportInfo();
+    pathfinder.calculate(startPos, endPos, !ground);
+    complete = !ground || pathfinder.IsPathComplete();
+    if (ground && !pathfinder.IsPathExecutable() && !pathfinder.IsPathComplete())
+        return 0;
+    generated = generated && ground && pathfinder.IsPathExecutable();
     auto genPath = pathfinder.getPath();
 
     Vector3 firstPoint = startPos;
@@ -483,11 +489,8 @@ uint32 WaypointMovementGenerator<Creature>::BuildIntPath(PointsArray& path, Crea
         const float distance = offset.magnitude();
         travelTime += distance / creatureSpeed * 1000;
         path.push_back(point);
+        firstPoint = point;
     }
-    const Vector3 offset = endPos - firstPoint;
-    const float distance = offset.magnitude();
-    travelTime = distance / creatureSpeed * 1000;
-
     return travelTime;
 }
 
@@ -584,6 +587,8 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
 
     // compute path to next node and put it in the path
     uint32 travelTime = 0;
+    bool generated = true;
+    bool complete = true;
     if (m_quagmirranPath)
     {
         if (creature.IsInCombat() || !BuildQuagmirranPath(genPath, creature))
@@ -592,14 +597,15 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
             Stop(10000); // Bound retries/logging; a rejected leg never reaches a node.
             return;
         }
+        generated = !m_quagmirranFallback;
     }
     else
-        travelTime = BuildIntPath(genPath, creature, Vector3(nextNode->x, nextNode->y, nextNode->z));
+        travelTime = BuildIntPath(genPath, creature, Vector3(nextNode->x, nextNode->y, nextNode->z), generated, complete);
 
     bool looped = false;
     auto currPointItr = m_currentWaypointNode;
     // add more node until travel time is big enough
-    while (!m_quagmirranPath && !nextNode->delay && travelTime < MinimumPathTime)
+    while (!m_quagmirranPath && complete && !nextNode->delay && travelTime < MinimumPathTime)
     {
         // we'll add path to node after this one too to make animation more smoother
         auto nodeAfterItr = currPointItr;
@@ -629,7 +635,7 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
         // extend path only if next node is different than current node
         m_nodeIndexes.push_back(genPath.size() - 1);
         Vector3 nodeAfterCoord(nodeAfter.x, nodeAfter.y, nodeAfter.z);
-        travelTime += BuildIntPath(genPath, creature, nodeAfterCoord);
+        travelTime += BuildIntPath(genPath, creature, nodeAfterCoord, generated, complete);
         currPointItr = nodeAfterItr;
         nextNode = &nodeAfterItr->second;
     }
@@ -641,7 +647,12 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
     // waypoint patrol creatures to hover/sink. Trust the navmesh path.
 
     Movement::MoveSplineInit init(creature);
-    init.MovebyPath(genPath);
+    if (genPath.size() < 2)
+    {
+        Stop(1000);
+        return;
+    }
+    init.MovebyPath(genPath, generated ? Movement::PathOrigin::Navmesh : Movement::PathOrigin::Unverified, complete);
     if (nextNode->orientation && nextNode->delay != 0)
         init.SetFacing(*nextNode->orientation);
     if (m_forcedMovement == FORCED_MOVEMENT_WALK)
@@ -734,12 +745,26 @@ bool WaypointMovementGenerator<Creature>::Update(Creature& creature, const uint3
         }
         else
         {
+            // Consume crossed markers before retrying an unfinished final leg.
+            while (!m_nodeIndexes.empty() && creature.movespline->GetTerminationReason() != Movement::MoveSpline::TerminationReason::Blocked &&
+                creature.movespline->GetTerminationReason() != Movement::MoveSpline::TerminationReason::Interrupted &&
+                creature.movespline->currentPathIdx() >= m_nodeIndexes.front())
+            {
+                m_nodeIndexes.pop_front();
+                OnArrived(creature);
+                if (Stopped(creature))
+                    return true;
+            }
             if (creature.movespline->Finalized())
             {
-                // we arrived to a node either by movespline finalized or node reached while creature continue to move
-                OnArrived(creature);                    // fire script events
-                if (!Stopped(creature))                 // check if not stopped in OnArrived
-                    SendNextWayPointPath(creature);     // restart movement
+                if (creature.movespline->Arrived())
+                {
+                    OnArrived(creature);
+                    if (!Stopped(creature))
+                        SendNextWayPointPath(creature);
+                }
+                else
+                    Stop(1000);
             }
             else
             {
@@ -752,12 +777,6 @@ bool WaypointMovementGenerator<Creature>::Update(Creature& creature, const uint3
                 else
                     m_pathDuration -= diff;
 
-                if (!m_nodeIndexes.empty() && creature.movespline->currentPathIdx() >= m_nodeIndexes.front())
-                {
-                    // node reached while moving
-                    m_nodeIndexes.pop_front();
-                    OnArrived(creature);                // fire script events
-                }
             }
         }
     }

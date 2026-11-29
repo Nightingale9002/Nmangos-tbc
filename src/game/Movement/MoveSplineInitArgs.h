@@ -28,6 +28,10 @@ namespace Movement
 {
     typedef std::vector<Vector3> PointsArray;
 
+    // Only paths produced by a successful navigation query may carry Navmesh.
+    // Hand-authored paths and direct/shortcut fallbacks remain Unverified.
+    enum class PathOrigin { Unverified, Navmesh };
+
     union FacingInfo
     {
         struct
@@ -45,12 +49,17 @@ namespace Movement
     struct MoveSplineInitArgs
     {
             MoveSplineInitArgs(size_t path_capacity = 16) : path_Idx_offset(0),
-                velocity(0), splineId(0), slowed(0.f), playerMovement(false)
+                velocity(0), splineId(0), slowed(0.f), playerMovement(false),
+                pathOrigin(PathOrigin::Unverified), pathComplete(true)
             {
                 path.reserve(path_capacity);
             }
 
             PointsArray path;
+            // Optional original-waypoint progress for routes expanded by navigation.
+            std::vector<int32> pathPointIds;
+            uint32 pathCycleSize = 0;
+            uint32 cyclicPathStart = 1;
             FacingInfo facing;
             MoveSplineFlag flags;
             int32 path_Idx_offset;
@@ -58,6 +67,8 @@ namespace Movement
             uint32 splineId;
             float slowed;
             bool playerMovement;
+            PathOrigin pathOrigin;
+            bool pathComplete;
 
             /** Returns true to show that the arguments were configured correctly and MoveSpline initialization will succeed. */
             bool Validate(Unit* unit) const;

@@ -69,10 +69,10 @@ namespace Movement
             model && model->CollisionWidth > 0.f ? scale * model->CollisionWidth : DEFAULT_COLLISION_WIDTH};
     }
 
-    inline bool MovementSegmentClear(Unit const& unit, Vector3 const& from, Vector3 const& to)
+    inline float MovementSegmentFraction(Unit const& unit, Vector3 const& from, Vector3 const& to, bool dynamicOnly = false)
     {
         if ((to - from).squaredLength() < 0.000001f)
-            return true;
+            return 1.f;
 
         // Sweep a continuous upper body through WMO, M2 and dynamic collision.
         // Keep the previous waist-height lower boundary: feet/steps still belong
@@ -82,9 +82,15 @@ namespace Movement
         MovementBodySize const body = GetMovementBodySize(unit);
         float const radius = body.width * 0.5f;
         float const verticalRadius = std::min(radius, body.height * 0.25f);
-        return unit.GetMap()->SweepCapsule({{from.x, from.y, from.z + body.height * 0.5f + verticalRadius},
+        VMAP::CapsuleSweep const sweep = {{from.x, from.y, from.z + body.height * 0.5f + verticalRadius},
             {from.x, from.y, from.z + body.height - verticalRadius}, to - from, radius,
-            verticalRadius / radius}) >= 1.f;
+            verticalRadius / radius};
+        return dynamicOnly ? unit.GetMap()->SweepCapsuleDynamic(sweep) : unit.GetMap()->SweepCapsule(sweep);
+    }
+
+    inline bool MovementSegmentClear(Unit const& unit, Vector3 const& from, Vector3 const& to)
+    {
+        return MovementSegmentFraction(unit, from, to) >= 1.f;
     }
 
     inline bool MovementPathClear(Unit const& unit, PointsArray const& path)
@@ -134,10 +140,10 @@ namespace Movement
 
     // Observe each real linear segment, including cycle boundaries. A single
     // chord across a turn would falsely collide with the inside wall. On a
-    // blocked segment keep the last safe location and interrupt before callers
-    // publish the newly computed position.
-    template<class SegmentCheck>
-    bool AdvanceSplineWithCollision(MoveSpline& spline, uint32 diff, SegmentCheck const& clear, Location& safe)
+    // A sweep returns the safe fraction, so a blocked update retains the
+    // traversable part of its current segment as well as earlier segments.
+    template<class SegmentCheck, class CycleHandler>
+    bool AdvanceSplineWithCollision(MoveSpline& spline, uint32 diff, SegmentCheck const& clear, Location& safe, CycleHandler const& cycleHandler)
     {
         safe = spline.ComputePosition();
         Vector3 next = spline.CurrentDestination();
@@ -153,17 +159,31 @@ namespace Movement
                 end.y = next.y;
                 end.z = next.z;
             }
-            if (!clear(safe, end))
+            float const fraction = std::max(0.f, std::min(1.f, float(clear(safe, end))));
+            if (fraction < 1.f)
             {
+                Vector3 const contact = Vector3(safe).lerp(end, fraction);
+                safe = Location(contact, end.orientation);
                 blocked = true;
-                spline._Interrupt();
+                spline._BlockAt(safe);
                 return;
             }
             safe = end;
+            if (spline.CyclePacketPending())
+            {
+                spline.ClearCyclePacket();
+                cycleHandler();
+            }
             next = spline.CurrentDestination();
         };
         spline.updateState(diff, handler);
         return !blocked;
+    }
+
+    template<class SegmentCheck>
+    bool AdvanceSplineWithCollision(MoveSpline& spline, uint32 diff, SegmentCheck const& clear, Location& safe)
+    {
+        return AdvanceSplineWithCollision(spline, diff, clear, safe, []() {});
     }
 
     inline bool BotCombatGroundPathReachable(Unit const& bot, PointsArray const& path)

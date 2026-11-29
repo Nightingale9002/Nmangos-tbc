@@ -29,6 +29,8 @@ namespace Movement
 
     Location MoveSpline::ComputePosition() const
     {
+        if (terminationReason == TerminationReason::Blocked)
+            return blockedPosition;
         MANGOS_ASSERT(Initialized());
 
         float u = 1.f;
@@ -107,7 +109,7 @@ namespace Movement
         {
             uint32 cyclic_point = 0;
             if (splineflags.enter_cycle)
-                cyclic_point = 1;   // shouldn't be modified, came from client
+                cyclic_point = args.cyclicPathStart;
             spline.init_cyclic_spline(&args.path[0], args.path.size(), modes[args.flags.isSmooth()], cyclic_point);
         }
         else
@@ -145,6 +147,15 @@ namespace Movement
         point_Idx_offset = args.path_Idx_offset;
         playerMovement = args.playerMovement;
         playerMovementSyncTime = 0;
+        pathComplete = args.pathComplete;
+        pathOrigin = args.pathOrigin;
+        pathPointIds = args.pathPointIds;
+        pathCycleSize = args.pathCycleSize;
+        cyclicPathStart = args.cyclicPathStart;
+        blockedSplineId = 0;
+        pendingCycle = args.flags.cyclic && args.flags.enter_cycle && args.cyclicPathStart > 1;
+        cyclePacketPending = false;
+        terminationReason = args.flags.done ? TerminationReason::Interrupted : TerminationReason::Running;
         time_passed = 0;
 
         // detect Stop command
@@ -154,10 +165,26 @@ namespace Movement
             return;
         }
 
-        init_spline(args);
+        if (pendingCycle)
+        {
+            // The client protocol can remove only one entry vertex. Send the
+            // entire generated first lap as an ordinary finite spline, then
+            // publish a native cycle after all entry vertices have been left.
+            MoveSplineInitArgs firstLap = args;
+            firstLap.flags.cyclic = false;
+            firstLap.flags.enter_cycle = false;
+            firstLap.path.push_back(args.path[args.cyclicPathStart]);
+            if (!firstLap.pathPointIds.empty())
+                firstLap.pathPointIds.push_back(firstLap.pathPointIds[args.cyclicPathStart]);
+            splineflags = firstLap.flags;
+            init_spline(firstLap);
+            pathPointIds = firstLap.pathPointIds;
+        }
+        else
+            init_spline(args);
     }
 
-    MoveSpline::MoveSpline() : m_Id(0), speed(0), time_passed(0), point_Idx(0), point_Idx_offset(0), playerMovement(false), playerMovementSyncTime(0)
+    MoveSpline::MoveSpline() : m_Id(0), speed(0), time_passed(0), point_Idx(0), point_Idx_offset(0), playerMovement(false), playerMovementSyncTime(0), pathComplete(true), pathOrigin(PathOrigin::Unverified), pathCycleSize(0), terminationReason(TerminationReason::Interrupted)
     {
         splineflags.done = true;
     }
@@ -177,6 +204,8 @@ namespace Movement
     }
         CHECK(path.size() > 1);
         CHECK(velocity > 0.f);
+        CHECK(pathPointIds.empty() || pathPointIds.size() == path.size());
+        CHECK(!flags.cyclic || !flags.enter_cycle || cyclicPathStart < path.size());
         // CHECK(_checkPathBounds());
         return true;
 #undef CHECK
@@ -231,7 +260,28 @@ namespace Movement
             }
             else
             {
-                if (spline.isCyclic())
+                if (pendingCycle)
+                {
+                    MoveSplineInitArgs cycle;
+                    cycle.path.assign(spline.getPoints().begin() + spline.first() + cyclicPathStart,
+                        spline.getPoints().begin() + spline.last());
+                    if (!pathPointIds.empty())
+                        cycle.pathPointIds.assign(pathPointIds.begin() + cyclicPathStart, pathPointIds.end() - 1);
+                    cycle.flags = splineflags;
+                    cycle.flags.cyclic = true;
+                    cycle.flags.enter_cycle = false;
+                    cycle.velocity = speed;
+                    cycle.path_Idx_offset = point_Idx_offset;
+                    pendingCycle = false;
+                    cyclicPathStart = 0;
+                    splineflags = cycle.flags;
+                    pathPointIds = cycle.pathPointIds;
+                    time_passed = 0;
+                    init_spline(cycle);
+                    cyclePacketPending = true;
+                    result = Result_NextSegment;
+                }
+                else if (spline.isCyclic())
                 {
                     point_Idx = spline.first();
                     time_passed = time_passed % Duration();
@@ -244,7 +294,9 @@ namespace Movement
                         splineflags.enter_cycle = false;
 
                         MoveSplineInitArgs args{ (size_t)spline.getPointCount() };
-                        args.path.assign(spline.getPoints().begin() + spline.first() + 1, spline.getPoints().begin() + spline.last());
+                        args.path.assign(spline.getPoints().begin() + spline.first() + cyclicPathStart, spline.getPoints().begin() + spline.last());
+                        if (!pathPointIds.empty())
+                            args.pathPointIds.assign(pathPointIds.begin() + cyclicPathStart, pathPointIds.end());
                         args.facing = facing;
                         args.flags = splineflags;
                         args.path_Idx_offset = point_Idx_offset;
@@ -265,7 +317,12 @@ namespace Movement
                             args.velocity = (float)tempSpline.Duration() / Duration();
 
                             if (args.Validate(nullptr))
+                            {
+                                if (!pathPointIds.empty())
+                                    pathPointIds = args.pathPointIds;
+                                cyclicPathStart = 0;
                                 init_spline(args);
+                            }
                         }
                     }
                 }
@@ -305,6 +362,7 @@ namespace Movement
     void MoveSpline::_Finalize()
     {
         splineflags.done = true;
+        terminationReason = pathComplete ? TerminationReason::Arrived : TerminationReason::PrefixEnd;
         point_Idx = spline.last() - 1;
         time_passed = Duration();
     }
@@ -323,7 +381,16 @@ namespace Movement
 
     int32 MoveSpline::currentPathIdx() const
     {
-        int32 point = point_Idx_offset + point_Idx - spline.first() + (int)Finalized();
+        bool const reachedEnd = Arrived() || IsPathPrefix();
+        int32 const rawPoint = point_Idx - spline.first() + int(reachedEnd);
+        if (!pathPointIds.empty())
+        {
+            int32 point = point_Idx_offset + pathPointIds[std::min(size_t(std::max(0, rawPoint)), pathPointIds.size() - 1)];
+            if (isCyclic() && pathCycleSize)
+                point %= pathCycleSize;
+            return point;
+        }
+        int32 point = point_Idx_offset + rawPoint;
         if (isCyclic())
             point = point % (spline.last() - spline.first());
         return point;

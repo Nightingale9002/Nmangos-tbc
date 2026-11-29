@@ -159,7 +159,7 @@ bool TargetedMovementGeneratorMedium<T, D>::Update(T& owner, const uint32& time_
 
     HandleTargetedMovement(owner, time_diff);
 
-    if (owner.movespline->Finalized() && !i_targetReached) 
+    if (owner.movespline->Arrived() && !i_targetReached)
         HandleFinalizedMovement(owner);
 
     return true;
@@ -305,13 +305,15 @@ void ChaseMovementGenerator::HandleTargetedMovement(Unit& owner, const uint32& t
         return;
 
     this->i_recheckDistance.Reset(250);
+    bool const resume = owner.movespline->Finalized() && (owner.movespline->IsPathPrefix() ||
+        owner.movespline->GetTerminationReason() == Movement::MoveSpline::TerminationReason::Blocked);
     auto vectorDest = owner.movespline->FinalDestination();
     Position dest(vectorDest.x, vectorDest.y, vectorDest.z, 0.f);
     if (dest.x == 0 && dest.y == 0 && dest.z == 0)
         owner.GetPosition(dest.x, dest.y, dest.z, owner.GetTransport());
     if (m_currentMode != CHASE_MODE_DISTANCING)
     {
-        targetMoved = this->RequiresNewPosition(owner, dest); // uses transport coordinates
+        targetMoved = resume || this->RequiresNewPosition(owner, dest); // uses transport coordinates
 
         // Re-path when the server mover enters/leaves water so the chase spline
         // matches the new movement mode (otherwise it keeps walking the old
@@ -368,8 +370,13 @@ void ChaseMovementGenerator::HandleTargetedMovement(Unit& owner, const uint32& t
         else if (!targetMoved) // we do not need new position and we are reachable
             m_reachable = true;
     }
-    else if (this->i_speedChanged)
+    else if (this->i_speedChanged || resume)
     {
+        if (resume && this->i_path)
+        {
+            auto const& goal = this->i_path->getEndPosition();
+            dest = Position(goal.x, goal.y, goal.z, 0.f);
+        }
         if (GenericTransport* transport = owner.GetTransport()) // dispatch spline position needs global coordinates
             transport->CalculatePassengerPosition(dest.x, dest.y, dest.z);
         if (DispatchSplineToPosition(owner, dest.x, dest.y, dest.z, false, false, true))
@@ -899,7 +906,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
         return false;
     }
 
-    if (checkReachable)
+    if (checkReachable && this->i_path->IsPathComplete())
     {
         auto& lastPoint = path[path.size() - 1];
         if (!IsReachablePositionToTarget(owner, lastPoint.x, lastPoint.y, lastPoint.z, *this->i_target.getTarget()))
@@ -928,7 +935,8 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     }
 
     Movement::MoveSplineInit init(owner);
-    init.MovebyPath(path);
+    init.MovebyPath(path, !ownerInWater && this->i_path->IsPathExecutable() ?
+        Movement::PathOrigin::Navmesh : Movement::PathOrigin::Unverified, this->i_path->IsPathComplete());
     init.SetWalk(walk);
     if (owner.IsSlowedInCombat() && !walk)
         init.SetCombatSlowed(1.f - ((30.f - std::min(owner.GetHealthPercent(), 30.f)) * 1.67) / 100);
@@ -1279,6 +1287,9 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
 
     i_path->calculate(x, y, z);
 
+    bool generated = i_path->IsPathExecutable();
+    bool complete = i_path->IsPathComplete();
+
     auto& path = i_path->getPath();
 
     // A swimming follower goes straight to the target at its depth: the
@@ -1294,10 +1305,12 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
         path.push_back(G3D::Vector3(owner.GetPositionX(), owner.GetPositionY(), owner.GetPositionZ()));
         path.push_back(G3D::Vector3(x, y, z));
         i_path->setPathType(PATHFIND_NORMAL);
+        generated = false;
+        complete = true;
     }
 
     // Correct every path point Z to the real floor (floorZ)
-    if (owner.GetTypeId() == TYPEID_UNIT && !owner.IsFlying() && !owner.IsLevitating() && !owner.IsHovering() && !owner.IsInWater())
+    if (!generated && owner.GetTypeId() == TYPEID_UNIT && !owner.IsFlying() && !owner.IsLevitating() && !owner.IsHovering() && !owner.IsInWater())
     {
         for (auto& p : path)
         {
@@ -1326,7 +1339,7 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
 
         unstuck = true;
     }
-    else if (i_target->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED))
+    else if (!generated && i_target->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED))
     {
         // Trim path according to LoS when target is a PC unit
         // Follower needs to be able to see predicted location to prevent issues and exploits
@@ -1350,7 +1363,10 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
                 continue;
 
             if (i != 1)
+            {
                 path.resize(i);
+                complete = false;
+            }
             else if (!IsUnstuckAllowed(owner))
                 return false;
             else
@@ -1374,11 +1390,14 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
         // Follow's owner is Unit-typed; never down-cast to Creature without a
         // check (a Player owner would be UB). Creatures/pets relocate normally;
         // anything else falls back to a plain relocate (no teleport-snap).
-        if (Movement::ChecksMovementCollision(owner))
+        if (!owner.GetTransport() && !owner.GetTransportInfo() && !owner.IsFlying() &&
+            !owner.IsLevitating() && !owner.IsHovering() && !owner.IsInWater())
         {
             Movement::PointsArray const relocation = {
                 G3D::Vector3(owner.GetPositionX(), owner.GetPositionY(), owner.GetPositionZ()), G3D::Vector3(x, y, z)};
-            if (!Movement::MovementPathClear(owner, relocation) || !Movement::BotCombatGroundPathReachable(owner, relocation))
+            PathFinder direct(&owner);
+            direct.calculate(relocation.front(), relocation.back(), false, true);
+            if (!direct.IsPathExecutable() || !direct.IsPathComplete() || !Movement::MovementPathClear(owner, relocation))
                 return false;
         }
         if (owner.GetTypeId() == TYPEID_UNIT)
@@ -1399,7 +1418,7 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
     // path points differ a lot in Z and there is no clear line of sight
     // between them, the segment crosses terrain (hole/wall) - the path is
     // illegal, block it instead of letting the pet move through.
-    if (owner.GetTypeId() == TYPEID_UNIT && !owner.IsFlying() && !owner.IsLevitating() && !owner.IsHovering() && !owner.IsInWater())
+    if (!generated && owner.GetTypeId() == TYPEID_UNIT && !owner.IsFlying() && !owner.IsLevitating() && !owner.IsHovering() && !owner.IsInWater())
     {
         const float height = owner.GetCollisionHeight();
         for (size_t i = 1; i < path.size(); ++i)
@@ -1408,7 +1427,13 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
             {
                 if (!owner.GetMap()->IsInLineOfSight(path[i - 1].x, path[i - 1].y, path[i - 1].z + height,
                                                      path[i].x, path[i].y, path[i].z + height, true))
-                    return false;
+                {
+                    if (i == 1)
+                        return false;
+                    path.resize(i);
+                    complete = false;
+                    break;
+                }
             }
         }
     }
@@ -1416,7 +1441,7 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
     _addUnitStateMove(owner);
 
     Movement::MoveSplineInit init(owner);
-    init.MovebyPath(path);
+    init.MovebyPath(path, generated ? Movement::PathOrigin::Navmesh : Movement::PathOrigin::Unverified, complete);
     bool walking = EnableWalking();
 #ifdef ENABLE_PLAYERBOTS
     if (owner.IsPlayer() && !static_cast<Player&>(owner).isRealPlayer())
@@ -1619,6 +1644,8 @@ void FollowMovementGenerator::HandleTargetedMovement(Unit& owner, const uint32& 
             }
 
             targetSpeedChanged = (targetSpeedChanged && targetRelocation);
+            targetRelocation = targetRelocation || (owner.movespline->Finalized() &&
+                (owner.movespline->IsPathPrefix() || owner.movespline->GetTerminationReason() == Movement::MoveSpline::TerminationReason::Blocked));
             i_lastTargetPos = currentTargetPos;
         }
     }

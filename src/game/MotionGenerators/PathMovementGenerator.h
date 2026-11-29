@@ -56,6 +56,7 @@ class AbstractPathMovementGenerator : public MovementGenerator
 
     private:
         bool m_speedChanged;
+        uint32 m_retryTime = 0;
 };
 
 class FixedPathMovementGenerator : public AbstractPathMovementGenerator

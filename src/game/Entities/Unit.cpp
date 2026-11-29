@@ -51,6 +51,7 @@
 #include "Movement/BotKnockbackCollision.h"
 #include "vmap/CapsuleSweep.h"
 #include "Movement/MoveSpline.h"
+#include "Movement/packet_builder.h"
 #include "Entities/CreatureLinkingMgr.h"
 #include "Tools/Formulas.h"
 #include "Entities/Transports.h"
@@ -12173,8 +12174,15 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
     {
         Movement::Location safe;
         auto clear = [this](G3D::Vector3 const& from, G3D::Vector3 const& to)
-        { return Movement::MovementSegmentClear(*this, from, to); };
-        if (!Movement::AdvanceSplineWithCollision(*movespline, t_diff, clear, safe))
+        { return Movement::MovementSegmentFraction(*this, from, to, movespline->HasNavmeshPath()); };
+        auto sendCycle = [this]()
+        {
+            WorldPacket packet(SMSG_MONSTER_MOVE, 64);
+            packet << GetPackGUID();
+            Movement::PacketBuilder::WriteMonsterMove(*movespline, packet);
+            SendMessageToAllWhoSeeMeMove(packet, ObjectGuid());
+        };
+        if (!Movement::AdvanceSplineWithCollision(*movespline, t_diff, clear, safe, sendCycle))
         {
             // AdvanceSplineWithCollision already interrupted the spline. Publish
             // only the last safe position, including the player-movement stop.
@@ -12186,8 +12194,10 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
             if (!playerMovement)
                 DisableSpline();
             m_lastMoveTime = GetMap()->GetCurrentClockTime();
+            uint32 const blockedSplineId = movespline->GetId();
             Movement::MoveSplineInit stop(*this);
             stop.Stop(true);
+            movespline->_BlockAt(Movement::Location(GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation()), blockedSplineId);
             m_movesplineTimer.Reset(POSITION_UPDATE_DELAY);
             return;
         }
@@ -12322,7 +12332,8 @@ void Unit::DisableSpline()
         movespline->ClearPlayerMovement();
     }
     m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEFLAG_SPLINE_ENABLED | MOVEFLAG_FORWARD));
-    movespline->_Interrupt();
+    if (!movespline->Finalized())
+        movespline->_Interrupt();
 }
 
 void Unit::EndSpline()

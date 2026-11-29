@@ -36,6 +36,14 @@ namespace Movement
 {
     static thread_local uint32 splineCounter = 1;
 
+    void MoveSplineInit::MovebyPath(PathFinder const& path, int32 path_offset)
+    {
+        MovebyPath(path.getPath(), path.IsPathExecutable() ? PathOrigin::Navmesh : PathOrigin::Unverified,
+            path.IsPathComplete(), path_offset);
+        if (GroundBotMaySettle(unit))
+            m_pathRejected = !path.IsPathExecutable();
+    }
+
     void MoveSplineInit::MoveTo(const Vector3& dest, bool generatePath, bool forceDestination)
     {
         m_pathRejected = false;
@@ -45,22 +53,17 @@ namespace Movement
             bool const calculated = path.calculate(dest.x, dest.y, dest.z, forceDestination);
             if (calculated && !(path.getPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH | PATHFIND_SHORT)))
                 RestoreSwimPathDepth(unit, path.getPath(), dest);
-            MovebyPath(path.getPath());
-            // A failed PathFinder still carries a two-point shortcut. Ground
-            // bots must not execute that shortcut as a valid route through air.
-            // [2026-11-23 站长定案] **保持现状：不放行死路/抄近路**。
-            //   曾按"NPC 点移动不看 path type"改成放行（同层 + vmap 视线通），但站长判定
-            //   "那本质上等于允许 bot 穿门"——本服的 GO 碰撞是烘进 mmap 的静态墙，门的
-            //   vmap 几何并不存在，放行后 bot 会连**关着的门**一起穿过去。故恢复原闸门：
-            //   只要 PathType 带 NOPATH/SHORTCUT/NOT_USING_PATH/SHORT 就拒发 spline。
-            //   门的根治只能走数据层（不烘可开关的 GO），但那同样会让 bot 穿门，不做。
-            if (GroundBotMaySettle(unit))
-                m_pathRejected = !calculated || path.getPath().size() < 2 ||
-                    (path.getPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH | PATHFIND_SHORT)) ||
-                    !(path.getPathType() & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE));
+            MovebyPath(path);
+            if (!calculated && GroundBotMaySettle(unit))
+                m_pathRejected = true;
         }
         else
         {
+            args.pathOrigin = PathOrigin::Unverified;
+            args.pathComplete = true;
+            args.pathPointIds.clear();
+            args.pathCycleSize = 0;
+            args.cyclicPathStart = 1;
             args.path_Idx_offset = 0;
             args.path.resize(2);
             args.path[1] = dest;
@@ -98,9 +101,6 @@ namespace Movement
         if (m_pathRejected)
         {
             trace("path-rejected");
-            if (!unit.movespline->Finalized())
-                unit.UpdateSplinePosition();
-            Stop(true);
             return 0;
         }
         // show path in the client if need
@@ -403,25 +403,90 @@ namespace Movement
             return 0;
         }
 
-        // Validate the exact linear route that will be sent, after replacing
-        // its start and adjusting water heights. Both MoveTo and MovebyPath
-        // come through here; PathFinder success alone is not a wall test.
+        // Route hand-authored ground waypoints through the same generator. A
+        // later failed leg retains the earlier executable prefix, without
+        // granting a direct two-point shortcut navigation provenance.
+        if (!pathEmpty && args.pathOrigin == PathOrigin::Unverified &&
+            !args.flags.isSmooth() && !args.flags.falling && GroundBotMaySettle(unit))
+        {
+            PointsArray requested = args.path;
+            uint32 const originalSize = requested.size();
+            bool const requestedComplete = args.pathComplete;
+            if (args.flags.cyclic)
+                requested.push_back(requested[args.flags.enter_cycle ? 1 : 0]);
+            PointsArray generated{requested.front()};
+            std::vector<int32> pointIds{0};
+            bool complete = true;
+            for (size_t i = 1; i < requested.size(); ++i)
+            {
+                if ((requested[i] - generated.back()).squaredLength() < 0.000001f)
+                {
+                    pointIds.back() = i < originalSize ? int32(i) : (args.flags.enter_cycle ? 1 : 0);
+                    if (i == 1)
+                        args.cyclicPathStart = generated.size() - 1;
+                    continue;
+                }
+                PathFinder finder(&unit, true);
+                finder.calculate(generated.back(), requested[i], false);
+                if (!finder.IsPathExecutable())
+                {
+                    complete = false;
+                    break;
+                }
+                auto const& leg = finder.getPath();
+                generated.insert(generated.end(), leg.begin() + 1, leg.end());
+                pointIds.insert(pointIds.end(), leg.size() - 1, int32(i - 1));
+                if (finder.IsPathComplete())
+                    pointIds.back() = i < originalSize ? int32(i) : (args.flags.enter_cycle ? 1 : 0);
+                if (i == 1)
+                    args.cyclicPathStart = generated.size() - 1;
+                if (!finder.IsPathComplete())
+                {
+                    complete = false;
+                    break;
+                }
+            }
+            if (generated.size() < 2)
+            {
+                trace("no-executable-prefix");
+                return 0;
+            }
+            if (args.flags.cyclic && complete && requestedComplete)
+            {
+                // The final generated closing point becomes the virtual cyclic
+                // endpoint; retain its intermediate route, without duplicating it.
+                generated.pop_back();
+                pointIds.pop_back();
+                if (!args.cyclicPathStart)
+                    args.flags.enter_cycle = false;
+            }
+            args.path.swap(generated);
+            args.pathPointIds.swap(pointIds);
+            args.pathCycleSize = args.flags.cyclic ? originalSize : 0;
+            args.pathOrigin = PathOrigin::Navmesh;
+            args.pathComplete = requestedComplete && complete;
+        }
+
+        // Non-ground direct routes retain their original collision semantics.
         char const* rejectedRoute = nullptr;
-        if (!pathEmpty && !args.flags.isSmooth() && !args.flags.falling && ChecksMovementCollision(unit))
+        if (!pathEmpty && args.pathOrigin == PathOrigin::Unverified &&
+            !args.flags.isSmooth() && !args.flags.falling && ChecksMovementCollision(unit))
         {
             if (!MovementPathClear(unit, args.path)) rejectedRoute = "path-collision";
             else if (args.flags.cyclic && !MovementSegmentClear(unit, args.path.back(), args.path[args.flags.enter_cycle ? 1 : 0]))
                 rejectedRoute = "cycle-collision";
-            else if (!BotCombatGroundPathReachable(unit, args.path)) rejectedRoute = "pursuer-unreachable";
         }
         if (rejectedRoute)
         {
             trace(rejectedRoute);
-            PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: collision or pursuer cannot reach route, pathPoints=%zu", args.path.size());
-            if (!move_spline.Finalized())
-                unit.UpdateSplinePosition();
-            Stop(true);
+            PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: unverified route collision, pathPoints=%zu", args.path.size());
             return 0;
+        }
+
+        if (!args.pathComplete)
+        {
+            args.flags.cyclic = false;
+            args.flags.enter_cycle = false;
         }
 
         args.splineId = splineCounter++;

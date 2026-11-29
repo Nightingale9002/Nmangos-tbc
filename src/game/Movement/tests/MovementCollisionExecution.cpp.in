@@ -1,0 +1,433 @@
+int failures = 0, checks = 0;
+void check(bool good, char const* name)
+{
+    ++checks;
+    if (!good) { ++failures; std::cout << "FAIL " << name << '\n'; }
+}
+bool near(float a, float b) { return std::fabs(a - b) < .005f; }
+void initialize(Movement::MoveSpline& spline, Movement::PointsArray path, bool complete = true, bool cyclic = false)
+{
+    Movement::MoveSplineInitArgs args;
+    args.path = path;
+    args.velocity = 4.f;
+    args.pathComplete = complete;
+    args.pathOrigin = Movement::PathOrigin::Navmesh;
+    args.flags.cyclic = cyclic;
+    spline.Initialize(args);
+}
+enum { UNIT_STAT_ROAMING = 1, UNIT_STAT_ROAMING_MOVE = 2, UNIT_STAT_CAN_NOT_MOVE = 4, UNIT_STAT_NOT_MOVE = 8 };
+struct PointMovementGenerator
+{
+    bool m_speedChanged = false, m_generatePath = true;
+    uint32 m_splineId = 0, m_retryTime = 0;
+    int informed = 0, replans = 0;
+    void Initialize(Unit&) { ++replans; }
+    void Move(Unit&) { ++replans; }
+    void MovementInform(Unit&) { ++informed; }
+    void Finalize(Unit&);
+    bool Update(Unit&, uint32 const&);
+};
+// INSERT_POINT_UPDATE
+// INSERT_POINT_FINALIZE
+
+template<class> class WaypointMovementGenerator;
+template<> class WaypointMovementGenerator<Creature>
+{
+public:
+    struct Node { uint32 delay = 0; };
+    std::map<int,Node> nodes{{1,{}},{2,{}},{3,{}},{4,{}}};
+    std::map<int,Node>* i_path = &nodes;
+    std::map<int,Node>::iterator m_currentWaypointNode = nodes.begin();
+    std::list<int32> m_nodeIndexes;
+    bool m_quagmirranPath = false, m_quagmirranLegActive = false, m_speedChanged = false;
+    uint32 m_quagmirranSplineId = 0;
+    int m_pathDuration = 10000, pause = 0, informed = 0, replans = 0;
+    void FinishQuagmirranLeg(Creature&, char const*) {}
+    void UpdateQuagmirranPath(Creature&, uint32) {}
+    bool Stopped(Creature&) { return pause > 0; }
+    bool CanMove(uint32 diff, Creature&) { pause -= diff; return pause <= 0; }
+    void Stop(int time) { pause = time; }
+    void OnArrived(Creature&) { ++informed; ++m_currentWaypointNode; }
+    void SendNextWayPointPath(Creature&) { ++replans; }
+    bool Update(Creature&, uint32 const&);
+    uint32 BuildIntPath(Movement::PointsArray&, Creature&, G3D::Vector3 const&, bool&, bool&);
+};
+// INSERT_WAYPOINT_UPDATE
+struct TargetedCompletion
+{
+    bool i_targetReached = false;
+    unsigned informed = 0;
+    void HandleFinalizedMovement(Unit&) { i_targetReached=true; ++informed; }
+    void Update(Unit& owner)
+    {
+        // INSERT_TARGETED_ARRIVAL
+    }
+};
+bool chaseResume(Unit& owner)
+{
+    // INSERT_CHASE_RESUME
+    return resume;
+}
+bool followResume(Unit& owner, bool targetRelocation = false)
+{
+    // INSERT_FOLLOW_RESUME
+    return targetRelocation;
+}
+
+// The query double returns a prefix at y=6. It cannot grant provenance to
+// direct points: the production loop has to request and retain that result.
+enum { PATHFIND_NORMAL=1, PATHFIND_INCOMPLETE=2, PATHFIND_NOPATH=4, PATHFIND_SHORTCUT=8, PATHFIND_NOT_USING_PATH=16, PATHFIND_SHORT=32 };
+class PathFinder
+{
+    Movement::PointsArray path;
+    bool executable = false, complete = false;
+public:
+    static inline unsigned calls = 0;
+    static inline bool blockReturn = false;
+    static inline bool nextNative = false;
+    static inline bool calculateResult = true;
+    static inline uint32 nextType = PATHFIND_NORMAL;
+    bool native = nextNative;
+    explicit PathFinder(Unit*, bool = false) {}
+    void calculate(G3D::Vector3 from, G3D::Vector3 to, bool)
+    {
+        ++calls;
+        executable = from.y < 6.f;
+        complete = to.y <= 6.f;
+        G3D::Vector3 end(to.x, std::min(to.y, 6.f), to.z);
+        if (blockReturn && to.y == 0.f && from.y > 0.f)
+        {
+            complete = false;
+            end = (from + to) * .5f;
+        }
+        path = {from, (from + end) * .5f, end};
+    }
+    bool calculate(float x, float y, float z, bool force)
+    { calculate({0,0,0},{x,y,z},force); return calculateResult; }
+    bool IsPathExecutable() const { return !native && executable; }
+    bool IsPathComplete() const { return native || complete; }
+    Movement::PointsArray const& getPath() const { return path; }
+    Movement::PointsArray& getPath() { return path; }
+    uint32 getPathType() const { return nextType; }
+};
+// INSERT_PATH_RESULT
+namespace Movement
+{
+    unsigned depthRestores = 0;
+    void RestoreSwimPathDepth(Unit const&, PointsArray& path, Vector3 const& requested)
+    {
+        ++depthRestores;
+        path.back().z=requested.z;
+    }
+}
+// INSERT_MOVE_TO
+using Movement::PointsArray;
+using G3D::Vector3;
+// INSERT_WAYPOINT_BUILD
+int prepare(Unit& unit, Movement::MoveSplineInitArgs& args)
+{
+    using namespace Movement;
+    (void)unit;
+    bool const pathEmpty = args.path.empty();
+    auto trace = [](char const*) {};
+    // INSERT_ROUTE_GENERATION
+    // INSERT_PREFIX_FLAGS
+    return 1;
+}
+
+int main()
+{
+    using namespace Movement;
+    {
+        Unit actor;
+        PathFinder::nextNative=true;
+        PathFinder::nextType=PATHFIND_NORMAL;
+        depthRestores=0;
+        MoveSplineInit init(actor);
+        init.MoveTo({0,4,2},true,false);
+        check(depthRestores==1, "production MoveTo restores requested depth on valid native swimming path");
+        check(init.args.pathOrigin==PathOrigin::Unverified && init.args.pathComplete, "swim depth restoration does not fabricate navmesh admission");
+        PathFinder::nextType=PATHFIND_NORMAL|PATHFIND_INCOMPLETE;
+        init.MoveTo({0,4,2},true,false);
+        check(depthRestores==2, "production MoveTo retains native depth handling on legal incomplete corridor");
+        unsigned const priorRestores=depthRestores;
+        for (uint32 type : {uint32(PATHFIND_NOPATH),uint32(PATHFIND_SHORTCUT),uint32(PATHFIND_NOT_USING_PATH),uint32(PATHFIND_SHORT)})
+        {
+            PathFinder::nextType=type;
+            init.MoveTo({0,4,2},true,false);
+        }
+        check(depthRestores==priorRestores, "production MoveTo does not rewrite invalid native shortcut depth");
+        PathFinder::nextType=PATHFIND_NORMAL;
+        PathFinder::calculateResult=false;
+        init.MoveTo({0,4,2},true,false);
+        check(depthRestores==priorRestores, "failed calculation never restores native depth");
+        PathFinder::calculateResult=true;
+        PathFinder::nextNative=false;
+        PathFinder::calls=0;
+    }
+    for (float wallAt : {1.f, 5.f, 9.f})
+    {
+        MoveSpline spline;
+        initialize(spline, {{0,0,0},{0,4,0},{0,8,0},{0,12,0}});
+        Location safe;
+        auto sweep = [wallAt](Vector3 const& from, Vector3 const& to)
+        { return to.y <= wallAt ? 1.f : (wallAt - from.y) / (to.y - from.y); };
+        check(!AdvanceSplineWithCollision(spline, 10000, sweep, safe), "first/middle/final obstruction stops");
+        check(near(safe.y, wallAt), "collision retains traversable part of blocked segment");
+        check(near(spline.ComputePosition().y, safe.y), "blocked spline and published contact agree");
+        check(spline.GetTerminationReason() == MoveSpline::TerminationReason::Blocked && !spline.Arrived(), "blocked is not arrived");
+    }
+    {
+        MoveSpline spline;
+        initialize(spline, {{0,0,0},{0,4,0},{4,4,0},{4,0,0}}, true, true);
+        Location safe;
+        auto sweep = [](Vector3 const& from, Vector3 const& to)
+        { return from.y == 0.f && to.y == 0.f && from.x > to.x ? .5f : 1.f; };
+        check(!AdvanceSplineWithCollision(spline, spline.Duration()+10000, sweep, safe), "cycle closing edge checked incrementally");
+        check(near(safe.x,2.f) && near(safe.y,0.f), "cycle retains safe fraction");
+    }
+    {
+        MoveSpline spline;
+        initialize(spline, {{0,0,0},{0,4,0}}, false);
+        spline.updateState(spline.Duration()+1);
+        check(spline.IsPathPrefix() && !spline.Arrived(), "prefix end differs from arrival");
+        initialize(spline, {{0,0,0},{0,4,0}});
+        spline._Interrupt();
+        check(!spline.Arrived() && spline.GetTerminationReason() == MoveSpline::TerminationReason::Interrupted, "cancellation differs from arrival");
+        initialize(spline, {{0,0,0},{0,4,0}});
+        spline.updateState(spline.Duration()+1);
+        check(spline.Arrived(), "real destination arrives");
+    }
+    {
+        Player actor;
+        initialize(actor.spline, {{0,0,0},{0,4,0},{0,8,0}});
+        wall = 5.f;
+        blocked = false;
+        actor.UpdateSplineMovement(10000);
+        check(lastDynamicOnly, "generated route checks dynamic obstacles only");
+        check(near(actor.pos.y,5.f) && near(actor.m_movementInfo.GetPos().y,5.f), "server and movement info share contact");
+        check(actor.spline.GetTerminationReason() == MoveSpline::TerminationReason::Blocked && !actor.spline.Arrived(), "stop packet preserves blocked reason");
+        check(!actor.packets.empty(), "collision emits stop packet");
+        if (!actor.packets.empty())
+        {
+            auto packet = actor.packets.back();
+            packet.readPackGUID();
+            float x,y,z; packet >> x >> y >> z;
+            check(near(y,5.f), "ordinary stop packet publishes contact");
+        }
+        wall = std::numeric_limits<float>::infinity();
+    }
+    {
+        Player actor;
+        initialize(actor.spline, {{0,0,0},{0,4,0}});
+        actor.UpdateSplineMovement(10000);
+        check(actor.spline.Arrived() && near(actor.pos.y,4.f), "normal unit arrival survives DisableSpline cleanup");
+        initialize(actor.spline, {{0,4,0},{0,8,0}}, false);
+        actor.UpdateSplineMovement(10000);
+        check(actor.spline.IsPathPrefix() && !actor.spline.Arrived(), "unit prefix survives DisableSpline cleanup");
+    }
+    {
+        Unit actor;
+        PointMovementGenerator point;
+        initialize(actor.spline, {{0,0,0},{0,4,0}}, false);
+        point.m_splineId = actor.spline.GetId();
+        // Give this spline a non-zero identity as a launched spline would have.
+        MoveSplineInitArgs args; args.path={{0,0,0},{0,4,0}}; args.velocity=4; args.splineId=9; args.pathComplete=false;
+        actor.spline.Initialize(args); point.m_splineId=9;
+        actor.spline.updateState(10000);
+        check(point.Update(actor, 400) && point.replans == 0, "prefix waits before replanning");
+        check(point.Update(actor, 600) && point.replans == 1, "prefix replans original point at bounded interval");
+        point.Finalize(actor);
+        check(point.informed == 0, "point prefix sends no arrival callback");
+        args.pathComplete=true; actor.spline.Initialize(args); actor.spline._Interrupt();
+        point.Finalize(actor); check(point.informed == 0, "point cancellation sends no arrival callback");
+        actor.spline.Initialize(args); actor.spline._BlockAt({0,2,0,0});
+        point.Finalize(actor); check(point.informed == 0, "point obstruction sends no arrival callback");
+        actor.spline.Initialize(args); actor.spline.updateState(10000);
+        point.Finalize(actor); check(point.informed == 1, "real point arrival informs once");
+        point.Finalize(actor); check(point.informed == 1, "repeated finalize cannot duplicate callback");
+        point.m_splineId=10; point.Finalize(actor); check(point.informed == 1, "unrelated finalized spline cannot inform point");
+    }
+    {
+        Unit actor;
+        MoveSplineInitArgs args;
+        args.path={{0,0,0},{0,4,0},{0,10,0},{0,20,0}};
+        check(prepare(actor,args) && args.pathOrigin == PathOrigin::Navmesh, "hand-authored points are actually generated");
+        check(args.path.size()==5 && near(args.path.back().y,6.f) && !args.pathComplete, "far obstruction preserves generated prefix");
+        check(PathFinder::calls==2, "no queries beyond first incomplete leg");
+        MoveSpline spline;
+        args.velocity=4.f;
+        spline.Initialize(args);
+        spline.updateState(501);
+        check(spline.currentPathIdx()==0, "inserted intermediate point cannot impersonate original waypoint");
+        spline.updateState(500);
+        check(spline.currentPathIdx()==1, "reached original waypoint retains original id");
+        spline.updateState(10000);
+        check(spline.currentPathIdx()==1 && spline.IsPathPrefix(), "prefix end cannot impersonate next requested waypoint");
+        args.path={{0,6,0},{0,10,0}}; args.pathOrigin=PathOrigin::Unverified;
+        check(!prepare(actor,args), "no safe starting prefix is rejected");
+        args.path={{0,0,0},{0,4,0}}; args.pathOrigin=PathOrigin::Unverified; args.flags.cyclic=true; args.pathComplete=true;
+        PathFinder::blockReturn=true;
+        check(prepare(actor,args) && !args.pathComplete && !args.flags.cyclic && near(args.path.back().y,2.f), "failed loop closing retains first-lap safe prefix");
+    }
+    {
+        Creature actor;
+        WaypointMovementGenerator<Creature> waypoint;
+        initialize(actor.spline, {{0,0,0},{0,4,0}}, false);
+        actor.spline.updateState(10000);
+        waypoint.Update(actor, 1);
+        check(waypoint.informed==0 && waypoint.pause==1000, "waypoint prefix schedules retry without arrival");
+        waypoint.Update(actor,400);
+        check(waypoint.replans==0 && waypoint.informed==0, "waypoint prefix does not replan every tick");
+        waypoint.Update(actor,600);
+        check(waypoint.replans==1 && waypoint.informed==0, "waypoint prefix retries original node");
+        waypoint.pause=0;
+        initialize(actor.spline, {{0,0,0},{0,4,0}});
+        actor.spline._BlockAt({0,2,0,0});
+        waypoint.m_nodeIndexes={1};
+        waypoint.Update(actor,1);
+        check(waypoint.informed==0, "blocked waypoint cannot inform from advanced spline index");
+        waypoint.pause=0;
+        initialize(actor.spline, {{0,0,0},{0,4,0}});
+        actor.spline._Interrupt();
+        waypoint.Update(actor,1);
+        check(waypoint.informed==0, "cancelled waypoint cannot inform");
+        waypoint.pause=0;
+        waypoint.m_nodeIndexes={1,2};
+        initialize(actor.spline, {{0,0,0},{0,4,0},{0,8,0},{0,10,0}}, false);
+        actor.spline.updateState(10000);
+        waypoint.Update(actor,1);
+        check(waypoint.informed==2, "prefix informs only original nodes genuinely crossed before unfinished leg");
+        WaypointMovementGenerator<Creature> arrived;
+        initialize(actor.spline, {{0,0,0},{0,4,0}});
+        actor.spline.updateState(10000);
+        arrived.Update(actor,1);
+        check(arrived.informed==1 && arrived.replans==1, "real waypoint arrival informs and advances");
+    }
+    {
+        Player actor;
+        MoveSplineInitArgs args; args.path={{0,0,0},{0,4,0},{0,8,0}};
+        args.velocity=4.f; args.splineId=99; args.pathOrigin=PathOrigin::Navmesh;
+        actor.spline.Initialize(args);
+        PointMovementGenerator point; point.m_splineId=99;
+        wall=5.f;
+        actor.UpdateSplineMovement(10000);
+        check(actor.spline.GetId()!=99 && actor.spline.GetBlockedSplineId()==99, "production stop changes packet id and retains blocked source id");
+        check(point.Update(actor,1000) && point.replans==1 && point.informed==0, "point resumes after production collision stop replaced spline id");
+        PointMovementGenerator foreign; foreign.m_splineId=98;
+        check(!foreign.Update(actor,1000) && foreign.replans==0, "point does not resume an unrelated blocked spline");
+        TargetedCompletion targeted;
+        targeted.Update(actor);
+        check(targeted.informed==0 && chaseResume(actor) && followResume(actor), "blocked chase/follow request continuation without arrival");
+        args.pathComplete=false; actor.spline.Initialize(args); actor.spline.updateState(10000);
+        targeted.Update(actor);
+        check(targeted.informed==0 && chaseResume(actor) && followResume(actor), "prefix chase/follow request continuation without arrival");
+        args.pathComplete=true; actor.spline.Initialize(args); actor.spline._Interrupt();
+        targeted.Update(actor);
+        check(targeted.informed==0 && !chaseResume(actor) && !followResume(actor), "cancelled chase/follow do not claim arrival or automatic continuation");
+        actor.spline.Initialize(args); actor.spline.updateState(10000);
+        targeted.Update(actor); targeted.Update(actor);
+        check(targeted.informed==1 && !chaseResume(actor) && !followResume(actor), "true targeted arrival informs once");
+        wall=std::numeric_limits<float>::infinity();
+    }
+    {
+        Unit actor;
+        PathFinder native(&actor, true);
+        native.calculate({0,0,0},{0,4,0},false);
+        native.native=true;
+        MoveSplineInit init(actor);
+        init.MovebyPath(native);
+        check(init.args.pathOrigin==PathOrigin::Unverified && init.args.pathComplete, "native result preserves completeness without claiming navmesh");
+        init.args.velocity=4.f;
+        actor.spline.Initialize(init.args);
+        actor.spline.updateState(10000);
+        check(actor.spline.Arrived(), "native full route naturally arrives");
+        init.args.flags.cyclic=true;
+        actor.spline.Initialize(init.args);
+        actor.spline.updateState(10000);
+        check(actor.spline.isCyclic() && !actor.spline.Finalized(), "native full route preserves native cycle semantics");
+    }
+    {
+        Creature actor;
+        WaypointMovementGenerator<Creature> waypoint;
+        PointsArray path{{0,0,0}};
+        bool generated=true, complete=true;
+        PathFinder::nextNative=true;
+        check(waypoint.BuildIntPath(path,actor,{0,4,0},generated,complete)>0 && path.size()>1 && !generated && complete,
+            "NPC native full route retained as unverified by production waypoint builder");
+        PathFinder::nextNative=false;
+        path={{0,6,0}}; generated=complete=true;
+        check(!waypoint.BuildIntPath(path,actor,{0,10,0},generated,complete) && path.size()==1 && !complete,
+            "waypoint builder rejects ground route with no executable prefix");
+    }
+    {
+        Unit actor;
+        PathFinder::blockReturn=false;
+        MoveSplineInitArgs args;
+        args.path={{-4,0,0},{0,0,0},{0,4,0},{4,4,0},{4,0,0}};
+        args.flags.cyclic=true; args.flags.enter_cycle=true; args.velocity=4.f;
+        check(prepare(actor,args) && args.pathComplete && args.cyclicPathStart==2, "generated cycle remembers expanded entry start");
+        actor.spline.Initialize(args);
+        check(!actor.spline.isCyclic() && !actor.spline.Arrived(), "expanded entry first lap is finite and has not arrived");
+        WorldPacket firstPacket(SMSG_MONSTER_MOVE,64);
+        PacketBuilder::WriteMonsterMove(actor.spline,firstPacket);
+        firstPacket.rpos(12+4+1);
+        uint32 flags; firstPacket >> flags;
+        check(!(flags & (MoveSplineFlag::Cyclic | MoveSplineFlag::Enter_Cycle)), "first monster packet uses native finite flags");
+        ByteBuffer create;
+        PacketBuilder::WriteCreate(actor.spline,create);
+        create >> flags;
+        check(!(flags & (MoveSplineFlag::Cyclic | MoveSplineFlag::Enter_Cycle)), "first Create packet agrees with finite server spline");
+        Location safe;
+        auto open=[](G3D::Vector3 const&, G3D::Vector3 const&) { return 1.f; };
+        uint32 const firstLap = actor.spline.Duration();
+        unsigned cyclePackets=0;
+        auto sendCycle=[&]()
+        {
+            ++cyclePackets;
+            WorldPacket packet(SMSG_MONSTER_MOVE,64);
+            PacketBuilder::WriteMonsterMove(actor.spline,packet);
+            packet.rpos(12+4+1);
+            uint32 cycleFlags; packet >> cycleFlags;
+            check((cycleFlags & MoveSplineFlag::Cyclic) && !(cycleFlags & MoveSplineFlag::Enter_Cycle), "continuation packet is native cycle without entry");
+        };
+        check(AdvanceSplineWithCollision(actor.spline,firstLap,open,safe,sendCycle), "generated first lap completes");
+        check(cyclePackets==1 && actor.spline.isCyclic() && !actor.spline.Arrived(), "first lap continues directly as cycle without final arrival");
+        check(near(safe.x,0.f) && near(safe.y,0.f) && actor.spline.currentPathIdx()==1, "first wrap reaches first original node id");
+        bool repeatedEntry = false;
+        auto const& points=actor.spline._Spline().getPoints();
+        for (auto const& point : points)
+            repeatedEntry = repeatedEntry || point.x<-.001f;
+        check(!repeatedEntry && near(points[actor.spline._Spline().first()].x,0.f), "expanded entry points removed before second lap");
+        actor.spline.updateState(actor.spline.ComputeTimeToIndex(actor.spline._Spline().first()+2));
+        check(actor.spline.currentPathIdx()==2, "second lap reports original node id after inserted midpoint");
+        auto observe=[&](G3D::Vector3 const& from, G3D::Vector3 const& to)
+        { repeatedEntry = repeatedEntry || from.x<-.001f || to.x<-.001f; return 1.f; };
+        check(AdvanceSplineWithCollision(actor.spline,actor.spline.Duration()*2,observe,safe) && !repeatedEntry && !actor.spline.Finalized(), "second and third generated laps never repeat approach entry");
+        actor.spline.Initialize(args);
+        cyclePackets=0;
+        auto closed=[](G3D::Vector3 const&, G3D::Vector3 const&) { return .5f; };
+        check(!AdvanceSplineWithCollision(actor.spline,firstLap+1000,closed,safe,sendCycle) && cyclePackets==0, "blocked first lap cannot publish pending cycle");
+        actor.spline.Initialize(args);
+        actor.spline._Interrupt();
+        check(actor.spline.Finalized() && !actor.spline.CyclePacketPending(), "cancelled first lap clears continuation packet");
+        actor.spline.Initialize(args);
+        cyclePackets=0;
+        check(AdvanceSplineWithCollision(actor.spline,firstLap+1000,open,safe,sendCycle) && cyclePackets==1 && safe.y>0.f, "large tick publishes cycle once and preserves post-wrap progress");
+        Player moving;
+        moving.spline.Initialize(args);
+        moving.UpdateSplineMovement(firstLap+1000);
+        check(moving.packets.size()==1 && moving.spline.isCyclic() && moving.pos.y>0.f, "production Unit sends native cycle and publishes remaining tick progress");
+        if (!moving.packets.empty())
+        {
+            auto packet=moving.packets.front();
+            packet.readPackGUID();
+            float x,y,z; packet >> x >> y >> z;
+            uint32 id; uint8 type; packet >> id >> type >> flags;
+            check(near(x,0.f) && near(y,0.f) && (flags & MoveSplineFlag::Cyclic) && !(flags & MoveSplineFlag::Enter_Cycle), "production continuation packet starts at true first loop node");
+        }
+    }
+    std::cout << (failures ? "FAIL" : "PASS") << " checks=" << checks << " failures=" << failures
+        << " real_spline=1 world_server=0 game_test=0\n";
+    return failures ? 1 : 0;
+}

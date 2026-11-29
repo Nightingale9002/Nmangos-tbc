@@ -30,14 +30,10 @@ void PointMovementGenerator::Initialize(Unit& unit)
     if (unit.hasUnitState(UNIT_STAT_NO_FREE_MOVE | UNIT_STAT_NOT_MOVE))
         return;
 
-    // Stop any previously dispatched splines no matter the source
+    // Sample the old route before planning; Launch replaces it only after the
+    // new candidate has been accepted.
     if (!unit.movespline->Finalized() && !m_speedChanged)
-    {
-        if (unit.IsClientControlled())
-            unit.StopMoving(true);
-        else
-            unit.InterruptMoving();
-    }
+        unit.UpdateSplinePosition();
 
     unit.addUnitState(UNIT_STAT_ROAMING | UNIT_STAT_ROAMING_MOVE);
 
@@ -58,8 +54,11 @@ void PointMovementGenerator::Finalize(Unit& unit)
         else
             unit.InterruptMoving();
     }
-    else
+    else if (m_splineId && unit.movespline->GetId() == m_splineId && unit.movespline->Arrived())
+    {
+        m_splineId = 0;
         MovementInform(unit);
+    }
 }
 
 void PointMovementGenerator::Interrupt(Unit& unit)
@@ -74,7 +73,7 @@ void PointMovementGenerator::Reset(Unit& unit)
     Initialize(unit);
 }
 
-bool PointMovementGenerator::Update(Unit& unit, const uint32&/* diff*/)
+bool PointMovementGenerator::Update(Unit& unit, const uint32& diff)
 {
     if (unit.hasUnitState(UNIT_STAT_CAN_NOT_MOVE))
     {
@@ -84,6 +83,20 @@ bool PointMovementGenerator::Update(Unit& unit, const uint32&/* diff*/)
 
     if ((!unit.hasUnitState(UNIT_STAT_ROAMING_MOVE) && unit.movespline->Finalized()) || m_speedChanged)
         Initialize(unit);
+
+    bool const retry = !m_splineId || (unit.movespline->GetId() == m_splineId && unit.movespline->IsPathPrefix()) ||
+        (unit.movespline->GetTerminationReason() == Movement::MoveSpline::TerminationReason::Blocked &&
+            unit.movespline->GetBlockedSplineId() == m_splineId);
+    if (retry && m_generatePath)
+    {
+        m_retryTime += diff;
+        if (m_retryTime >= 1000)
+        {
+            m_retryTime = 0;
+            Move(unit);
+        }
+        return true;
+    }
 
     return !unit.movespline->Finalized();
 }
@@ -103,7 +116,7 @@ void PointMovementGenerator::Move(Unit& unit)
     if (m_o != 0.f)
         init.SetFacing(m_o);
     init.SetVelocity(m_speed);
-    init.Launch();
+    m_splineId = init.Launch() > 0 ? unit.movespline->GetId() : 0;
 }
 
 void PointMovementGenerator::MovementInform(Unit& unit)
@@ -170,6 +183,8 @@ bool RetreatMovementGenerator::Update(Unit& unit, const uint32& diff)
 {
     if (!PointMovementGenerator::Update(unit, diff))
     {
+        if (!unit.movespline->Arrived())
+            return false;
         if (!m_arrived)
         {
             m_arrived = true;
@@ -205,7 +220,7 @@ void StayMovementGenerator::Interrupt(Unit& unit)
 
 bool StayMovementGenerator::Update(Unit& unit, const uint32& diff)
 {
-    if (!m_arrived && !PointMovementGenerator::Update(unit, diff))
+    if (!m_arrived && !PointMovementGenerator::Update(unit, diff) && unit.movespline->Arrived())
     {
         unit.clearUnitState(UNIT_STAT_ROAMING_MOVE);
         m_arrived = true;
@@ -226,5 +241,5 @@ void PointTOLMovementGenerator::Move(Unit& unit)
     init.SetVelocity(m_speed);
     init.SetFly();
     init.SetWalk(!unit.hasUnitState(UNIT_STAT_RUNNING));
-    init.Launch();
+    m_splineId = init.Launch() > 0 ? unit.movespline->GetId() : 0;
 }

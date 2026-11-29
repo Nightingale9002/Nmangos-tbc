@@ -63,14 +63,10 @@ AbstractPathMovementGenerator::AbstractPathMovementGenerator(const WaypointPath*
 
 void AbstractPathMovementGenerator::Initialize(Unit& unit)
 {
-    // Stop any previously dispatched splines no matter the source
+    // A rejected replacement must not stop the currently executable route.
     if (!unit.movespline->Finalized())
-    {
-        if (unit.IsClientControlled())
-            unit.StopMoving(true);
-        else
-            unit.InterruptMoving();
-    }
+        unit.UpdateSplinePosition();
+    m_retryTime = 0;
 
     if (m_path.empty())
     {
@@ -142,10 +138,19 @@ void AbstractPathMovementGenerator::Reset(Unit& unit)
 
 bool AbstractPathMovementGenerator::Update(Unit& unit, const uint32& diff)
 {
+    auto retry = [&]()
+    {
+        m_retryTime += diff;
+        if (m_retryTime >= 1000)
+            Initialize(unit);
+        return true;
+    };
     if (!m_spline.empty())
     {
+        if (unit.movespline->Finalized() && !unit.movespline->Arrived() && !unit.movespline->IsPathPrefix())
+            return retry();
         // Foolproofing if current spline was tampered with or ran out of splines in the path:
-        if (unit.movespline->FinalDestination() != m_spline.back())
+        if (unit.movespline->IsPathComplete() && unit.movespline->FinalDestination() != m_spline.back())
         {
             if (unit.movespline->Finalized()) // stopped movement evidence
                 Initialize(unit);
@@ -161,7 +166,7 @@ bool AbstractPathMovementGenerator::Update(Unit& unit, const uint32& diff)
                     MovementInform(unit);
                 m_pathIndex = (m_pathIndex + 1) % (m_path.size() + 1);
                 if (unit.movespline->Finalized())
-                    return true;
+                    return unit.movespline->IsPathPrefix() ? retry() : true;
             }
             if (m_pathIndex == m_startPoint)
                 m_firstCycle = false;
@@ -179,6 +184,8 @@ bool AbstractPathMovementGenerator::Update(Unit& unit, const uint32& diff)
 
             return true;
         }
+        if (unit.movespline->IsPathPrefix())
+            return retry();
     }
 
     m_timer.Update(diff);
