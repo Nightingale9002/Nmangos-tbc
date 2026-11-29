@@ -133,6 +133,7 @@ class ChaseMovementGenerator : public TargetedMovementGeneratorMedium<Unit, Chas
         void FanOut(Unit& owner);
 
         bool EnableWalking() const { return m_walk;}
+        bool IsCombat() const { return m_combat; }
         bool _lostTarget(Unit& u) const;
         bool RemoveOnInvalid() const override { return false; }
         void _reachTarget(Unit&);

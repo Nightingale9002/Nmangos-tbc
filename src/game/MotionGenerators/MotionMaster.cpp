@@ -582,12 +582,16 @@ void MotionMaster::MoveChase(Unit* target, float dist, float angle, bool moveFur
     if (GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
     {
         auto gen = (ChaseMovementGenerator*)top();
-        gen->SetOffsetAndAngle(dist, angle, moveFurther);
-        gen->SetNewTarget(*target);
-        AdoptBotSpline();
-        if (delayed)
-            gen->AddDelay();
-        return;
+        // Opening and combat chases have different native-victim requirements.
+        if (gen->IsCombat() == combat)
+        {
+            gen->SetOffsetAndAngle(dist, angle, moveFurther);
+            gen->SetNewTarget(*target);
+            AdoptBotSpline();
+            if (delayed)
+                gen->AddDelay();
+            return;
+        }
     }
 
     DEBUG_FILTER_LOG(LOG_FILTER_AI_AND_MOVEGENSS, "%s chase to %s", m_owner->GetGuidStr().c_str(), target->GetGuidStr().c_str());
