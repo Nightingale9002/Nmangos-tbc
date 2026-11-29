@@ -12428,6 +12428,8 @@ WHERE r.event='always' AND r.value=1;
 
 #### 五、副本通用「躲地板技」（方案A，站长 2026-10-17 拍板）
 
+**2026-11-29 新口径替代下述11-13自定义沿途检查**：`DungeonActions.cpp → MoveAwayFromHazard::Execute()/EscapeDestinationSafe()` 恢复由近到远的0.75码步长、每圈均匀24方向，在10码内搜索候选；共用危险余量1码。只检查实际导航终点安全和实际路线长度/跑速能否赶上危险生效，不再额外检查沿途危险圈、墙线、坡度或pullback，不再叠加500ms。仍由核心 `PathFinder` 取得正常完整路线并原样执行，现有样条先刷新真实位置，复核剩余终点和期限。13个历史帧及10帧×1000方向离线重放通过对应可行/超时判定；单次完整加亚莱实测逃生拒绝0、炸弹角色死亡0，但另有吐息/龙鹰/火墙/近战阵亡，不能外推任意场景100%成功。旧路线实现作为历史保留，当前以本段为准。
+
 **2026-11-13 地板逃生实际路线校验**：`DungeonActions.cpp → MoveAwayFromHazard::Execute()` 原先检查候选直线/终点后进入通用 `MoveTo()`，随后旅行缓存、裁剪及重新寻路并不保证执行该直线；不能据候选通过断言实际路线安全。现取 `PathFinder` 完整节点，以实际 bot 位置作为首点，`EscapePathSafe()`逐段检查危险圈不侵入/向外脱离、脚部与身体LOS、每0.5码采样贴地高度和实际终点，再将同一数组交给一次性跑步 `MovePath()`，不经旅行缓存/重算。已持有逃生样条用 `RemainingEscapePath()`验证实际剩余节点，失效先停止旧路线。抽取真实校验函数18例通过，去掉贴地差校验的负对照被检出；属于接口桩离线证据，尚未在报障现场或原生副本验收，不能宣称所有偶发穿模已消除。完整构建与其他两项行为回归见[本轮记录](../../_agent_tmp/bot_movement_20261113/RESULT.md)。
 
 **2026-11-12 仇恨准入追加（本地，未部署）**：站长要求大世界、低级怪和无坦克队伍正常攻击。`AttackAction.cpp → ShouldControlThreat()`统一准入：仅副本/团队副本、非灰名生物、非坦克/治疗、确有同实际地图实例且存活/在世界/未传送的坦克时控制仇恨；灰名采用核心 `Relations.cpp → Unit::IsTrivialForTarget()`，不另设等级差公式。`WaitingForTankThreat()`在读专用规则前先检查此准入，专用规则不能覆盖野外或无有效坦克豁免；`CombatStrategy.cpp → WaitForAttackStrategy::ShouldWait()`、`ThreatValues.cpp → Calculate(Unit*)`、候选过滤及FSM `EvalThreat()/WarlockThreatOk()/WarlockSeedThreatSafe()`共用同一规则。种子对同级副目标仍单独审查，不能以低级主目标放过同级副目标。已抽取真实共享门、攻击停手和旧等待三个函数验证有/无配置、大世界、灰名、单人/无坦克/坦克死亡/异图/传送及正常副本停手，两个有效负对照均检出；这是源码函数回归，未宣称真人客户端现场攻击验收。
@@ -17373,7 +17375,9 @@ Idle → Prep(自身 buff/油)
 |---|---|
 | **预读（pre-cast）** | 用目标**最近 N 秒的受伤速率**外推：`预计落地时血量 = hp - rate × castTime`；若落地时会低于阈值 ⇒ **现在起手**，让它正好在伤害到达时落地。速率用滑动窗口（`heal_rate_window_ms` 默认 3000）估算，读不到就退化为"掉血才加" |
 | **治疗术降级（rank）** | 按缺口选等级：从**最小的能覆盖缺口的等级**开始往上试（超大缺口才用顶级）；用 `SpellIdAtRank` + 每等级的实际治疗量（`spell_template` 的 EffectBasePoints × 系数）。参数 `rank_safety`（默认 1.0，留多少余量） |
-| **职责分配** | 显式表 `ai_playerbot_heal_assignment(group, role/class/spec) → tank \| raid \| dispel`；没配置时按专精回退（神圣骑→主坦、恢复德→团队、神圣/戒律牧→团队+驱散、恢复萨→团队） |
+| **职责分配** | 2026-11-29 修正旧描述：消费现有 `heal_role`（0自动、1坦克、2团队、3驱散）和场景显式分配；至少三名可用机器人治疗且没有场景名单覆盖时，`DpsFsm.cpp → HealDutyFor()` 自动留一名主看团队，其余优先分别照看存活坦克；显式职责优先。旧 `ai_playerbot_heal_assignment` 表及“自动按专精已经生效”的描述不再作为实现依据。 |
+
+2026-11-29 加亚莱续测后的治疗分工：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶德844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，以上新增逻辑完成本地构建、尚未再次游戏验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
 
 ### 11.3 判据与参数
 - `emergency_hp`（默认 35%）、`tank_hp`（默认 85%）、`raid_hp`（默认 80%）
