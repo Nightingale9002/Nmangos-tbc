@@ -15,11 +15,20 @@ namespace VMAP
         G3D::Vector3 upperCenter;
         G3D::Vector3 displacement;
         float radius;
+        // Optional axial compression. Ordinary movement checks the upper body
+        // without extending a wide model's collider below its waist or above
+        // its head. Ballistic callers retain the spherical caps by default.
+        float axialScale = 1.f;
+        G3D::Vector3 axis = G3D::Vector3::unitZ();
 
         G3D::AABox Bounds(float fraction) const
         {
             auto const movement = displacement * fraction;
-            auto const padding = G3D::Vector3(radius, radius, radius);
+            float const compression = axialScale * axialScale - 1.f;
+            auto const padding = G3D::Vector3(
+                radius * std::sqrt(1.f + compression * axis.x * axis.x),
+                radius * std::sqrt(1.f + compression * axis.y * axis.y),
+                radius * std::sqrt(1.f + compression * axis.z * axis.z));
             return G3D::AABox(lowerCenter.min(upperCenter) + movement.min(G3D::Vector3::zero()) - padding,
                 lowerCenter.max(upperCenter) + movement.max(G3D::Vector3::zero()) + padding);
         }
@@ -28,7 +37,8 @@ namespace VMAP
         {
             return {inverseRotation * (lowerCenter - origin) * inverseScale,
                 inverseRotation * (upperCenter - origin) * inverseScale,
-                inverseRotation * displacement * inverseScale, radius * inverseScale};
+                inverseRotation * displacement * inverseScale, radius * inverseScale,
+                axialScale, inverseRotation * axis};
         }
     };
 
@@ -85,6 +95,19 @@ namespace VMAP
 
     inline void SweepCapsuleTriangle(CapsuleSweep const& sweep, std::array<G3D::Vector3, 3> const& triangle, float& firstContact)
     {
+        if (sweep.axialScale != 1.f)
+        {
+            // An invertible axial stretch maps both the moving body and the
+            // triangle into the existing spherical-capsule query. Fractional
+            // time is unchanged. Use the start as origin to retain precision.
+            auto const stretch = [&](G3D::Vector3 const& v)
+            { return v + sweep.axis * (v.dot(sweep.axis) * (1.f / sweep.axialScale - 1.f)); };
+            CapsuleSweep const spherical{G3D::Vector3::zero(),
+                stretch(sweep.upperCenter - sweep.lowerCenter), stretch(sweep.displacement), sweep.radius};
+            SweepCapsuleTriangle(spherical, {stretch(triangle[0] - sweep.lowerCenter),
+                stretch(triangle[1] - sweep.lowerCenter), stretch(triangle[2] - sweep.lowerCenter)}, firstContact);
+            return;
+        }
         using namespace CapsuleDetail;
         Vector3 const edgeNormal = (triangle[1] - triangle[0]).cross(triangle[2] - triangle[0]);
         float const area = edgeNormal.magnitude();

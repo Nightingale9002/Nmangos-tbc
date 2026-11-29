@@ -1,0 +1,196 @@
+#pragma once
+#include "Common.h"
+#include "Movement/MoveSpline.h"
+
+@MOVEMENT_FLAGS@
+
+struct MovementInfo
+{
+    MovementFlags flags = MOVEFLAG_NONE;
+    bool HasMovementFlag(MovementFlags mask) const { return (flags & mask) != 0; }
+};
+
+class Unit
+{
+public:
+    bool player = false, controlled = false;
+    MovementInfo m_movementInfo;
+    bool IsPlayer() const { return player; }
+    bool IsClientControlled() const { return controlled; }
+    std::string GetGuidStr() const { return "spline-flags-fixture"; }
+};
+
+class Player : public Unit
+{
+public:
+    bool real = false;
+    Player() { player = true; }
+    bool isRealPlayer() { return real; }
+};
+
+namespace Movement
+{
+@SERVER_MOVER@
+
+class MoveSplineInit
+{
+public:
+    MoveSplineInitArgs args;
+    Unit& unit;
+    bool m_pathRejected;
+    explicit MoveSplineInit(Unit& m);
+    void SetFly();
+};
+
+@SET_FLY@
+}
+
+// @END_OBSERVATION_API@
+
+#include <iostream>
+
+namespace Movement
+{
+@CONSTRUCTOR@
+
+// These tests never fall. Fail loudly if the production engine enters a fall.
+float computeFallTime(float, bool) { throw std::runtime_error("unexpected fall time"); }
+float computeFallElevation(float, bool, float) { throw std::runtime_error("unexpected fall elevation"); }
+float computeFallElevation(float) { throw std::runtime_error("unexpected fall elevation"); }
+}
+
+namespace
+{
+int checks = 0, failures = 0;
+
+void Check(bool value, char const* label)
+{
+    ++checks;
+    if (!value)
+    {
+        ++failures;
+        std::cout << "FAIL " << label << '\n';
+    }
+}
+
+bool Near(float a, float b) { return std::fabs(a - b) < 0.0001f; }
+
+Movement::PointsArray const Corner{{0.f, 0.f, 0.f}, {8.f, 0.f, 0.f}, {8.f, 8.f, 0.f}};
+
+void Initialize(Movement::MoveSpline& spline, Movement::MoveSplineInit& init)
+{
+    init.args.path = Corner;
+    init.args.velocity = 4.f;
+    init.args.splineId = 1;
+    if (!init.args.Validate(&init.unit))
+        throw std::runtime_error("right-angle path rejected");
+    spline.Initialize(init.args);
+}
+
+float DistanceToPolyline(G3D::Vector3 const& point)
+{
+    float best = std::numeric_limits<float>::max();
+    for (std::size_t i = 1; i < Corner.size(); ++i)
+    {
+        auto const delta = Corner[i] - Corner[i - 1];
+        float const t = std::max(0.f, std::min(1.f, (point - Corner[i - 1]).dot(delta) / delta.squaredLength()));
+        best = std::min(best, (point - Corner[i - 1] - delta * t).length());
+    }
+    return best;
+}
+
+float MaximumDeviation(Movement::MoveSplineInit& init)
+{
+    Movement::MoveSpline spline;
+    Initialize(spline, init);
+    float deviation = 0.f;
+    while (!spline.Finalized())
+    {
+        spline.updateState(10);
+        deviation = std::max(deviation, DistanceToPolyline(spline.ComputePosition()));
+    }
+    return deviation;
+}
+
+void CheckSmooth(Unit& actor, MovementFlags flags, bool expected, char const* label)
+{
+    actor.m_movementInfo.flags = flags;
+    Movement::MoveSplineInit init(actor);
+    Movement::MoveSpline spline;
+    Initialize(spline, init);
+    Check(init.args.flags.isSmooth() == expected &&
+          spline._Spline().mode() == (expected ? Movement::SplineBase::ModeCatmullrom : Movement::SplineBase::ModeLinear), label);
+}
+}
+
+int main()
+{
+    Player bot;
+    // Bot identity is provided by the real IsServerDrivenMover helper even if
+    // Unit::IsClientControlled still returns true for a player-shaped bot.
+    bot.controlled = true;
+    CheckSmooth(bot, MOVEFLAG_NONE, false, "unflagged ground bot stays linear");
+    CheckSmooth(bot, MOVEFLAG_CAN_FLY, false, "ground bot with only CAN_FLY stays linear");
+    CheckSmooth(bot, MovementFlags(MOVEFLAG_CAN_FLY | MOVEFLAG_FORWARD), false,
+                "forward ground bot does not inherit smooth from flight capability");
+    CheckSmooth(bot, MovementFlags(MOVEFLAG_CAN_FLY | MOVEFLAG_WALK_MODE), false,
+                "walking ground bot does not inherit smooth from flight capability");
+
+    for (MovementFlags const flag : {MOVEFLAG_FLYING, MOVEFLAG_HOVER, MOVEFLAG_LEVITATING})
+    {
+        CheckSmooth(bot, flag, true, "actual bot airborne state retains CatmullRom");
+        CheckSmooth(bot, MovementFlags(flag | MOVEFLAG_CAN_FLY), true,
+                    "actual bot airborne state plus capability retains CatmullRom");
+    }
+
+    Player human;
+    human.real = true;
+    human.controlled = true;
+    CheckSmooth(human, MOVEFLAG_CAN_FLY, true, "real player CAN_FLY inheritance is preserved");
+    CheckSmooth(human, MOVEFLAG_NONE, false, "unflagged real player stays linear");
+    Unit npc;
+    CheckSmooth(npc, MOVEFLAG_CAN_FLY, true, "server-driven NPC CAN_FLY inheritance is preserved");
+    CheckSmooth(npc, MOVEFLAG_NONE, false, "unflagged NPC stays linear");
+    npc.controlled = true;
+    CheckSmooth(npc, MOVEFLAG_CAN_FLY, true, "client-controlled NPC CAN_FLY inheritance is preserved");
+
+    bot.m_movementInfo.flags = MovementFlags(MOVEFLAG_CAN_FLY | MOVEFLAG_WALK_MODE);
+    Movement::MoveSplineInit ground(bot);
+    Check(!ground.args.flags.runmode, "constructor still preserves walk mode");
+    Movement::MoveSpline line;
+    Initialize(line, ground);
+    Check(line._Spline().mode() == Movement::SplineBase::ModeLinear,
+          "real ground-bot constructor selects the real linear evaluator");
+    int32 const first = line._Spline().first();
+    uint32 const cornerTime = line.ComputeTimeToIndex(first + 1);
+    uint32 const half = cornerTime / 2;
+    line.updateState(half);
+    auto p = line.ComputePosition();
+    Check(p.x > 3.9f && p.x < 4.1f && Near(p.y, 0.f), "ground trajectory stays on first right-angle leg");
+    line.updateState(cornerTime - half);
+    p = line.ComputePosition();
+    Check(Near(p.x, 8.f) && Near(p.y, 0.f), "ground trajectory reaches the actual admitted corner");
+    line.updateState(line.ComputeTimeToIndex(first + 2) / 2);
+    p = line.ComputePosition();
+    Check(Near(p.x, 8.f) && p.y > 3.9f && p.y < 4.1f, "ground trajectory stays on second right-angle leg");
+    float const groundDeviation = MaximumDeviation(ground);
+    Check(groundDeviation < 0.0001f, "every sampled ground-bot center stays on the admitted polyline");
+
+    // Explicit SetFly is extracted unchanged from the production inline method.
+    Movement::MoveSplineInit explicitFlight(bot);
+    explicitFlight.SetFly();
+    Movement::MoveSpline curve;
+    Initialize(curve, explicitFlight);
+    Check(curve._Spline().mode() == Movement::SplineBase::ModeCatmullrom,
+          "explicit SetFly still selects the real CatmullRom evaluator");
+    uint32 const curveHalf = curve.ComputeTimeToIndex(curve._Spline().first() + 1) / 2;
+    curve.updateState(curveHalf);
+    p = curve.ComputePosition();
+    Check(p.x > 4.4f && p.x < 4.6f && p.y < -0.49f,
+          "real CatmullRom right angle leaves the first straight leg by half a yard");
+    float const curveDeviation = MaximumDeviation(explicitFlight);
+    Check(curveDeviation > 0.49f, "real CatmullRom center leaves the admitted polyline");
+    std::cout << "right_angle_max_deviation linear=" << groundDeviation << " catmullrom=" << curveDeviation << '\n';
+    std::cout << checks << " checks, " << failures << " failures\n";
+    return failures ? 1 : 0;
+}

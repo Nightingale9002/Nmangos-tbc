@@ -316,7 +316,8 @@ namespace VMAP
             return convertPositionToInternalRep(point.x, point.y, point.z);
         };
         CapsuleSweep const internal{toInternal(start), toInternal(sweep.upperCenter),
-            {-sweep.displacement.x, -sweep.displacement.y, sweep.displacement.z}, sweep.radius};
+            {-sweep.displacement.x, -sweep.displacement.y, sweep.displacement.z}, sweep.radius,
+            sweep.axialScale, {-sweep.axis.x, -sweep.axis.y, sweep.axis.z}};
         tree->second->sweepCapsule(internal, fraction);
     }
 

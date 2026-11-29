@@ -610,7 +610,13 @@ namespace Movement
     {
         // mix existing state into new
         args.flags.runmode = !unit.m_movementInfo.HasMovementFlag(MOVEFLAG_WALK_MODE);
-        args.flags.flying = unit.m_movementInfo.HasMovementFlag((MovementFlags)(MOVEFLAG_CAN_FLY | MOVEFLAG_HOVER | MOVEFLAG_FLYING | MOVEFLAG_LEVITATING));
+        MovementFlags flyingFlags = MovementFlags(MOVEFLAG_HOVER | MOVEFLAG_FLYING | MOVEFLAG_LEVITATING);
+        // A bot with a flight-capability aura can still be walking. Inheriting
+        // CAN_FLY makes its ground polyline CatmullRom and bypasses the ordinary
+        // wall checks. Explicit SetFly and actual airborne states stay separate.
+        if (!unit.IsPlayer() || !IsServerDrivenMover(unit))
+            flyingFlags = MovementFlags(flyingFlags | MOVEFLAG_CAN_FLY);
+        args.flags.flying = unit.m_movementInfo.HasMovementFlag(flyingFlags);
     }
 
     void MoveSplineInit::SetFacing(const WorldObject* target)

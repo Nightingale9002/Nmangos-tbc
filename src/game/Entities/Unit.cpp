@@ -11838,14 +11838,9 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             float const vz  = std::max(0.1f, verticalSpeed);
             float const vxy = std::max(0.1f, horizontalSpeed);
             Map* const map = GetMap();
-            uint32 const displayId = GetMountID() ? GetMountID() : GetDisplayId();
-            auto const* display = sCreatureDisplayInfoStore.LookupEntry(displayId);
-            auto const* model = display ? sCreatureModelDataStore.LookupEntry(display->ModelId) : nullptr;
-            float const scale = model ? GetObjectScale() * model->Scale * display->scale : 1.f;
-            float const height = model && model->CollisionHeight > 0.f && !GetMountID()
-                ? scale * model->CollisionHeight : GetCollisionHeight();
-            float const width = model && model->CollisionWidth > 0.f ? scale * model->CollisionWidth : DEFAULT_COLLISION_WIDTH;
-            float const radius = 0.5f * std::min(width, height);
+            Movement::MovementBodySize const body = Movement::GetMovementBodySize(*this);
+            float const height = body.height;
+            float const radius = 0.5f * std::min(body.width, height);
             auto const sweep = [map, height, radius](Movement::KnockbackLanding const& from, Movement::KnockbackLanding const& to)
             {
                 return map->SweepCapsule({{from.x, from.y, from.z + radius},

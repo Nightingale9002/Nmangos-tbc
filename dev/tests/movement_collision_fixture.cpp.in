@@ -1,9 +1,10 @@
-// Only actor state, ray/path responses and observation capture are stubbed.
-// MovementCollision.h owns every decision; the real MoveSpline engine advances.
+// Actor/DBC/path responses are stubbed; production geometry and spline code run.
 #pragma once
 #include "Common.h"
 #include "Movement/MoveSpline.h"
 #include "Maps/GridMapDefines.h"
+#include "vmap/CapsuleSweep.h"
+#include <G3D/Ray.h>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -15,6 +16,46 @@
 
 using Movement::Vector3;
 using Movement::PointsArray;
+using Triangle = std::array<G3D::Vector3,3>;
+
+struct CreatureDisplayInfoEntry { uint32 ModelId=0; float scale=1.f; };
+struct CreatureModelDataEntry { float Scale=1.f, CollisionWidth=.5f, CollisionHeight=2.f; };
+template<class Entry> struct FixtureStore
+{
+    std::map<uint32,Entry> entries;
+    Entry const* LookupEntry(uint32 id) const
+    { auto const found=entries.find(id); return found==entries.end()?nullptr:&found->second; }
+};
+inline FixtureStore<CreatureDisplayInfoEntry> sCreatureDisplayInfoStore;
+inline FixtureStore<CreatureModelDataEntry> sCreatureModelDataStore;
+
+namespace VMAP
+{
+    using G3D::Vector3;
+    struct MeshTriangle { uint32 idx0,idx1,idx2; };
+static @INTERSECT_TRIANGLE@
+    struct FixtureStaticTree
+    {
+        mutable std::vector<CapsuleSweep> sweeps;
+        std::vector<Triangle> triangles;
+        void sweepCapsule(CapsuleSweep const& sweep, float& fraction) const
+        {
+            sweeps.push_back(sweep);
+            for (auto const& triangle : triangles) SweepCapsuleTriangle(sweep,triangle,fraction);
+        }
+    };
+    struct VMapManager2
+    {
+        std::map<uint32,FixtureStaticTree*> iInstanceMapTrees;
+        bool enabled=true;
+        unsigned ensures=0;
+        bool isLineOfSightCalcEnabled() const { return enabled; }
+        void EnsureMapLoaded(uint32,float,float,float,float) { ++ensures; }
+        auto GetMapTree(uint32 id) const { return iInstanceMapTrees.find(id); }
+        Vector3 convertPositionToInternalRep(float,float,float) const;
+        void sweepCapsule(uint32,CapsuleSweep const&,float&);
+    };
+}
 
 struct Unit;
 struct ThreatManager
@@ -44,12 +85,33 @@ struct Ray
 struct Map
 {
     mutable std::vector<Ray> rays;
+    mutable std::vector<VMAP::CapsuleSweep> sweeps;
+    std::vector<Triangle> triangles;
     std::function<bool(Ray const&)> observation;
     bool IsInLineOfSight(float x1, float y1, float z1, float x2, float y2, float z2, bool ignoreM2) const
     {
         Ray ray{{x1,y1,z1},{x2,y2,z2},ignoreM2};
         rays.push_back(ray);
-        return !observation || observation(ray);
+        if (observation && !observation(ray)) return false;
+        G3D::Vector3 const delta{x2-x1,y2-y1,z2-z1};
+        float distance=delta.magnitude();
+        if (distance==0.f) return true;
+        G3D::Ray const query({x1,y1,z1},delta/distance);
+        for (auto const& triangle : triangles)
+        {
+            std::vector<G3D::Vector3> const vertices(triangle.begin(),triangle.end());
+            if (VMAP::IntersectTriangle({0,1,2},vertices.begin(),query,distance)) return false;
+        }
+        return true;
+    }
+    float SweepCapsule(VMAP::CapsuleSweep const& sweep) const
+    {
+        sweeps.push_back(sweep);
+        float fraction=1.f;
+#ifndef FIXTURE_DISABLE_SWEEP
+        for (auto const& triangle : triangles) VMAP::SweepCapsuleTriangle(sweep,triangle,fraction);
+#endif
+        return fraction;
     }
 };
 struct MotionMaster
@@ -74,7 +136,8 @@ struct Unit
     bool inWorld=true, alive=true, player=false, clientControlled=false, flying=false;
     bool levitating=false, hovering=false, inWater=false, transport=false, transportInfo=false;
     bool combat=false, walk=true, swim=false, hostile=true;
-    float height=2.f, reach=1.f;
+    float height=2.f, reach=1.f, objectScale=1.f;
+    uint32 displayId=0, mountId=0;
     Vector3 position{};
     Map* map=nullptr;
     Unit* victim=nullptr;
@@ -105,6 +168,9 @@ struct Unit
     Map* GetMap() const { return map; }
     Terrain const* GetTerrain() const { return &terrain; }
     float GetCollisionHeight() const { return height; }
+    float GetObjectScale() const { return objectScale; }
+    uint32 GetDisplayId() const { return displayId; }
+    uint32 GetMountID() const { return mountId; }
     float GetCombinedCombatReach(Unit const*, bool) const { return reach; }
     float GetPositionX() const { return position.x; }
     float GetPositionY() const { return position.y; }
@@ -159,6 +225,11 @@ public:
 #include "@HEADER@"
 #include "Movement/MoveSplineInitArgs.h"
 
+namespace VMAP
+{
+@VMAP_FUNCTIONS@
+}
+
 // Falling is explicitly excluded by the production movement collision policy.
 // Fail if a tested linear spline unexpectedly enters that unrelated subsystem.
 namespace Movement
@@ -176,6 +247,20 @@ static void Check(bool value, char const* message)
 }
 static bool Near(float a, float b) { return std::fabs(a-b)<.002f; }
 static bool Near(Vector3 const& a, Vector3 const& b) { return (a-b).squaredLength()<.00001f; }
+static bool NearG(G3D::Vector3 const& a, G3D::Vector3 const& b) { return (a-b).squaredMagnitude()<.00001f; }
+static void Body(Unit& unit,float height,float width)
+{
+    unit.height=height;
+    unit.displayId=1;
+    sCreatureDisplayInfoStore.entries[1]={1,1.f};
+    sCreatureModelDataStore.entries[1]={1.f,width,height};
+}
+static void Quad(Map& map,G3D::Vector3 const& a,G3D::Vector3 const& b,G3D::Vector3 const& c,G3D::Vector3 const& d)
+{ map.triangles.push_back({a,b,c}); map.triangles.push_back({a,c,d}); }
+static void WallX(Map& map,float x,float ymin,float ymax,float zmin=0.f,float zmax=3.f)
+{ Quad(map,{x,ymin,zmin},{x,ymax,zmin},{x,ymax,zmax},{x,ymin,zmax}); }
+static float Contact(VMAP::CapsuleSweep const& sweep,Triangle const& triangle)
+{ float contact=1.f; VMAP::SweepCapsuleTriangle(sweep,triangle,contact); return contact; }
 static bool Axis(Ray const& ray) { return Near(ray.from.x,ray.to.x) || Near(ray.from.y,ray.to.y); }
 static void Init(Movement::MoveSpline& spline, PointsArray const& path, bool cyclic=false, bool enter=false)
 {
@@ -189,6 +274,8 @@ static void Init(Movement::MoveSpline& spline, PointsArray const& path, bool cyc
 template<class Test> static void Case(char const* label, Test test)
 {
     PathFinder::Reset();
+    sCreatureDisplayInfoStore.entries.clear();
+    sCreatureModelDataStore.entries.clear();
     test();
     ++cases;
     std::cout << "PASS " << label << '\n';
@@ -210,6 +297,165 @@ struct Combat
 
 int main() try
 {
+    Case("real geometry rejects center through a tall wall", []
+    {
+        Map map; Unit u; u.map=&map; Body(u,2.f,.5f);
+        WallX(map,3,-2,2);
+        Check(!Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "center crosses an actual triangle wall");
+    });
+    Case("continuous body catches a small face between old ray heights", []
+    {
+        Map map; Unit u; u.map=&map; Body(u,2.f,.5f);
+        WallX(map,3,-.1f,.1f,1.35f,1.45f);
+        Check(map.IsInLineOfSight(0,0,1,6,0,1,false)&&map.IsInLineOfSight(0,0,1.8f,6,0,1.8f,false),
+              "both old point rays clear the small real face");
+        Check(!Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "continuous upper body hits the face between old ray levels");
+    });
+    Case("real corner edge catches body while center stays clear", []
+    {
+        Map map; Unit u; u.map=&map; Body(u,2.f,.5f);
+        map.triangles={Triangle{{{3,.2f,.1f},{3,.2f,1.9f},{3,2,1}}}};
+        Check(map.IsInLineOfSight(0,0,1,6,0,1,false)&&map.IsInLineOfSight(0,0,1.8f,6,0,1.8f,false), "center rays miss actual corner");
+        Check(!Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "body radius contacts the corner edge");
+        Check(map.sweeps.size()==1&&Near(Contact(map.sweeps.back(),map.triangles[0]),.475f), "corner has the analytic first contact");
+        std::swap(map.triangles[0][0],map.triangles[0][2]);
+        Check(Near(Contact(map.sweeps.back(),map.triangles[0]),.475f), "corner winding does not alter non-overlap contact");
+    });
+    Case("narrow doorway tests both sides with true width", []
+    {
+        for (float side : {-1.f,1.f})
+        {
+            Map map; Unit u; u.map=&map; Body(u,2.f,.5f);
+            float const y=side*.24f;
+            Quad(map,{2,y,0},{4,y,0},{4,y,3},{2,y,3});
+            Check(!Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "either side of narrow doorway catches radius");
+        }
+        for (float halfGap : {.24f,.26f})
+        {
+            Map map; Unit u; u.map=&map; Body(u,2.f,.5f);
+            for (float y : {-halfGap,halfGap}) Quad(map,{2,y,0},{4,y,0},{4,y,3},{2,y,3});
+            Check(Movement::MovementSegmentClear(u,{0,0,0},{6,0,0})==(halfGap>.25f), "doorway clearance matches body diameter");
+        }
+    });
+    Case("wide short body keeps width and exact waist and head bounds", []
+    {
+        Map map; Unit u; u.map=&map; Body(u,1.f,1.2f);
+        Check(Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "wide body has a valid empty-space query");
+        auto const body=map.sweeps.back();
+        Check(Near(body.radius,.6f)&&Near(body.axialScale,.25f/.6f), "only vertical radius compresses");
+        auto const bounds=body.Bounds(0.f);
+        Check(Near(bounds.low().z,.5f)&&Near(bounds.high().z,1.f), "query begins at waist and ends at head");
+        Check(Near(bounds.low().x,-.6f)&&Near(bounds.high().x,.6f), "wide horizontal radius is never reduced");
+        WallX(map,3,-2,2,1.01f,1.2f);
+        Check(Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "geometry above model head does not collide");
+        map.triangles.clear(); WallX(map,3,-2,2,.2f,.49f);
+        Check(Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "geometry below previous waist boundary does not collide");
+        map.triangles.clear(); WallX(map,3,-2,2,.5f,1.f);
+        Check(!Movement::MovementSegmentClear(u,{0,0,0},{6,0,0}), "wide short upper body still blocks a wall");
+        Check(Near(map.SweepCapsule(body),.4f), "compressed caps retain horizontal analytic contact fraction");
+    });
+    Case("current display scale and mount width come from observed DBC stores", []
+    {
+        Map map; Unit u; u.map=&map; Body(u,2.f,.8f); u.height=4.f; u.objectScale=1.5f;
+        sCreatureDisplayInfoStore.entries[1].scale=2.f;
+        sCreatureModelDataStore.entries[1].Scale=.5f;
+        Check(Movement::MovementSegmentClear(u,{0,0,0},{2,0,0}), "current display query accepted");
+        Check(Near(map.sweeps.back().radius,.6f)&&Near(map.sweeps.back().Bounds(0).high().z,3.f),
+              "current model and all three scales replace native collision height");
+        u.mountId=2; u.height=5.f;
+        sCreatureDisplayInfoStore.entries[2]={2,1.f};
+        sCreatureModelDataStore.entries[2]={1.f,1.4f,1.1f};
+        Check(Movement::MovementSegmentClear(u,{0,0,0},{2,0,0}), "mounted query accepted");
+        Check(Near(map.sweeps.back().radius,1.05f)&&Near(map.sweeps.back().Bounds(0).high().z,5.f),
+              "mount display selects width and existing mounted height stays authoritative");
+    });
+    Case("low step and slope toe preserve the old waist lower boundary", []
+    {
+        Map map; Unit u; u.map=&map; Body(u,2.f,.5f);
+        WallX(map,1,-3,3,0,.3f);
+        Quad(map,{1,-3,.3f},{5,-3,.3f},{5,3,.3f},{1,3,.3f});
+        Check(Movement::MovementSegmentClear(u,{0,0,0},{2,0,.3f}), "low step below upper-body band remains available");
+        map.triangles.clear();
+        Quad(map,{-2,-3,0},{1,-3,0},{1,3,0},{-2,3,0});
+        Quad(map,{1,-3,0},{5,-3,2},{5,3,2},{1,3,0});
+        Check(Movement::MovementPathClear(u,{{0,0,0},{1,0,0},{5,0,2}}), "segmented slope toe and tangent ascent remain available");
+        Check(map.sweeps.size()==3, "each real step/slope segment uses one shape query");
+    });
+    Case("compressed sweep stays equivalent after tilted rotation and uniform scale", []
+    {
+        VMAP::CapsuleSweep sweep{{0,0,.75f},{0,0,.75f},{6,0,0},.6f,.25f/.6f};
+        Triangle triangle{{{3,.3f,.5f},{3,.3f,1.f},{3,2,.75f}}};
+        float const contact=Contact(sweep,triangle);
+        Check(contact>0&&contact<1, "untransformed compressed geometry has contact");
+        auto const inverse=G3D::Matrix3::fromEulerAnglesXYZ(.37f,-.51f,.63f);
+        G3D::Vector3 const origin{11,-9,6};
+        float const inverseScale=.4f;
+        auto const local=sweep.ToLocal(origin,inverse,inverseScale);
+        Triangle localTriangle;
+        for (unsigned i=0;i<3;++i) localTriangle[i]=inverse*(triangle[i]-origin)*inverseScale;
+        float const localContact=Contact(local,localTriangle);
+        if (!Near(localContact,contact)) std::cerr << "ROTATION contact=" << contact << " local=" << localContact
+            << " axis=" << local.axis.x << ',' << local.axis.y << ',' << local.axis.z
+            << " magnitude=" << local.axis.magnitude() << '\n';
+        Check(Near(localContact,contact), "triangle and body share rotation and scale invariant contact time");
+        Check(NearG(local.axis,inverse*G3D::Vector3::unitZ())&&Near(local.axialScale,sweep.axialScale), "axial compression follows rotated world-up");
+        auto const bounds=local.Bounds(1.f);
+        for (float time : {0.f,.37f,1.f})
+            for (int i=-3;i<=3;++i) for (int j=-3;j<=3;++j) for (int k=-3;k<=3;++k)
+            {
+                G3D::Vector3 direction{float(i),float(j),float(k)};
+                if (direction.squaredMagnitude()==0) continue;
+                direction=direction.direction();
+                G3D::Vector3 point=sweep.lowerCenter+sweep.displacement*time+
+                    G3D::Vector3(direction.x*.6f,direction.y*.6f,direction.z*.25f);
+                point=inverse*(point-origin)*inverseScale;
+                auto const lo=bounds.low(), hi=bounds.high();
+                Check(point.x>=lo.x-.00001f&&point.x<=hi.x+.00001f&&point.y>=lo.y-.00001f&&point.y<=hi.y+.00001f&&
+                      point.z>=lo.z-.00001f&&point.z<=hi.z+.00001f,"rotated compressed sweep AABB contains ellipsoid surface samples");
+            }
+    });
+    Case("actual static VMap conversion carries compression and rotated up", []
+    {
+        VMAP::VMapManager2 manager; VMAP::FixtureStaticTree tree;
+        manager.iInstanceMapTrees[1]=&tree;
+        VMAP::CapsuleSweep body{{10,20,30},{10,20,30},{6,0,0},.6f,.4f,{.6f,0,.8f}};
+        Map geometry; WallX(geometry,13,18,22,28,32);
+        float direct=1.f;
+        for (auto const& triangle : geometry.triangles)
+        {
+            VMAP::SweepCapsuleTriangle(body,triangle,direct);
+            Triangle converted;
+            for (unsigned i=0;i<3;++i) converted[i]=manager.convertPositionToInternalRep(triangle[i].x,triangle[i].y,triangle[i].z);
+            tree.triangles.push_back(converted);
+        }
+        float fraction=1.f; manager.sweepCapsule(1,body,fraction);
+        Check(direct<1.f&&Near(fraction,direct), "static converted triangle produces the same true contact fraction as world geometry");
+        Check(tree.sweeps.size()==1&&manager.ensures==1, "actual production static dispatch queries one registered tree");
+        auto const& converted=tree.sweeps.back();
+        auto convertVector=[&](G3D::Vector3 const& v)
+        { return manager.convertPositionToInternalRep(v.x,v.y,v.z)-manager.convertPositionToInternalRep(0,0,0); };
+        Check(Near(converted.axialScale,body.axialScale)&&NearG(converted.axis,convertVector(body.axis)), "static path preserves axial scale and converts all axis components");
+        Check(NearG(converted.displacement,convertVector(body.displacement)), "static path carries actual displacement conversion");
+        manager.enabled=false; fraction=1.f; manager.sweepCapsule(1,body,fraction);
+        Check(fraction==1.f&&tree.sweeps.size()==1, "disabled LOS leaves static collision disabled");
+    });
+    Case("seven original full capsule checks keep default spherical caps", []
+    {
+        Triangle corner{{{3,.2f,.1f},{3,.2f,1.9f},{3,2,1}}};
+        VMAP::CapsuleSweep human{{0,0,.25f},{0,0,1.75f},{6,0,0},.25f};
+        float const hit=Contact(human,corner);
+        Check(Near(hit,(3.f-.15f)/6.f), "original corner contact");
+        std::swap(corner[0],corner[2]); Check(Near(Contact(human,corner),hit), "original reversed corner");
+        auto narrow=human; narrow.lowerCenter.y=narrow.upperCenter.y=-.1f;
+        Check(Contact(narrow,corner)==1.f, "original narrow clearance");
+        Check(Near(Contact(human,Triangle{{{2,-.1f,.95f},{2,.1f,.95f},{2,0,1.05f}}}),(2.f-.25f)/6.f), "original waist small triangle");
+        auto rising=human; rising.displacement={0,0,4};
+        Check(Near(Contact(rising,Triangle{{{-4,-4,3},{4,-4,3},{0,5,3}}}),.25f), "original roof contact");
+        Triangle ground{{{-4,-4,.27f},{4,-4,.27f},{0,5,.27f}}};
+        Check(Contact(rising,ground)==1.f, "original initial floor overlap permits takeoff");
+        rising.displacement={0,0,-1}; Check(Contact(rising,ground)==0.f, "original initial floor overlap rejects descent");
+        Check(human.axialScale==1.f&&NearG(human.axis,G3D::Vector3::unitZ()), "four-member aggregates retain default spherical geometry");
+    });
     Case("NPC exclusion and bot swimming policy", []
     {
         Unit npc;
@@ -254,30 +500,27 @@ int main() try
             Check(!Movement::ChecksMovementCollision(u), "forced generator excluded");
         }
     });
-    Case("two body rays include M2 and preserve endpoint elevations", []
+    Case("one upper body sweep preserves endpoint elevations", []
     {
         Map map; Unit u; u.map=&map; u.height=4.f;
         Check(Movement::MovementSegmentClear(u,{0,1,2},{5,6,7}), "clear body accepted");
-        Check(map.rays.size()==2, "both center and upper body tested");
-        Check(Near(map.rays[0].from.z,4.f)&&Near(map.rays[0].to.z,9.f), "center height scales with actor");
-        Check(Near(map.rays[1].from.z,5.6f)&&Near(map.rays[1].to.z,10.6f), "upper height scales with actor");
-        Check(!map.rays[0].ignoreM2&&!map.rays[1].ignoreM2, "both rays include M2");
-        map.rays.clear();
-        map.observation=[](Ray const& ray) { return ray.from.z<5.f; };
-        Check(!Movement::MovementSegmentClear(u,{0,1,2},{5,6,7}), "upper-only obstacle rejects move");
-        Check(map.rays.size()==2, "upper obstacle was actually queried");
-        map.rays.clear();
-        Check(Movement::MovementSegmentClear(u,{1,2,3},{1,2,3})&&map.rays.empty(), "stationary move has no ray");
+        Check(map.sweeps.size()==1&&map.rays.empty(), "one real continuous query replaces both point rays");
+        auto const& sweep=map.sweeps[0];
+        Check(Near(sweep.Bounds(0).low().z,4.f)&&Near(sweep.Bounds(0).high().z,6.f), "waist and head scale from source feet");
+        Check(Near(sweep.Bounds(1).low().z,4.f)&&Near(sweep.Bounds(1).high().z,11.f), "bounds span source and destination elevations");
+        Check(NearG(sweep.displacement,{5,5,5}), "full endpoint elevation difference retained");
+        map.sweeps.clear();
+        Check(Movement::MovementSegmentClear(u,{1,2,3},{1,2,3})&&map.sweeps.empty(), "stationary move has no query");
     });
     Case("corner route remains segmented; shortcut through wall rejected", []
     {
         Map map; Unit u; u.map=&map;
-        map.observation=[](Ray const& ray) { return Axis(ray); };
+        WallX(map,2,0,3);
         PointsArray path{{0,0,0},{0,4,0},{4,4,0}};
         Check(Movement::MovementPathClear(u,path), "safe turn must not be replaced by an inside chord");
-        Check(map.rays.size()==4, "two rays per actual route segment");
+        Check(map.sweeps.size()==2, "one shape query per actual route segment");
         Check(!Movement::MovementSegmentClear(u,path.front(),path.back()), "inside chord crosses fixture wall");
-        map.observation=[](Ray const& ray) { return ray.to.x<3.f; };
+        WallX(map,2,3,5);
         Check(!Movement::MovementPathClear(u,path), "blocked later segment rejects route");
     });
 #ifdef ENABLE_PLAYERBOTS

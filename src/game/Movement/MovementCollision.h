@@ -10,6 +10,8 @@
 #include "MotionGenerators/MotionMaster.h"
 #include "MotionGenerators/PathFinder.h"
 #include "Movement/MoveSpline.h"
+#include "Server/DBCStores.h"
+#include "vmap/CapsuleSweep.h"
 #include <algorithm>
 #include <cmath>
 
@@ -50,20 +52,39 @@ namespace Movement
         return true;
     }
 
+    struct MovementBodySize
+    {
+        float height;
+        float width;
+    };
+
+    inline MovementBodySize GetMovementBodySize(Unit const& unit)
+    {
+        uint32 const displayId = unit.GetMountID() ? unit.GetMountID() : unit.GetDisplayId();
+        auto const* display = sCreatureDisplayInfoStore.LookupEntry(displayId);
+        auto const* model = display ? sCreatureModelDataStore.LookupEntry(display->ModelId) : nullptr;
+        float const scale = model ? unit.GetObjectScale() * model->Scale * display->scale : 1.f;
+        return {model && model->CollisionHeight > 0.f && !unit.GetMountID()
+                ? scale * model->CollisionHeight : unit.GetCollisionHeight(),
+            model && model->CollisionWidth > 0.f ? scale * model->CollisionWidth : DEFAULT_COLLISION_WIDTH};
+    }
+
     inline bool MovementSegmentClear(Unit const& unit, Vector3 const& from, Vector3 const& to)
     {
         if ((to - from).squaredLength() < 0.000001f)
             return true;
 
-        // Test the center and upper body, not the feet: navmesh points can lie
-        // slightly below a floor. Include M2 as well as WMO/dynamic collision.
-        // This is a center-line wall test, not a full capsule/step controller.
-        float const height = unit.GetCollisionHeight();
-        for (float const offset : {height * 0.5f, height * 0.9f})
-            if (!unit.GetMap()->IsInLineOfSight(from.x, from.y, from.z + offset,
-                    to.x, to.y, to.z + offset, false))
-                return false;
-        return true;
+        // Sweep a continuous upper body through WMO, M2 and dynamic collision.
+        // Keep the previous waist-height lower boundary: feet/steps still belong
+        // to navigation, whose points can lie slightly below the supporting floor.
+        // Compress only the caps vertically for wide/short forms; never shrink
+        // their horizontal width or extend the query above the model's head.
+        MovementBodySize const body = GetMovementBodySize(unit);
+        float const radius = body.width * 0.5f;
+        float const verticalRadius = std::min(radius, body.height * 0.25f);
+        return unit.GetMap()->SweepCapsule({{from.x, from.y, from.z + body.height * 0.5f + verticalRadius},
+            {from.x, from.y, from.z + body.height - verticalRadius}, to - from, radius,
+            verticalRadius / radius}) >= 1.f;
     }
 
     inline bool MovementPathClear(Unit const& unit, PointsArray const& path)
