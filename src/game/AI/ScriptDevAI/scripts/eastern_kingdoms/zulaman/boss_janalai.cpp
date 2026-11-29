@@ -361,14 +361,14 @@ struct npc_amanishi_hatcherAI : public ScriptedAI
 
     ScriptedInstance* m_instance;
 
-    uint32 m_uiWaypoint;
+    uint32 m_hatchingPath;
     uint32 m_uiHatchlingTimer;
     uint8 m_hatchlingCount;
     bool m_bWaypointEnd;
 
     void Reset() override
     {
-        m_uiWaypoint        = 0;
+        m_hatchingPath      = 0;
         m_uiHatchlingTimer  = 0;
         m_bWaypointEnd      = false;
 
@@ -380,7 +380,8 @@ struct npc_amanishi_hatcherAI : public ScriptedAI
         if (type != WAYPOINT_MOTION_TYPE)
             return;
 
-        switch (m_creature->GetMotionMaster()->GetPathId())
+        uint32 const pathId = m_creature->GetMotionMaster()->GetPathId();
+        switch (pathId)
         {
             case PATH_ID_LEFT: if (pointId != LEFT_LAST_POINT) return; break;
             case PATH_ID_RIGHT: if (pointId != RIGHT_LAST_POINT) return; break;
@@ -388,10 +389,28 @@ struct npc_amanishi_hatcherAI : public ScriptedAI
             case PATH_ID_RIGHT_SHORT: break;
         }
 
-		m_creature->GetMotionMaster()->Clear(false, true);
+        m_hatchingPath = pathId;
+        m_creature->GetMotionMaster()->Clear(false, true);
 		m_creature->GetMotionMaster()->MoveIdle();
         m_uiHatchlingTimer = 1000;
         m_bWaypointEnd = true;
+    }
+
+    bool CanHatchEgg(Unit const* target) const
+    {
+        if (target->GetEntry() != NPC_DRAGONHAWK_EGG)
+            return false;
+
+        // The spell radius can reach both platforms from a stopped-short path.
+        // Keep this cast on the side selected by the native hatcher route.
+        switch (m_hatchingPath)
+        {
+            case PATH_ID_LEFT:
+            case PATH_ID_LEFT_SHORT: return target->GetPositionY() > 1100.0f;
+            case PATH_ID_RIGHT:
+            case PATH_ID_RIGHT_SHORT: return target->GetPositionY() <= 1100.0f;
+            default: return false;
+        }
     }
 
     void SpellHitTarget(Unit* target, SpellEntry const* spell) override
@@ -452,6 +471,15 @@ struct npc_amanishi_hatcherAI : public ScriptedAI
 
 struct HatchEggs : public SpellScript
 {
+    bool OnCheckTarget(Spell const* spell, Unit* target, SpellEffectIndex eff) const override
+    {
+        if (eff != EFFECT_INDEX_0)
+            return true;
+
+        auto* ai = dynamic_cast<npc_amanishi_hatcherAI*>(static_cast<Unit*>(spell->GetCaster())->AI());
+        return !ai || ai->CanHatchEgg(target);
+    }
+
     void OnInit(Spell* spell) const override
     {
         if (npc_amanishi_hatcherAI* ai = dynamic_cast<npc_amanishi_hatcherAI*>(static_cast<Unit*>(spell->GetCaster())->AI()))
