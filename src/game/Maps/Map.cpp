@@ -3238,6 +3238,13 @@ float Map::SweepCapsule(VMAP::CapsuleSweep const& sweep) const
     return fraction;
 }
 
+float Map::SweepCapsuleDynamic(VMAP::CapsuleSweep const& sweep) const
+{
+    float fraction = 1.f;
+    m_dyn_tree.sweepCapsule(sweep, fraction);
+    return fraction;
+}
+
 /**
  * get the hit position and return true if we hit something (in this case the dest position will hold the hit-position)
  * otherwise the result pos will be the dest pos

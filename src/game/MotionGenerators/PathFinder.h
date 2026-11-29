@@ -94,7 +94,12 @@ class PathFinder
         Vector3 getActualEndPosition()  const { return m_actualEndPosition; }
 
         PointsArray& getPath() { return m_pathPoints; }
+        PointsArray const& getPath() const { return m_pathPoints; }
         PathType getPathType() const { return m_type; }
+        bool IsPathExecutable() const { return m_pathExecutable && m_pathPoints.size() > 1 && !(m_type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH)); }
+        // Completion is independent of navmesh provenance: native swimming,
+        // flight and transport paths can finish without a ground-path proof.
+        bool IsPathComplete() const { return m_pathPoints.size() > 1 && (m_type & PATHFIND_NORMAL) && !(m_type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_SHORT)); }
         void setPathType(PathType type) { m_type = type; }
 
 #ifdef ENABLE_PLAYERBOTS
@@ -136,6 +141,7 @@ class PathFinder
 #endif
 
         bool                    m_ignoreNormalization;
+        bool                    m_pathExecutable = false;
 
         dtQueryFilter m_filter;                     // use single filter for all movements, update it when needed
 
@@ -143,6 +149,8 @@ class PathFinder
         void setEndPosition(const Vector3& point) { m_actualEndPosition = point; m_endPosition = point; }
         void setActualEndPosition(const Vector3& point) { m_actualEndPosition = point; }
         void NormalizePath();
+        bool UsesGroundClearance() const;
+        void ConstrainGroundPath();
         void SetCurrentNavMesh();
 
         void clear()

@@ -22,6 +22,8 @@
 #include "MotionGenerators/PathFinder.h"
 #include "MotionGenerators/PfDebug.h"
 #include "MotionGenerators/PfProbe.h"
+#include "MotionGenerators/GroundPathQuery.h"
+#include "Movement/MovementCollision.h"
 #include "Log/Log.h"
 #include "World/World.h"
 #include "Entities/Transports.h"
@@ -126,6 +128,7 @@ bool PathFinder::calculate(float destX, float destY, float destZ, bool forceDest
 
 bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool forceDest/* = false*/, bool straightLine/* = false*/)
 {
+    m_pathExecutable = false;
     if (!MaNGOS::IsValidMapCoord(dest.x, dest.y, dest.z))
         return false;
 
@@ -166,6 +169,7 @@ bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool force
     setStartPosition(start);
 
     setEndPosition(dest);
+    m_type = PATHFIND_BLANK;
 
     m_forceDestination = forceDest;
     m_straightLine = straightLine;
@@ -760,12 +764,22 @@ void PathFinder::BuildPolyPath(const Vector3& startPos, const Vector3& endPos)
         dtVcopy(endPoint, endClosest);
         setActualEndPosition(Vector3(endPoint[2], endPoint[0], endPoint[1]));
 
-        BuildShortcut(); // todo move in straight line is different than build shortcut!
-
-        m_pathPolyRefs[0] = startPoly;
-        m_polyLength = 1;
-
-        m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
+        if (UsesGroundClearance())
+        {
+            m_pathPolyRefs[0] = startPoly;
+            m_polyLength = 1;
+            m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
+            BuildPointPath(startPoint, endPoint);
+        }
+        else
+        {
+            // Preserve native same-poly point spacing and normalization.
+            BuildShortcut();
+            m_pathPolyRefs[0] = startPoly;
+            m_polyLength = 1;
+            m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
+            ConstrainGroundPath();
+        }
         DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "++ BuildPolyPath :: path type %d\n", m_type);
         return;
     }
@@ -1070,6 +1084,7 @@ void PathFinder::BuildPointPath(const float* startPoint, const float* endPoint)
         m_cachedPoints.resize(m_pointPathLimit * VERTEX_SIZE);
     uint32 pointCount = 0;
     dtStatus dtResult = DT_FAILURE;
+    bool pointLimitReached = false;
 
     if (m_straightLine)
     {
@@ -1185,7 +1200,8 @@ void PathFinder::BuildPointPath(const float* startPoint, const float* endPoint)
                 m_pointPathLimit);    // maximum number of points
         }
 
-        if (pointCount > 2 && sWorld.getConfig(CONFIG_BOOL_PATH_FIND_OPTIMIZE))
+        pointLimitReached = (dtResult & DT_BUFFER_TOO_SMALL) != 0 || pointCount == m_pointPathLimit;
+        if (pointCount > 2 && sWorld.getConfig(CONFIG_BOOL_PATH_FIND_OPTIMIZE) && !UsesGroundClearance())
         {
             uint32 tempPointCounter = 2;
 
@@ -1247,6 +1263,15 @@ void PathFinder::BuildPointPath(const float* startPoint, const float* endPoint)
         }
     }
 
+    // Straight ray paths use the same output budget as smoothed corridors.
+    if (pointCount >= m_pointPathLimit)
+        pointLimitReached = true;
+    if (pointCount > m_pointPathLimit)
+    {
+        pointCount = m_pointPathLimit;
+        m_pathPoints.resize(pointCount);
+    }
+
     // [ZCORR-DEBUG] aura-10909-gated - confirm BuildPointPath output for the debugged unit
     PFDBG_MSG(m_sourceUnit, "[ZCORR-DEBUG] BuildPointPath pointCount=%u m_pathPoints=%zu type=%d", pointCount, m_pathPoints.size(), (int)m_type);
     for (size_t j = 0; j < m_pathPoints.size(); ++j)
@@ -1291,19 +1316,20 @@ void PathFinder::BuildPointPath(const float* startPoint, const float* endPoint)
         return;
     }
 
-    if (pointCount == m_pointPathLimit)
+    if (pointLimitReached)
     {
-        DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "BuildPointPath FAILED! path sized %d returned, lower than limit set to %d\n", pointCount, m_pointPathLimit);
-        BuildShortcut();
-        m_type = PATHFIND_SHORT;
-        return;
+        // Keep the generated prefix and its real endpoint. It can be continued
+        // after it is consumed; a two-point shortcut would lose that proof.
+        m_type = PATHFIND_INCOMPLETE;
     }
+    if (dtResult & DT_PARTIAL_RESULT)
+        m_type = PATHFIND_INCOMPLETE;
 
     // first point is always our current location - we need the next one
     setActualEndPosition(m_pathPoints[pointCount - 1]);
 
     // force the given destination, if needed
-    if (m_forceDestination && ((m_type & PATHFIND_NORMAL) == 0 || getEndPosition() != getActualEndPosition()))
+    if (m_forceDestination && !UsesGroundClearance() && !pointLimitReached && ((m_type & PATHFIND_NORMAL) == 0 || getEndPosition() != getActualEndPosition()))
     {
         // we may want to keep partial subpath
         if (dist3DSqr(getActualEndPosition(), getEndPosition()) < 0.3f * dist3DSqr(getStartPosition(), getEndPosition()))
@@ -1323,9 +1349,100 @@ void PathFinder::BuildPointPath(const float* startPoint, const float* endPoint)
             m_type = PATHFIND_NOPATH;
     }
 
-    NormalizePath();
+    if (!UsesGroundClearance())
+        NormalizePath();
+    ConstrainGroundPath();
 
     DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "++ PathFinder::BuildPointPath path type %d size %d poly-size %d\n", m_type, pointCount, m_polyLength);
+}
+
+bool PathFinder::UsesGroundClearance() const
+{
+    return m_sourceUnit && Movement::ChecksMovementCollision(*m_sourceUnit) &&
+        !m_sourceUnit->IsInSwimmableWater();
+}
+
+void PathFinder::ConstrainGroundPath()
+{
+    m_pathExecutable = false;
+    if (!m_sourceUnit || !m_polyLength || m_pathPoints.size() < 2 ||
+        m_sourceUnit->GetTransport() || m_sourceUnit->GetTransportInfo() ||
+        m_sourceUnit->IsFlying() || m_sourceUnit->IsLevitating() || m_sourceUnit->IsHovering() ||
+        m_sourceUnit->IsInSwimmableWater() ||
+        (m_type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH)))
+        return;
+
+    // Ordinary creatures keep their native navmesh movement. Extra body checks
+    // remain restricted to the server-driven players that already used them.
+    if (!UsesGroundClearance())
+    {
+        m_pathExecutable = true;
+        return;
+    }
+
+    using Query = Movement::GroundPathQuery;
+    // Keep the caller's true feet position as the first accepted vertex. A
+    // concatenated path may omit this duplicate without changing its geometry.
+    m_pathPoints.front() = getStartPosition();
+    auto const body = Movement::GetMovementBodySize(*m_sourceUnit);
+    Map const* map = m_sourceUnit->GetMap();
+    auto sweep = [map](bool dynamicOnly, Query::Point const& from, Query::Point const& to,
+                       float bottom, float top, float radius)
+    {
+        float const verticalRadius = std::min(radius, (top - bottom) * 0.5f);
+        if (!(radius > 0.f) || !(verticalRadius > 0.f))
+            return 0.f;
+        VMAP::CapsuleSweep const capsule{{from[2], from[0], from[1] + bottom + verticalRadius},
+            {from[2], from[0], from[1] + top - verticalRadius},
+            {to[2] - from[2], to[0] - from[0], to[1] - from[1]}, radius, verticalRadius / radius};
+        return dynamicOnly ? map->SweepCapsuleDynamic(capsule) : map->SweepCapsule(capsule);
+    };
+    Query query(*m_navMesh, *m_navMeshQuery, m_filter, body.height, body.width * 0.5f,
+        [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
+            { return sweep(true, a, b, bottom, top, radius); },
+        [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
+            { return sweep(false, a, b, bottom, top, radius); });
+    auto detour = [](Vector3 const& p) { return Query::Point{{p.y, p.z, p.x}}; };
+    auto world = [](Query::Point const& p) { return Vector3(p[2], p[0], p[1]); };
+    Query::Vertex cursor{detour(m_pathPoints.front()), m_pathPolyRefs[0]};
+    PointsArray constrained;
+    constrained.push_back(m_pathPoints.front());
+    bool complete = true;
+    for (size_t i = 1; i < m_pathPoints.size(); ++i)
+    {
+        Query::Vertex end;
+        if (query.Trace(cursor, detour(m_pathPoints[i]), end))
+        {
+            cursor = end;
+            constrained.push_back(world(end.point));
+            continue;
+        }
+
+        // The known obstruction changes expansion/connection selection. Search
+        // from the last accepted vertex, retaining the already executable prefix.
+        std::vector<Query::Vertex> alternate;
+        complete = query.FindRoute(cursor, detour(m_pathPoints.back()), alternate);
+        for (size_t j = 1; j < alternate.size(); ++j)
+            constrained.push_back(world(alternate[j].point));
+        if (constrained.size() == 1 && dtVdistSqr(cursor.point.data(), end.point.data()) > 1e-8f)
+            constrained.push_back(world(end.point));
+        break;
+    }
+    if (constrained.size() > m_pointPathLimit)
+    {
+        constrained.resize(m_pointPathLimit);
+        complete = false;
+    }
+    m_pathPoints.swap(constrained);
+    setActualEndPosition(m_pathPoints.back());
+    if (m_pathPoints.size() < 2 || dist3DSqr(m_pathPoints.front(), m_pathPoints.back()) < 1e-8f)
+    {
+        m_type = PATHFIND_NOPATH;
+        return;
+    }
+    if (!complete)
+        m_type = PATHFIND_INCOMPLETE;
+    m_pathExecutable = true;
 }
 
 void PathFinder::NormalizePath()
@@ -1350,6 +1467,7 @@ void PathFinder::NormalizePath()
 
 void PathFinder::BuildShortcut()
 {
+    m_pathExecutable = false;
     DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "++ PathFinder::BuildShortcut :: making shortcut\n");
 
     clear();
@@ -1761,7 +1879,8 @@ dtStatus PathFinder::findSmoothPath(const float* startPos, const float* endPos,
         npolys = fixupCorridor(m_smoothPathPolyRefs.data(), npolys, m_pointPathLimit, visited, nvisited);
 
         m_navMeshQuery->getPolyHeight(m_smoothPathPolyRefs[0], result, &result[1]);
-        result[1] += 0.5f;
+        if (!UsesGroundClearance())
+            result[1] += 0.5f;
 
         // (per-step z guards removed 2026-08-27: the observed WMO->ADT dips are
         // gradual, not single-step jumps, so per-step clamping cannot catch them and
@@ -1819,7 +1938,8 @@ dtStatus PathFinder::findSmoothPath(const float* startPos, const float* endPos,
                 dtVcopy(iterPos, endPos);
 
                 m_navMeshQuery->getPolyHeight(m_smoothPathPolyRefs[0], iterPos, &iterPos[1]);
-                iterPos[1] += 0.5f;
+                if (!UsesGroundClearance())
+                    iterPos[1] += 0.5f;
             }
         }
 
@@ -1834,11 +1954,17 @@ dtStatus PathFinder::findSmoothPath(const float* startPos, const float* endPos,
     *smoothPathSize = nsmoothPath;
 
     // this is most likely a loop
-    return nsmoothPath < m_pointPathLimit ? DT_SUCCESS : DT_FAILURE;
+    dtStatus status = DT_SUCCESS;
+    if (nsmoothPath == maxSmoothPathSize)
+        status |= DT_BUFFER_TOO_SMALL;
+    if (!nsmoothPath || !inRangeYZX(&smoothPath[(nsmoothPath - 1) * VERTEX_SIZE], targetPos, SMOOTH_PATH_SLOP, 1.f))
+        status |= DT_PARTIAL_RESULT;
+    return status;
 }
 
 void PathFinder::ComputePathToRandomPoint(Vector3 const& startPoint, float maxRange)
 {
+    m_pathExecutable = false;
     clear();
     m_type = PathType(PATHFIND_NOPATH);
 

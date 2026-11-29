@@ -1,0 +1,305 @@
+#ifndef MANGOS_GROUND_PATH_QUERY_H
+#define MANGOS_GROUND_PATH_QUERY_H
+
+#include <Detour/Include/DetourNavMesh.h>
+#include <Detour/Include/DetourNavMeshQuery.h>
+#include <Detour/Include/DetourCommon.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <queue>
+#include <tuple>
+#include <vector>
+
+namespace Movement
+{
+    // Query-local body clearance. The navmesh and every tile/link remain read-only.
+    // Coordinates in this helper use Detour's {world Y, world Z, world X} order.
+    class GroundPathQuery
+    {
+    public:
+        using Point = std::array<float, 3>;
+        struct Vertex { Point point; dtPolyRef ref; };
+        using Sweep = std::function<float(Point const&, Point const&, float, float, float)>;
+        struct Statistics { unsigned traces = 0, expanded = 0; };
+        Statistics const& GetStatistics() const { return m_statistics; }
+
+        GroundPathQuery(dtNavMesh const& mesh, dtNavMeshQuery const& query, dtQueryFilter const& filter,
+                        float height, float radius, Sweep dynamicSweep, Sweep staticSweep)
+            : m_mesh(mesh), m_query(query), m_filter(filter), m_height(height), m_radius(radius),
+              m_dynamicSweep(dynamicSweep), m_staticSweep(staticSweep) {}
+
+        // Every accepted edge has a real connected navmesh ray, additional
+        // radius clearance, and clearance against currently present obstacles.
+        // On obstruction 'end' is the safe contact point, not the requested end.
+        bool Trace(Vertex const& start, Point const& target, Vertex& end, std::vector<Vertex>* surfacePath = nullptr) const
+        {
+            ++m_statistics.traces;
+            end = start;
+            auto const* header = Header(start.ref);
+            if (!header)
+                return false;
+            float const length = dtVdist2D(start.point.data(), target.data());
+            float const spacing = std::max(header->walkableRadius, m_radius);
+            if (!(spacing > 0.f))
+                return false;
+            int const count = std::max(1, int(std::ceil(length / spacing)));
+            for (int i = 1; i <= count; ++i)
+            {
+                Point next;
+                dtVlerp(next.data(), start.point.data(), target.data(), float(i) / count);
+                dtPolyRef visited[64];
+                int visitedCount = 0;
+                float hit = 0.f, normal[3];
+                dtStatus const status = m_query.raycast(end.ref, end.point.data(), next.data(), &m_filter,
+                    &hit, normal, visited, &visitedCount, 64);
+                if (dtStatusFailed(status) || (status & DT_BUFFER_TOO_SMALL) || !visitedCount)
+                    return false;
+                bool const wall = hit < 1.f;
+                if (wall)
+                    dtVlerp(next.data(), end.point.data(), next.data(), std::max(0.f, hit));
+                dtPolyRef const nextRef = visited[visitedCount - 1];
+                float surface = next[1];
+                if (dtStatusFailed(m_query.getPolyHeight(nextRef, next.data(), &surface)))
+                    return false;
+                auto const* nextHeader = Header(nextRef);
+                if (!nextHeader)
+                    return false;
+                // The requested line must follow the connected surface. Detour's
+                // baked climb, rather than a world-space floor sweep, admits steps.
+                float const climb = std::min(header->walkableClimb, nextHeader->walkableClimb);
+                if (!surfacePath && std::fabs(surface - next[1]) > climb)
+                    return false;
+                if (surfacePath)
+                    next[1] = surface;
+                float const bakedRadius = std::min(header->walkableRadius, nextHeader->walkableRadius);
+                if (!RadiusClear(end, next, std::max(0.f, m_radius - bakedRadius)))
+                    return false;
+                float fraction = m_dynamicSweep(end.point, next, m_height * 0.5f, m_height, m_radius);
+                float const bakedHeight = std::min(header->walkableHeight, nextHeader->walkableHeight);
+                if (m_height > bakedHeight)
+                    fraction = std::min(fraction, m_staticSweep(end.point, next, bakedHeight, m_height, m_radius));
+                fraction = std::clamp(fraction, 0.f, 1.f);
+                if (fraction < 1.f)
+                {
+                    // CapsuleSweep uses radius * .002 as its contact tolerance.
+                    // Keep the stored endpoint outside that numerical contact
+                    // band so retracing the same prefix remains executable.
+                    float const distance = dtVdist(end.point.data(), next.data());
+                    if (distance > 0.f)
+                        fraction = std::max(0.f, fraction - m_radius * .004f / distance);
+                    dtVlerp(end.point.data(), end.point.data(), next.data(), fraction);
+                    if (surfacePath && fraction > 0.f)
+                        surfacePath->push_back(end);
+                    return false;
+                }
+                end = {next, nextRef};
+                if (surfacePath)
+                    surfacePath->push_back(end);
+                header = nextHeader;
+                if (wall)
+                    return false;
+            }
+            return true;
+        }
+
+        // Search a local lattice only when the original corridor is blocked.
+        // Each expansion uses Trace, so a closed connection is excluded before
+        // choosing its successor. This also handles obstacles inside one poly.
+        // The bounded search returns its closest reachable prefix if no complete
+        // connection is found; it never substitutes an unproved two-point line.
+        bool FindRoute(Vertex const& start, Point const& target, std::vector<Vertex>& route,
+                       unsigned maxNodes = 512) const
+        {
+            route.clear();
+            auto const* header = Header(start.ref);
+            if (!header)
+                return false;
+            float const step = std::max(header->walkableRadius * 2.f, m_radius);
+            if (!(step > 0.f) || maxNodes < 1)
+                return false;
+            struct Node { Vertex vertex; int x, y, parent; float cost; bool closed; };
+            struct Open
+            {
+                float score; unsigned index;
+                bool operator<(Open const& other) const { return score > other.score; }
+            };
+            std::vector<Node> nodes;
+            nodes.reserve(maxNodes);
+            std::map<std::tuple<int, int, dtPolyRef>, unsigned> known;
+            std::priority_queue<Open> open;
+            nodes.push_back({start, 0, 0, -1, 0.f, false});
+            known[{0, 0, start.ref}] = 0;
+            open.push({dtVdist2D(start.point.data(), target.data()), 0});
+            unsigned best = 0;
+            Vertex bestEnd = start;
+            std::vector<Vertex> bestTail;
+            float bestDistance = dtVdist2D(start.point.data(), target.data());
+            bool complete = false;
+            while (!open.empty())
+            {
+                unsigned const current = open.top().index;
+                open.pop();
+                if (nodes[current].closed)
+                    continue;
+                nodes[current].closed = true;
+                ++m_statistics.expanded;
+                Node const node = nodes[current];
+                Vertex reachable = node.vertex;
+                std::vector<Vertex> tail;
+                // Long visibility tests at every expanded lattice node turn a
+                // closed doorway into thousands of redundant long sweeps.
+                // Probe once at the start, then connect only near the goal.
+                bool const connected = (current == 0 || dtVdist2D(node.vertex.point.data(), target.data()) <= step * 1.5f) &&
+                    Trace(node.vertex, target, reachable, &tail);
+                float const distance = dtVdist2D(reachable.point.data(), target.data());
+                if (distance < bestDistance || connected)
+                {
+                    bestDistance = distance;
+                    best = current;
+                    bestEnd = reachable;
+                    bestTail.swap(tail);
+                }
+                if (connected)
+                {
+                    complete = true;
+                    break;
+                }
+                if (nodes.size() >= maxNodes)
+                    continue;
+                for (int x = -1; x <= 1; ++x)
+                    for (int y = -1; y <= 1; ++y)
+                    {
+                        if (!x && !y)
+                            continue;
+                        Point next = node.vertex.point;
+                        int const nx = node.x + x, ny = node.y + y;
+                        next[0] = start.point[0] + nx * step;
+                        next[2] = start.point[2] + ny * step;
+                        // Use the actual navmesh floor for the next lattice
+                        // point; the edge still has to cross connected polygons.
+                        dtPolyRef visited[64]; int count = 0; float hit = 0.f, normal[3];
+                        dtStatus const status = m_query.raycast(node.vertex.ref, node.vertex.point.data(), next.data(),
+                            &m_filter, &hit, normal, visited, &count, 64);
+                        if (dtStatusFailed(status) || (status & DT_BUFFER_TOO_SMALL) || hit < 1.f || !count ||
+                            dtStatusFailed(m_query.getPolyHeight(visited[count - 1], next.data(), &next[1])))
+                            continue;
+                        Vertex successor;
+                        if (!Trace(node.vertex, next, successor))
+                        {
+                            float const remaining = dtVdist2D(successor.point.data(), target.data());
+                            if (remaining < bestDistance)
+                            {
+                                bestDistance = remaining;
+                                best = current;
+                                bestEnd = successor;
+                                bestTail.clear();
+                            }
+                            continue;
+                        }
+                        auto const key = std::make_tuple(nx, ny, successor.ref);
+                        float const cost = node.cost + dtVdist(node.vertex.point.data(), next.data());
+                        auto found = known.find(key);
+                        unsigned index;
+                        if (found == known.end())
+                        {
+                            if (nodes.size() >= maxNodes)
+                                continue;
+                            index = unsigned(nodes.size());
+                            known[key] = index;
+                            nodes.push_back({successor, nx, ny, int(current), cost, false});
+                        }
+                        else
+                        {
+                            index = found->second;
+                            if (nodes[index].closed || nodes[index].cost <= cost)
+                                continue;
+                            nodes[index].cost = cost;
+                            nodes[index].parent = int(current);
+                        }
+                        open.push({cost + dtVdist2D(next.data(), target.data()), index});
+                    }
+            }
+            for (int index = int(best); index >= 0; index = nodes[index].parent)
+                route.push_back(nodes[index].vertex);
+            std::reverse(route.begin(), route.end());
+            if (!bestTail.empty())
+                route.insert(route.end(), bestTail.begin(), bestTail.end());
+            else if (dtVdistSqr(route.back().point.data(), bestEnd.point.data()) > 1e-8f)
+                route.push_back(bestEnd);
+            // Smooth only through edges accepted under these same constraints.
+            for (size_t i = 0; i + 2 < route.size();)
+            {
+                Vertex end;
+                float const length = dtVdist2D(route[i].point.data(), route[i + 2].point.data());
+                float const part = length > 0.f ? dtVdist2D(route[i].point.data(), route[i + 1].point.data()) / length : 0.f;
+                float const linearHeight = route[i].point[1] + (route[i + 2].point[1] - route[i].point[1]) * part;
+                float const precision = std::numeric_limits<float>::epsilon() * 8.f * std::max(1.f, std::fabs(linearHeight));
+                if (std::fabs(linearHeight - route[i + 1].point[1]) <= precision && Trace(route[i], route[i + 2].point, end))
+                    route.erase(route.begin() + i + 1);
+                else
+                    ++i;
+            }
+            return complete;
+        }
+
+    private:
+        dtMeshHeader const* Header(dtPolyRef ref) const
+        {
+            dtMeshTile const* tile = nullptr; dtPoly const* poly = nullptr;
+            return dtStatusSucceed(m_mesh.getTileAndPolyByRef(ref, &tile, &poly)) ? tile->header : nullptr;
+        }
+
+        bool RadiusClear(Vertex const& start, Point const& target, float extra) const
+        {
+            if (extra <= 0.f)
+                return true;
+            float center[3]; dtVlerp(center, start.point.data(), target.data(), 0.5f);
+            dtPolyRef neighbours[64]; int count = 0;
+            dtStatus const status = m_query.findLocalNeighbourhood(start.ref, center,
+                extra + dtVdist2D(start.point.data(), target.data()), &m_filter, neighbours, nullptr, &count, 64);
+            if (dtStatusFailed(status) || (status & DT_BUFFER_TOO_SMALL))
+                return false;
+            for (int i = 0; i < count; ++i)
+            {
+                float segments[64 * 6]; int segmentCount = 0;
+                dtStatus const walls = m_query.getPolyWallSegments(neighbours[i], &m_filter, segments, nullptr, &segmentCount, 64);
+                if (dtStatusFailed(walls) || (walls & DT_BUFFER_TOO_SMALL))
+                    return false;
+                for (int j = 0; j < segmentCount; ++j)
+                {
+                    float const* a = &segments[j * 6]; float const* b = a + 3;
+                    float s, t;
+                    bool const crosses = dtIntersectSegSeg2D(start.point.data(), target.data(), a, b, s, t) &&
+                        s >= 0.f && s <= 1.f && t >= 0.f && t <= 1.f;
+                    float const startDistance = dtDistancePtSegSqr2D(start.point.data(), a, b, t);
+                    float const endDistance = dtDistancePtSegSqr2D(target.data(), a, b, t);
+                    float d = crosses ? 0.f : std::min(startDistance, endDistance);
+                    d = std::min(d, dtDistancePtSegSqr2D(a, start.point.data(), target.data(), t));
+                    d = std::min(d, dtDistancePtSegSqr2D(b, start.point.data(), target.data(), t));
+                    if (d < extra * extra)
+                    {
+                        // An existing overlap can come from the old baked
+                        // radius or a changed form. Admit an outward/tangent
+                        // edge whose minimum separation never gets worse.
+                        float const precision = std::numeric_limits<float>::epsilon() * std::max(1.f, startDistance) * 8.f;
+                        if (startDistance >= extra * extra || endDistance + precision < startDistance || d + precision < startDistance)
+                            return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        dtNavMesh const& m_mesh;
+        dtNavMeshQuery const& m_query;
+        dtQueryFilter const& m_filter;
+        float m_height, m_radius;
+        Sweep m_dynamicSweep, m_staticSweep;
+        mutable Statistics m_statistics;
+    };
+}
+#endif
