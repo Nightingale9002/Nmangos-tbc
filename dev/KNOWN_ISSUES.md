@@ -17346,7 +17346,9 @@ Approach: dist > 30
 - **渐隐（fade）是暗牧的消仇恨填充**（短 CD、占 GCD，进"每 GCD 收益"比较）；暗牧是仇恨大户。
 - 多目标：目标数上限 **5**、优先血多；用**每 GCD 收益**判据决定铺不铺。
 
-**2026-11-29 加亚莱输出职责（本地构建/离线通过，未实战复测）**：`DpsFsm.cpp → TryEncounterAddFocus()/TickEncounterAddPriority()` 在危险处理之后、普通站位与读条/反应等待之前，为没有幼龙群怪任务的DPS重选孵化者；近战允许先选目标再按正常追击接近，远程沿用真实输出射程/LOS。保留原生放蛋阶段keep禁杀；有幼龙时法师/术士先处理幼龙，已准入种子保留。`TryJanalaiHatcherControl()` 只在输出距离内尝试职业击晕/减速，原生法术继续检查冷却、资源、距离、免疫和团队控制占用，拒绝控制不吞掉输出机会。当前击杀目标为孵化者时，普通Boss动作不能抢走施法窗口。85项生产函数检查、6项入口顺序检查和原有168执行/42静态AOE检查通过；WSL完整构建MD5 `57c7ad149b7c6a5512a27dccf08ce9e5`。上一场放行到死亡仍约13–15秒，本轮0次开战，不把新实现称为即时击杀实测达标。
+**2026-11-29 加亚莱输出职责与首次实测中断**：`DpsFsm.cpp → TryEncounterAddFocus()/TickEncounterAddPriority()` 让非幼龙群怪DPS在危险处理后、普通站位及读条/反应等待前转火；近战先选中再追击，远程保留真实射程/LOS。有幼龙时法师/术士先群怪，保留原生放蛋keep和种子；`TryJanalaiHatcherControl()` 在输出距离内经原生准入尝试击晕/减速，控制拒绝不吞掉输出机会。57c7ad14首次单次实战观察37.269秒即SIGSEGV，末次Boss90.676%、十人存活、仅3只幼龙出生、尚无炸弹，不能视为全场通过。原生记录确认奶德844团刷、奶骑1078优先熊坦185、戒律牧1036优先防骑2138；元素萨对首个非keep孵化者使用frost shock，首左击杀，右侧仍keep，尚无首右释放后击杀耗时样本。
+
+此次崩溃已定位并修复：kernel IP0x1e4efca位于 `TryJanalaiHatcherControl()`，空victim传入 `JanalaiTactics.h → IsHatcher()` 触发读取0x48；控制入口及同批 `TickBossStrategy()` 新门补充目标非空检查。新增空victim与正常仇恨等待夹具在旧实现由ASan/UBSan复现同一空指针，修复后90项生产函数与6项调用顺序检查通过，WSL完整构建MD5 `4529caa83d620282aba706207e8fe401`，本地8086已恢复该版本，十人复活脱战停在副本外。遵守每轮一次开战，修复后未再次开战；两波接怪/全场死亡/炸弹/保护与右侧孵化者击杀耗时仍缺本版完整实战。证据在 `_agent_tmp/janalai_continue_20261129/attempt8/`、`audit8/`、`fix18/`；崩溃版二进制另存本地backups。
 
 ### 10.8 实现顺序（2026-11-01 定）
 1. **火法**（无新能力，复用 FillCand/rank/时间轴）
@@ -17379,7 +17381,7 @@ Idle → Prep(自身 buff/油)
 | **治疗术降级（rank）** | 按缺口选等级：从**最小的能覆盖缺口的等级**开始往上试（超大缺口才用顶级）；用 `SpellIdAtRank` + 每等级的实际治疗量（`spell_template` 的 EffectBasePoints × 系数）。参数 `rank_safety`（默认 1.0，留多少余量） |
 | **职责分配** | 2026-11-29 修正旧描述：消费现有 `heal_role`（0自动、1坦克、2团队、3驱散）和场景显式分配；至少三名可用机器人治疗且没有场景名单覆盖时，`DpsFsm.cpp → HealDutyFor()` 自动留一名主看团队，其余优先分别照看存活坦克；显式职责优先。旧 `ai_playerbot_heal_assignment` 表及“自动按专精已经生效”的描述不再作为实现依据。 |
 
-2026-11-29 加亚莱续测后的治疗分工（通用默认设置，十人三治疗夹具42项通过）：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶德844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，以上新增逻辑完成本地构建、尚未再次游戏验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
+2026-11-29 加亚莱续测后的治疗分工（通用默认设置，十人三治疗夹具42项通过）：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶德844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，attempt8短窗已记录三项治疗分工及多目标治疗；该场服务器空目标崩溃中断，满血绷带与全场存活仍未验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
 
 ### 11.3 判据与参数
 - `emergency_hp`（默认 35%）、`tank_hp`（默认 85%）、`raid_hp`（默认 80%）
