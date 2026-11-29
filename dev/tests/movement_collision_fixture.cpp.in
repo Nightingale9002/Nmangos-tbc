@@ -210,16 +210,19 @@ struct Combat
 
 int main() try
 {
-    Case("ordinary NPC, bot and swimming policy", []
+    Case("NPC exclusion and bot swimming policy", []
     {
         Unit npc;
-        Check(Movement::ChecksMovementCollision(npc), "ordinary NPC must be checked");
+        Check(!Movement::ChecksMovementCollision(npc), "ordinary NPC bypasses body collision");
         npc.inWater=true;
         npc.m_movementInfo.flags=MOVEFLAG_SWIMMING;
-        Check(Movement::ChecksMovementCollision(npc), "swimming must not bypass walls");
+        Check(!Movement::ChecksMovementCollision(npc), "swimming NPC bypasses body collision");
         Player bot;
 #ifdef ENABLE_PLAYERBOTS
         Check(Movement::ChecksMovementCollision(bot), "server bot is checked");
+        bot.inWater=true;
+        bot.m_movementInfo.flags=MOVEFLAG_SWIMMING;
+        Check(Movement::ChecksMovementCollision(bot), "swimming bot remains checked");
 #else
         Check(!Movement::ChecksMovementCollision(bot), "core-only player is not server driven");
 #endif
@@ -232,22 +235,22 @@ int main() try
     {
         for (auto field : {&Unit::alive,&Unit::inWorld})
         {
-            Unit u; u.*field=false;
+            Player u; u.*field=false;
             Check(!Movement::ChecksMovementCollision(u), "inactive unit excluded");
         }
         for (auto field : {&Unit::transport,&Unit::transportInfo,&Unit::flying,&Unit::levitating,&Unit::hovering})
         {
-            Unit u; u.*field=true;
+            Player u; u.*field=true;
             Check(!Movement::ChecksMovementCollision(u), "transport/air movement excluded");
         }
         for (uint32 flag : {uint32(MOVEFLAG_FALLING),uint32(MOVEFLAG_FALLINGFAR),uint32(MOVEFLAG_JUMPING)})
         {
-            Unit u; u.m_movementInfo.flags=flag;
+            Player u; u.m_movementInfo.flags=flag;
             Check(!Movement::ChecksMovementCollision(u), "forced flag excluded");
         }
         for (MovementGeneratorType type : {FALL_MOTION_TYPE,EFFECT_MOTION_TYPE,TAXI_MOTION_TYPE})
         {
-            Unit u; u.motion.isEmpty=false; u.motion.type=type;
+            Player u; u.motion.isEmpty=false; u.motion.type=type;
             Check(!Movement::ChecksMovementCollision(u), "forced generator excluded");
         }
     });
