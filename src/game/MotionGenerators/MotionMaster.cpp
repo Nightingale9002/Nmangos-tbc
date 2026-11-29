@@ -46,6 +46,7 @@
 #endif
 
 #include <cassert>
+#include <cstdlib>
 
 class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
 {
@@ -747,8 +748,23 @@ void MotionMaster::MovePath(std::vector<G3D::Vector3>& path, float o, ForcedMove
     {
         request.push_back(point.x); request.push_back(point.y); request.push_back(point.z);
     }
-    if (!CanChangeMovement() || ContinueBotRequest(request)) return;
+    auto trace = [&](char const* stage)
+    {
+        static bool const enabled = []
+        {
+            char const* value = std::getenv("PB_PULL_ADMISSION_TRACE");
+            return value && value[0] == '1' && value[1] == '\0';
+        }();
+        if (!enabled || m_owner->GetMapId() != 568 || !m_owner->IsPlayer()) return;
+        sLog.outString("[BOT-PATH] tick=%u map=%u inst=%u guid=%u stage=%s owner=%u points=%zu final=%u",
+            WorldTimer::getMSTime(), m_owner->GetMapId(), m_owner->GetInstanceId(), m_owner->GetGUIDLow(), stage,
+            uint32(m_requestedOwner), path.size(), m_owner->movespline->Finalized() ? 1u : 0u);
+    };
+    if (!CanChangeMovement()) { trace("movement-owner-rejected"); return; }
+    if (ContinueBotRequest(request)) { trace("continued"); return; }
+    trace("mutate");
     Mutate(new FixedPathMovementGenerator(path, o, forcedMovement, flying, 0.0f, 0, cyclic));
+    trace("mutated");
     RecordBotRequest(std::move(request));
 }
 

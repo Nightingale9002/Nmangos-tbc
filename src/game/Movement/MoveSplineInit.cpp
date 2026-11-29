@@ -30,6 +30,7 @@
 #include "MotionGenerators/PfProbe.h"
 #include "Maps/TransportSystem.h"
 #include "Entities/Transports.h"
+#include <cstdlib>
 
 namespace Movement
 {
@@ -68,14 +69,35 @@ namespace Movement
 
     int32 MoveSplineInit::Launch()
     {
+        static bool const traceEnabled = []
+        {
+            char const* value = std::getenv("PB_PULL_ADMISSION_TRACE");
+            return value && value[0] == '1' && value[1] == '\0';
+        }();
+        auto trace = [&](char const* stage)
+        {
+            if (!traceEnabled || unit.GetMapId() != 568 || !unit.IsPlayer() || !IsServerDrivenMover(unit)) return;
+            Vector3 const end = args.path.empty()
+                ? Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ()) : args.path.back();
+            sLog.outString("[BOT-SPLINE] tick=%u map=%u inst=%u guid=%u stage=%s points=%zu final=%u pos=%.3f,%.3f,%.3f end=%.3f,%.3f,%.3f velocity=%.3f flags=%u",
+                WorldTimer::getMSTime(), unit.GetMapId(), unit.GetInstanceId(), unit.GetGUIDLow(), stage,
+                args.path.size(), unit.movespline->Finalized() ? 1u : 0u,
+                unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(), end.x, end.y, end.z,
+                args.velocity, uint32(unit.m_movementInfo.GetMovementFlags()));
+        };
+        trace("enter");
         // A facing-only request has no displacement for a movement policy to
         // forbid. Requests with a path remain subject to the movement lock.
         bool const facingOnly = args.path.empty() && args.flags.isFacing();
         if (!facingOnly && !unit.GetMotionMaster()->IsNativeMovementRequest()
             && unit.GetMotionMaster()->IsBotMovementLocked())
+        {
+            trace("movement-lock");
             return 0;
+        }
         if (m_pathRejected)
         {
+            trace("path-rejected");
             if (!unit.movespline->Finalized())
                 unit.UpdateSplinePosition();
             Stop(true);
@@ -337,6 +359,7 @@ namespace Movement
             !args.flags.final_angle || args.flags.flying || args.flags.falling ||
             args.flags.cyclic || transportInfo || transport))
         {
+            trace("player-protocol");
             return 0;
         }
 
@@ -363,6 +386,7 @@ namespace Movement
 
         if (!args.Validate(&unit))
         {
+            trace("invalid-args");
             // [PFDBG] spline not launched at all (aura 10909 gated): probe the
             // destination that was rejected.
             PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: args.Validate failed, spline dropped, pathPoints=%zu", args.path.size());
@@ -373,6 +397,7 @@ namespace Movement
 
         if (moveFlags & MOVEFLAG_ROOT && !pathEmpty)
         {
+            trace("root");
             sLog.outCustomLog("Invalid movement during root. Entry: %u IsImmobilized %s, moveflags %u", unit.GetEntry(), unit.IsImmobilizedState() ? "true" : "false", moveFlags);
             sLog.traceLog();
             return 0;
@@ -381,11 +406,17 @@ namespace Movement
         // Validate the exact linear route that will be sent, after replacing
         // its start and adjusting water heights. Both MoveTo and MovebyPath
         // come through here; PathFinder success alone is not a wall test.
-        if (!pathEmpty && !args.flags.isSmooth() && !args.flags.falling && ChecksMovementCollision(unit) &&
-            (!MovementPathClear(unit, args.path) ||
-             (args.flags.cyclic && !MovementSegmentClear(unit, args.path.back(), args.path[args.flags.enter_cycle ? 1 : 0])) ||
-             !BotCombatGroundPathReachable(unit, args.path)))
+        char const* rejectedRoute = nullptr;
+        if (!pathEmpty && !args.flags.isSmooth() && !args.flags.falling && ChecksMovementCollision(unit))
         {
+            if (!MovementPathClear(unit, args.path)) rejectedRoute = "path-collision";
+            else if (args.flags.cyclic && !MovementSegmentClear(unit, args.path.back(), args.path[args.flags.enter_cycle ? 1 : 0]))
+                rejectedRoute = "cycle-collision";
+            else if (!BotCombatGroundPathReachable(unit, args.path)) rejectedRoute = "pursuer-unreachable";
+        }
+        if (rejectedRoute)
+        {
+            trace(rejectedRoute);
             PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: collision or pursuer cannot reach route, pathPoints=%zu", args.path.size());
             if (!move_spline.Finalized())
                 unit.UpdateSplinePosition();
@@ -403,6 +434,7 @@ namespace Movement
 
         unit.m_movementInfo.SetMovementFlags(MovementFlags(moveFlags));
         move_spline.Initialize(args);
+        trace("initialized");
 
         if (args.playerMovement)
         {
