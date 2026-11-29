@@ -1561,6 +1561,10 @@ bool Map::CreatureRespawnRelocation(Creature* c)
     // teleport it to respawn point (like normal respawn if player see)
     if (CreatureCellRelocation(c, resp_cell))
     {
+        // The previous spline belongs to the old position. Discard it before
+        // Initialize() stops movement, or Stop() can relocate along that spline
+        // into an unloaded grid and recursively enter respawn relocation.
+        c->InterruptMoving();
         c->Relocate(resp_x, resp_y, resp_z, resp_o);
         // [FIX 2026-10-03] Only an ALIVE creature may get the default movement generator back.  Running
         // Initialize() unconditionally also ran for corpses: a grid unload (Map::UnloadGrid ->
