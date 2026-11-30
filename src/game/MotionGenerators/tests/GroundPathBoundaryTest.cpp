@@ -52,6 +52,33 @@ int main()
     check(!ground.Trace(start, target, end), "no cross-floor join beyond baked climb");
     start.point = {{1,0,10}};
     check(ground.Trace(start, target, end), "ordinary inside-poly movement remains executable");
+
+    // A blocked connection must retain its closest executable contact, while
+    // a finite obstacle must still allow the search to find a route around it.
+    bool closedDoor = true, finiteWall = false;
+    Q blocked(*mesh, query, filter, 1.95f, .3f,
+        [&](Q::Point const& a, Q::Point const& b, float, float, float radius)
+        {
+            if (!closedDoor || b[0] <= a[0]) return 1.f;
+            float const t = (7.f - radius - a[0]) / (b[0] - a[0]);
+            if (t < 0.f || t >= 1.f) return 1.f;
+            float const z = a[2] + (b[2] - a[2]) * t;
+            return finiteWall && (z < 8.f || z > 12.f) ? 1.f : t;
+        },
+        [](auto const&, auto const&, float, float, float) { return 1.f; });
+    target = {{12,0,10}};
+    check(!blocked.FindRoute(start, target, route), "closed door remains impassable");
+    check(route.size() > 1 && route.back().point[0] > 6.69f && route.back().point[0] < 6.7f,
+        "blocked search retains closest safe contact prefix");
+    for (size_t i = 1; i < route.size(); ++i)
+        check(blocked.Trace(route[i - 1], route[i].point, end), "blocked prefix is executable");
+    check(blocked.GetStatistics().traces < 2000, "closed search avoids redundant clearance checks");
+    finiteWall = true;
+    check(blocked.FindRoute(start, target, route), "finite obstacle permits detour");
+    for (size_t i = 1; i < route.size(); ++i)
+        check(blocked.Trace(route[i - 1], route[i].point, end), "detour edges are executable");
+    closedDoor = false;
+    check(blocked.FindRoute(start, target, route), "opening obstacle is visible to next search");
     dtFreeNavMesh(mesh);
     std::printf("GroundPathBoundary checks=%u\n", checks);
 }

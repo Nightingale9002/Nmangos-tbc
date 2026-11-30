@@ -195,6 +195,18 @@ namespace Movement
                         if (dtStatusFailed(status) || (status & DT_BUFFER_TOO_SMALL) || hit < 1.f || !count ||
                             dtStatusFailed(m_query.getPolyHeight(visited[count - 1], next.data(), &next[1])))
                             continue;
+                        // Skip a dominated endpoint before expensive clearance
+                        // checks, unless this edge could yield a closer contact
+                        // prefix. Only reuse the same floor and exact position.
+                        auto const existing = known.find(std::make_tuple(nx, ny, visited[count - 1]));
+                        float const cost = node.cost + dtVdist(node.vertex.point.data(), next.data());
+                        if (existing != known.end() && nodes[existing->second].vertex.point == next &&
+                            (nodes[existing->second].closed || nodes[existing->second].cost <= cost))
+                        {
+                            float t;
+                            if (dtDistancePtSegSqr2D(target.data(), node.vertex.point.data(), next.data(), t) > bestDistance * bestDistance)
+                                continue;
+                        }
                         Vertex successor;
                         if (!Trace(node.vertex, next, successor))
                         {
@@ -209,7 +221,6 @@ namespace Movement
                             continue;
                         }
                         auto const key = std::make_tuple(nx, ny, successor.ref);
-                        float const cost = node.cost + dtVdist(node.vertex.point.data(), next.data());
                         auto found = known.find(key);
                         unsigned index;
                         if (found == known.end())

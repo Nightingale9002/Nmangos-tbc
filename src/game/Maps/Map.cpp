@@ -1009,6 +1009,13 @@ void Map::Update(const uint32& t_diff)
 
     // the player iterator is stored in the map object
     // to make sure calls to Map::Remove don't invalidate it
+    auto logSlowPlayerUpdate = [this](uint32 guid, uint32 playerClass, char const* phase, uint32 beginMs)
+    {
+        uint32 const elapsedMs = WorldTimer::getMSTimeDiff(beginMs, WorldTimer::getMSTime());
+        if (elapsedMs >= 200)
+            sLog.outError("[SLOW-PLAYER] map=%u instance=%u guid=%u class=%u phase=%s total_ms=%u",
+                i_id, i_InstanceId, guid, playerClass, phase, elapsedMs);
+    };
     {
 #ifdef BUILD_METRICS
         uint32 updatedSessions = 0;
@@ -1026,7 +1033,11 @@ void Map::Update(const uint32& t_diff)
 
             // Update session first
             WorldSession* pSession = player->GetSession();
+            uint32 const playerGuid = player->GetGUIDLow();
+            uint32 const playerClass = uint32(player->getClass());
+            uint32 const sessionBeginMs = WorldTimer::getMSTime();
             pSession->UpdateMap(t_diff);
+            logSlowPlayerUpdate(playerGuid, playerClass, "session", sessionBeginMs);
 #ifdef BUILD_METRICS
             ++updatedSessions;
 #endif
@@ -1144,9 +1155,14 @@ void Map::Update(const uint32& t_diff)
                 activePlayers++;
             }
 #endif
+            uint32 const playerGuid = plr->GetGUIDLow();
+            uint32 const playerClass = uint32(plr->getClass());
+            uint32 const playerBeginMs = WorldTimer::getMSTime();
             plr->Update(t_diff);
+            logSlowPlayerUpdate(playerGuid, playerClass, "player", playerBeginMs);
 
 #ifdef ENABLE_PLAYERBOTS
+            uint32 const botAiBeginMs = WorldTimer::getMSTime();
             if (sPlayerbotAIConfig.disableBotOptimizations)
             {
                 plr->UpdateAI(t_diff, false);
@@ -1155,6 +1171,7 @@ void Map::Update(const uint32& t_diff)
             {
                 plr->UpdateAI(t_diff, !shouldUpdateBot);
             }
+            logSlowPlayerUpdate(playerGuid, playerClass, "bot_ai", botAiBeginMs);
 #endif
         }
     }
