@@ -52,6 +52,14 @@ namespace Movement
             if (!(spacing > 0.f))
                 return false;
             int const count = std::max(1, int(std::ceil(length / spacing)));
+            // A clear sweep of a fixed straight line also clears its substeps.
+            // Surface-following traces bend with the floor and cannot reuse it.
+            // Blocked sweeps retain the original per-step contact calculation.
+            bool const linear = !surfacePath && count > 1;
+            bool const dynamicClear = linear && m_dynamicSweep(origin.point, target, m_height * 0.5f, m_height, m_radius) >= 1.f;
+            float const clearBottom = header->walkableHeight;
+            bool const staticClear = linear && m_height > clearBottom &&
+                m_staticSweep(origin.point, target, clearBottom, m_height, m_radius) >= 1.f;
             for (int i = 1; i <= count; ++i)
             {
                 Point next;
@@ -83,9 +91,9 @@ namespace Movement
                 float const bakedRadius = std::min(header->walkableRadius, nextHeader->walkableRadius);
                 if (!RadiusClear(end, next, std::max(0.f, m_radius - bakedRadius)))
                     return false;
-                float fraction = m_dynamicSweep(end.point, next, m_height * 0.5f, m_height, m_radius);
+                float fraction = dynamicClear ? 1.f : m_dynamicSweep(end.point, next, m_height * 0.5f, m_height, m_radius);
                 float const bakedHeight = std::min(header->walkableHeight, nextHeader->walkableHeight);
-                if (m_height > bakedHeight)
+                if (m_height > bakedHeight && !(staticClear && bakedHeight >= clearBottom))
                     fraction = std::min(fraction, m_staticSweep(end.point, next, bakedHeight, m_height, m_radius));
                 fraction = std::clamp(fraction, 0.f, 1.f);
                 if (fraction < 1.f)

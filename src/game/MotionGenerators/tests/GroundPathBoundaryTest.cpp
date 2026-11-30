@@ -79,6 +79,18 @@ int main()
         check(blocked.Trace(route[i - 1], route[i].point, end), "detour edges are executable");
     closedDoor = false;
     check(blocked.FindRoute(start, target, route), "opening obstacle is visible to next search");
+
+    unsigned dynamicSweeps = 0, staticSweeps = 0;
+    Q tallClear(*mesh, query, filter, 3.f, .3f,
+        [&](auto const&, auto const&, float, float, float) { ++dynamicSweeps; return 1.f; },
+        [&](auto const&, auto const&, float, float, float) { ++staticSweeps; return 1.f; });
+    check(tallClear.Trace(start, target, end) && end.point == target, "clear tall-body straight trace reaches target");
+    check(dynamicSweeps == 1 && staticSweeps == 1, "clear straight trace combines repeated body sweeps");
+    dynamicSweeps = staticSweeps = 0;
+    std::vector<Q::Vertex> surface;
+    check(tallClear.Trace(start, target, end, &surface), "surface-following trace remains executable");
+    check(surface.size() > 2 && dynamicSweeps > 1 && staticSweeps > 1,
+        "surface-following trace retains per-step sweeps");
     dtFreeNavMesh(mesh);
     std::printf("GroundPathBoundary checks=%u\n", checks);
 }
