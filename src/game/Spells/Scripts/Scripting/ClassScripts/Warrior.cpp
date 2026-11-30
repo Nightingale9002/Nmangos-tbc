@@ -86,6 +86,11 @@ struct Devastate : public SpellScript
             uint32 sunderId = static_cast<Player*>(caster)->LookupHighestLearnedRank(7386);
             if (sunderId)
                 caster->CastSpell(unitTarget, sunderId, TRIGGERED_IGNORE_HIT_CALCULATION | TRIGGERED_IGNORE_CURRENT_CASTED_SPELL | TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_COSTS);
+
+            // The child cast can create the aura or transfer an existing stack
+            // to this caster. Use that result for this hit's bonus and threat.
+            if (!sunder)
+                sunder = unitTarget->GetAura(SPELL_AURA_MOD_RESISTANCE, SPELLFAMILY_WARRIOR, uint64(0x0000000000004000), caster->GetObjectGuid());
         }
 
         // Devastate bonus and sunder armor refresh, additional threat
