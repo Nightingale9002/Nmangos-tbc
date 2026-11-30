@@ -1,0 +1,128 @@
+#include <algorithm>
+#include <atomic>
+#include <boost/container/flat_set.hpp>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+using uint8 = uint8_t;
+using uint16 = uint16_t;
+using uint32 = uint32_t;
+#define MAKE_PAIR32(l, h) uint32(uint16(l) | (uint32(h) << 16))
+struct CreatureData { uint32 mapid; uint8 spawnMask; float posX, posY; };
+using GameObjectData = CreatureData;
+// INSERT_PRODUCTION
+
+unsigned checks = 0;
+void Check(bool condition)
+{
+    ++checks;
+    if (!condition) throw std::runtime_error("cell index check " + std::to_string(checks));
+}
+template<class Set> std::vector<uint32> Ids(Set const& set) { return {set.begin(), set.end()}; }
+uint32 CellId(CreatureData const& data)
+{
+    CellPair cell = MaNGOS::ComputeCellPair(data.posX, data.posY);
+    return cell.y_coord * TOTAL_NUMBER_OF_CELLS_PER_MAP + cell.x_coord;
+}
+
+int main()
+{
+    ObjectMgr global;
+    MapPersistentState instance;
+    CreatureData data{568, 3, -30.f, 40.f};
+    uint32 cell = CellId(data);
+    // Moving through absent cells must not make permanent spawn-index entries.
+    for (uint32 i = 0; i < 20000; ++i)
+    {
+        auto empty = global.GetCellObjectGuids(999, i % 2, i);
+        Check(empty.creatures.empty() && empty.gameobjects.empty() && empty.corpses.empty());
+        Check(instance.GetCellObjectGuids(i).creatures.empty());
+    }
+    Check(global.mMapObjectGuids.empty());
+    Check(instance.m_gridObjectGuids.empty());
+
+    // Real inserts/removals agree with an independent ordered reference set,
+    // including duplicate IDs, unknown removals and two spawn difficulties.
+    std::mt19937 random(873);
+    std::set<uint32> expected;
+    for (unsigned i = 0; i < 12000; ++i)
+    {
+        uint32 guid = random() % 512;
+        if (random() & 1)
+        {
+            global.AddCreatureToGrid(guid, &data); global.AddGameobjectToGrid(guid, &data);
+            instance.AddCreatureToGrid(guid, &data); instance.AddGameobjectToGrid(guid, &data);
+            expected.insert(guid);
+        }
+        else
+        {
+            global.RemoveCreatureFromGrid(guid, &data); global.RemoveGameobjectFromGrid(guid, &data);
+            instance.RemoveCreatureFromGrid(guid, &data); instance.RemoveGameobjectFromGrid(guid, &data);
+            expected.erase(guid);
+        }
+        auto global0 = global.GetCellObjectGuids(data.mapid, 0, cell);
+        auto global1 = global.GetCellObjectGuids(data.mapid, 1, cell);
+        auto const& local = instance.GetCellObjectGuids(cell);
+        auto ids = Ids(expected);
+        Check(Ids(global0.creatures) == ids && Ids(global0.gameobjects) == ids);
+        Check(Ids(global1.creatures) == ids && Ids(global1.gameobjects) == ids);
+        Check(Ids(local.creatures) == ids && Ids(local.gameobjects) == ids);
+    }
+    auto mapCount = global.mMapObjectGuids.size();
+    auto cellCount = global.mMapObjectGuids.at(MAKE_PAIR32(data.mapid, 0)).size();
+    Check(global.GetCellObjectGuids(data.mapid, 0, cell + 1).creatures.empty());
+    Check(global.mMapObjectGuids.size() == mapCount);
+    Check(global.mMapObjectGuids.at(MAKE_PAIR32(data.mapid, 0)).size() == cellCount);
+
+    // A map load owns its global snapshot even when events change the source.
+    auto snapshot = global.GetCellObjectGuids(data.mapid, 0, cell);
+    auto snapshotIds = Ids(snapshot.creatures);
+    global.AddCreatureToGrid(10000, &data);
+    Check(Ids(snapshot.creatures) == snapshotIds);
+    auto const& missing = instance.GetCellObjectGuids(cell + 1);
+    instance.AddCreatureToGrid(10000, &data);
+    Check(missing.creatures.empty() && missing.gameobjects.empty());
+    // Dynamic pool iteration keeps std::set's stable iterators during inserts.
+    auto const& dynamic = instance.GetCellObjectGuids(cell).creatures;
+    auto stable = dynamic.begin();
+    auto stableValue = *stable;
+    instance.AddCreatureToGrid(20000, &data);
+    Check(*stable == stableValue);
+
+    CreatureData another{530, 1, data.posX, data.posY};
+    global.AddCreatureToGrid(45000, &another);
+    Check(Ids(global.GetCellObjectGuids(530, 0, cell).creatures) == std::vector<uint32>{45000});
+    Check(global.GetCellObjectGuids(530, 1, cell).creatures.empty());
+    Check(global.GetCellObjectGuids(568, 0, cell).creatures.count(45000) == 0);
+    global.mMapObjectGuids.at(MAKE_PAIR32(data.mapid, 0)).at(cell).corpses.emplace(123, 456);
+    auto corpses = global.GetCellObjectGuids(data.mapid, 0, cell);
+    global.mMapObjectGuids.at(MAKE_PAIR32(data.mapid, 0)).at(cell).corpses.erase(123);
+    Check(corpses.corpses.at(123) == 456);
+    Check(global.GetCellObjectGuids(data.mapid, 0, cell).corpses.empty());
+
+    // Concurrent event changes cannot invalidate a copied global snapshot.
+    std::atomic<bool> bad{false};
+    std::thread writer([&] {
+        for (uint32 i = 0; i < 8000; ++i)
+        {
+            global.AddCreatureToGrid(30000 + i % 100, &data);
+            global.RemoveCreatureFromGrid(30000 + i % 100, &data);
+        }
+    });
+    for (unsigned i = 0; i < 5000; ++i)
+    {
+        auto current = global.GetCellObjectGuids(data.mapid, 0, cell);
+        if (!std::is_sorted(current.creatures.begin(), current.creatures.end())) bad = true;
+        if (Ids(snapshot.creatures) != snapshotIds) bad = true;
+    }
+    writer.join();
+    Check(!bad);
+    std::cout << checks << " cell-index checks passed\n";
+}

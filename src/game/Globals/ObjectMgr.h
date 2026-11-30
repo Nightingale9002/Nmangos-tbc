@@ -42,6 +42,7 @@
 #include <climits>
 #include <memory>
 #include <tuple>
+#include <boost/container/flat_set.hpp>
 
 class Group;
 class ArenaTeam;
@@ -142,8 +143,10 @@ typedef std::map<uint32, BroadcastText> BroadcastTextMap;
 typedef std::map < uint32/*player guid*/, uint32/*instance*/ > CellCorpseSet;
 struct CellObjectGuids
 {
-    CellGuidSet creatures;
-    CellGuidSet gameobjects;
+    // Global spawn readers receive a snapshot, so compact sorted storage does
+    // not expose iterators that could be invalidated by event/pool updates.
+    boost::container::flat_set<uint32> creatures;
+    boost::container::flat_set<uint32> gameobjects;
     CellCorpseSet corpses;
 };
 typedef std::unordered_map<uint32/*cell_id*/, CellObjectGuids> CellObjectGuidsMap;
@@ -1053,7 +1056,11 @@ class ObjectMgr
         CellObjectGuids GetCellObjectGuids(uint16 mapid, uint8 spawnMode, uint32 cell_id)
         {
             std::lock_guard<std::mutex> lock(m_mapObjectGuidsMutex);
-            return mMapObjectGuids[MAKE_PAIR32(mapid, spawnMode)][cell_id];
+            auto map = mMapObjectGuids.find(MAKE_PAIR32(mapid, spawnMode));
+            if (map == mMapObjectGuids.end())
+                return {};
+            auto cell = map->second.find(cell_id);
+            return cell != map->second.end() ? cell->second : CellObjectGuids{};
         }
 
         // modifiers for global grid objects state (static DB spawns, global spawn mods from gameevent system)
