@@ -959,6 +959,7 @@ void Map::VisitNearbyCellsOf(WorldObject* obj, TypeContainerVisitor<MaNGOS::Obje
 
 void Map::Update(const uint32& t_diff)
 {
+    uint32 const updateBeginMs = WorldTimer::getMSTime();
     m_currentUpdateDiff = t_diff;
 #ifdef BUILD_METRICS
     metric::duration<std::chrono::milliseconds> meas("map.update", {
@@ -991,6 +992,7 @@ void Map::Update(const uint32& t_diff)
     }
 
     /// update active cells around players and active objects
+    uint32 const postSetupMs = WorldTimer::getMSTime();
     resetMarkedCells();
 
     WorldObjectUnSet objToUpdate;
@@ -1166,6 +1168,7 @@ void Map::Update(const uint32& t_diff)
     }
 #endif
 
+    uint32 const postPlayersMs = WorldTimer::getMSTime();
     for (m_mapRefIter = m_mapRefManager.begin(); m_mapRefIter != m_mapRefManager.end(); ++m_mapRefIter)
     {
         Player* player = m_mapRefIter->getSource();
@@ -1268,6 +1271,7 @@ void Map::Update(const uint32& t_diff)
     }
 
     // update all objects
+    uint32 const postCollectMs = WorldTimer::getMSTime();
     for (auto wObj : objToUpdate)
     {
         wObj->Update(t_diff);
@@ -1279,7 +1283,9 @@ void Map::Update(const uint32& t_diff)
 #endif
 
     // Send world objects and item update field changes
+    uint32 const postObjectsMs = WorldTimer::getMSTime();
     SendObjectUpdates();
+    uint32 const postSendMs = WorldTimer::getMSTime();
 
     // Don't unload grids if it's battleground, since we may have manually added GOs,creatures, those doesn't load from DB at grid re-load !
     // This isn't really bother us, since as soon as we have instanced BG-s, the whole map unloads as the BG gets ended
@@ -1296,6 +1302,7 @@ void Map::Update(const uint32& t_diff)
     }
 
     ///- Process necessary scripts
+    uint32 const postGridsMs = WorldTimer::getMSTime();
     if (!m_scriptSchedule.empty())
         ScriptsProcess();
 
@@ -1307,6 +1314,14 @@ void Map::Update(const uint32& t_diff)
     pullrec::Update(this);
 
     m_weatherSystem->UpdateWeathers(t_diff);
+    uint32 const updateEndMs = WorldTimer::getMSTime();
+    if (uint32(updateEndMs - updateBeginMs) >= 500)
+        sLog.outError("[SLOW-MAP] map=%u instance=%u total_ms=%u setup=%u players=%u collect=%u objects=%u send=%u grids=%u scripts=%u updated=" UI64FMTD,
+            GetId(), GetInstanceId(), uint32(updateEndMs - updateBeginMs),
+            uint32(postSetupMs - updateBeginMs), uint32(postPlayersMs - postSetupMs),
+            uint32(postCollectMs - postPlayersMs), uint32(postObjectsMs - postCollectMs),
+            uint32(postSendMs - postObjectsMs), uint32(postGridsMs - postSendMs),
+            uint32(updateEndMs - postGridsMs), count);
 }
 
 void Map::Remove(Player* player, bool remove)

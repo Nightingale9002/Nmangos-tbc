@@ -1642,6 +1642,7 @@ void World::Update(uint32 diff)
         }
     }
 
+    uint32 const preAuctionMs = WorldTimer::getMSTime();
     /// <ul><li> Handle auctions when the timer has passed
     if (m_timers[WUPDATE_AUCTIONS].Passed())
     {
@@ -1677,10 +1678,14 @@ void World::Update(uint32 diff)
         m_timers[WUPDATE_AHBOT].Reset();
     }
 #endif
+#endif
+    uint32 const preBotsMs = WorldTimer::getMSTime();
+#ifdef ENABLE_PLAYERBOTS
     sRandomPlayerbotMgr.UpdateAI(diff);
     sRandomPlayerbotMgr.UpdateSessions(diff);
 #endif
 
+    uint32 const preSessionsMs = WorldTimer::getMSTime();
     /// <li> Handle session updates
 #ifdef BUILD_METRICS
     auto preSessionTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
@@ -1702,7 +1707,9 @@ void World::Update(uint32 diff)
 #ifdef BUILD_METRICS
     auto preMapTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
 #endif
+    uint32 const preMapsMs = WorldTimer::getMSTime();
     sMapMgr.Update(diff);
+    uint32 const postMapsMs = WorldTimer::getMSTime();
 #ifdef BUILD_METRICS
     auto postMapTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
 #endif
@@ -1760,6 +1767,7 @@ void World::Update(uint32 diff)
 
     /// </ul>
     ///- Move all creatures with "delayed move" and remove and delete all objects with "delayed remove"
+    uint32 const preCleanupMs = WorldTimer::getMSTime();
     sMapMgr.RemoveAllObjectsInRemoveList();
 
     // update the instance reset times
@@ -1768,8 +1776,19 @@ void World::Update(uint32 diff)
     // And last, but not least handle the issued cli commands
     ProcessCliCommands();
 
+    uint32 const preTerrainMs = WorldTimer::getMSTime();
     // cleanup unused GridMap objects as well as VMaps
     sTerrainMgr.Update(diff);
+    uint32 const updateEndMs = WorldTimer::getMSTime();
+    // Measure work, excluding WorldRunnable's normal tick sleep. No per-tick
+    // allocation or output; record stage costs only for a visible server stall.
+    if (uint32(updateEndMs - m_currentMSTime) >= 500)
+        sLog.outError("[SLOW-WORLD] total_ms=%u housekeeping=%u auction=%u bots=%u sessions=%u maps=%u services=%u cleanup=%u terrain=%u",
+            uint32(updateEndMs - m_currentMSTime), uint32(preAuctionMs - m_currentMSTime),
+            uint32(preBotsMs - preAuctionMs), uint32(preSessionsMs - preBotsMs),
+            uint32(preMapsMs - preSessionsMs), uint32(postMapsMs - preMapsMs),
+            uint32(preCleanupMs - postMapsMs), uint32(preTerrainMs - preCleanupMs),
+            uint32(updateEndMs - preTerrainMs));
 #ifdef BUILD_METRICS
     auto updateEndTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
     long long total = (updateEndTime - m_currentTime).count();
