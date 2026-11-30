@@ -22,6 +22,7 @@
 #include "Common.h"
 #include "Database/DatabaseEnv.h"
 #include "DBCFileLoader.h"
+#include "Database/SQLStorageIndex.h"
 
 class SQLStorageBase
 {
@@ -112,9 +113,7 @@ class SQLStorage : public SQLStorageBase
         template<class T>
         T const* LookupEntry(uint32 id) const
         {
-            if (id >= GetMaxEntry())
-                return nullptr;
-            return reinterpret_cast<T const*>(m_Index[id]);
+            return reinterpret_cast<T const*>(m_Index.Lookup(id));
         }
 
         void Load(bool error_at_empty = true);
@@ -125,14 +124,14 @@ class SQLStorage : public SQLStorageBase
         void prepareToLoad(uint32 maxRecordId, uint32 recordCount, uint32 recordSize) override;
         void JustCreatedRecord(uint32 recordId, char* record) override
         {
-            m_Index[recordId] = record;
+            m_Index.Set(recordId, record);
         }
 
         void Free() override;
 
     private:
         // Lookup access
-        char** m_Index;
+        SQLStorageIndex m_Index;
 };
 
 class SQLHashStorage : public SQLStorageBase

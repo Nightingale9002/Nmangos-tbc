@@ -124,14 +124,13 @@ void SQLStorageBase::Free()
 
 void SQLStorage::EraseEntry(uint32 id)
 {
-    m_Index[id] = nullptr;
+    m_Index.Erase(id);
 }
 
 void SQLStorage::Free()
 {
     SQLStorageBase::Free();
-    delete[] m_Index;
-    m_Index = nullptr;
+    m_Index.Clear();
 }
 
 void SQLStorage::Load(bool error_at_empty /*= true*/)
@@ -143,13 +142,11 @@ void SQLStorage::Load(bool error_at_empty /*= true*/)
 SQLStorage::SQLStorage(const char* fmt, const char* _entry_field, const char* sqlname)
 {
     Initialize(sqlname, _entry_field, fmt, fmt);
-    m_Index = nullptr;
 }
 
 SQLStorage::SQLStorage(const char* src_fmt, const char* dst_fmt, const char* _entry_field, const char* sqlname)
 {
     Initialize(sqlname, _entry_field, src_fmt, dst_fmt);
-    m_Index = nullptr;
 }
 
 void SQLStorage::prepareToLoad(uint32 maxRecordId, uint32 recordCount, uint32 recordSize)
@@ -157,9 +154,7 @@ void SQLStorage::prepareToLoad(uint32 maxRecordId, uint32 recordCount, uint32 re
     // Clear (possible) old data and old index array
     Free();
 
-    // Set index array
-    m_Index = new char* [maxRecordId];
-    memset(m_Index, 0, maxRecordId * sizeof(char*));
+    m_Index.Reset(maxRecordId, recordCount);
 
     SQLStorageBase::prepareToLoad(maxRecordId, recordCount, recordSize);
 }
