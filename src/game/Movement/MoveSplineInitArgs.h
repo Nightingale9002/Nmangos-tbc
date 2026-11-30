@@ -30,7 +30,8 @@ namespace Movement
 
     // Only paths produced by a successful navigation query may carry Navmesh.
     // Hand-authored paths and direct/shortcut fallbacks remain Unverified.
-    enum class PathOrigin { Unverified, Navmesh };
+    // Knockback segments have already been traced against the collision world.
+    enum class PathOrigin { Unverified, Navmesh, Knockback };
 
     union FacingInfo
     {

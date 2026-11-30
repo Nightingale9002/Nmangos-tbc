@@ -934,7 +934,7 @@ bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory,
     Movement::MoveSplineInit init(*m_owner);
     init.SetWalk(false);
     init.SetVelocity(horizontalSpeed * distance / horizontal);
-    init.MovebyPath(trajectory);
+    init.MovebyPath(trajectory, Movement::PathOrigin::Knockback, true);
     Mutate(new KnockbackAirMovement(init, EVENT_JUMP, trajectory.back(), !supported));
     return !m_owner->movespline->Finalized();
 }
