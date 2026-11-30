@@ -1554,7 +1554,9 @@ bool Map::CreatureRespawnRelocation(Creature* c)
     Cell resp_cell(resp_val);
 
     c->CombatStopWithPets();
-    c->GetMotionMaster()->Clear();
+    // Resetting the old generator samples its spline before the respawn
+    // relocation is complete and can recursively re-enter this function.
+    c->GetMotionMaster()->Clear(false);
 
     DEBUG_FILTER_LOG(LOG_FILTER_CREATURE_MOVES, "Creature (GUID: %u Entry: %u) will moved from grid[%u,%u]cell[%u,%u] to respawn grid[%u,%u]cell[%u,%u].", c->GetGUIDLow(), c->GetEntry(), c->GetCurrentCell().GridX(), c->GetCurrentCell().GridY(), c->GetCurrentCell().CellX(), c->GetCurrentCell().CellY(), resp_cell.GridX(), resp_cell.GridY(), resp_cell.CellX(), resp_cell.CellY());
 

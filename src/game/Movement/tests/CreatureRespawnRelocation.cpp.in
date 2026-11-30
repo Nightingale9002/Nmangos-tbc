@@ -1,0 +1,386 @@
+// World, grids, factory selection and spline evaluation/launch are test doubles.
+// The insertion point below supplies actual relocation/cleanup/initializer bodies.
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using uint32 = std::uint32_t;
+using int32 = std::int32_t;
+#define MANGOS_ASSERT assert
+#define DEBUG_FILTER_LOG(...) ((void)0)
+#define MANGOS_CALLER_ADDR() nullptr
+constexpr float M_PI_F = 3.14159265358979323846f;
+enum { UNIT_STAT_ROAMING = 1, UNIT_STAT_ROAMING_MOVE = 2, UNIT_STAT_NO_FREE_MOVE = 4,
+       UNIT_STAT_NOT_MOVE = 8, UNIT_STAT_MOVING = 16, UNIT_STAT_POSSESSED = 32 };
+enum { IDLE_MOTION_TYPE, POINT_MOTION_TYPE, PATH_MOTION_TYPE, WAYPOINT_MOTION_TYPE,
+       LINEAR_WP_MOTION_TYPE, TEMPORARY_MOTION_TYPE };
+enum { MMCF_UPDATE = 1, MMCF_RESET = 2, TYPEID_UNIT = 1 };
+enum class MovementOwner { Native };
+enum class WaypointPathOrigin { PATH_NO_PATH, PATH_FROM_WAYPOINT_PATH };
+struct Log { template<class... T> void outError(T...) {} } sLog;
+struct Vector3 { float x = 0, y = 0, z = 0; };
+struct Position
+{
+    float x, y, z, o;
+    Position(float a = 0, float b = 0, float c = 0, float d = 0) : x(a), y(b), z(c), o(d) {}
+};
+struct CellPair { int x, y; };
+namespace MaNGOS
+{
+    CellPair ComputeCellPair(float x, float y) { return {int(x / 100), int(y / 100)}; }
+}
+struct Cell
+{
+    CellPair p;
+    explicit Cell(CellPair pair) : p(pair) {}
+    int GridX() const { return p.x; }
+    int GridY() const { return p.y; }
+    int CellX() const { return 0; }
+    int CellY() const { return 0; }
+    CellPair gridPair() const { return p; }
+    bool DiffGrid(Cell const& other) const { return p.x != other.p.x || p.y != other.p.y; }
+    bool operator!=(Cell const& other) const { return DiffGrid(other); }
+};
+struct NGridType { int contents = 0; int& operator()(int, int) { return contents; } };
+struct GridRef { bool isValid() const { return false; } void unlinkDetached() {} };
+struct ViewPoint { void Event_GridChanged(int*) {} };
+struct WorldObject {};
+struct ObjectGuid { explicit ObjectGuid(uint32) {} };
+struct GenericTransport { void CalculatePassengerPosition(float&, float&, float&, float*) {} };
+struct MovementInfo
+{
+    void UpdateTransportData(Position const&) {}
+    void ChangePosition(float, float, float, float) {}
+};
+namespace Movement
+{
+    struct Location { float x = 210, y = 10, z = 5, orientation = 0; };
+    struct Facing { uint32 target = 0; Vector3 f; float angle = 0; };
+    struct Spline
+    {
+        bool finalized = false;
+        uint32 id = 1;
+        Location location;
+        bool Finalized() const { return finalized; }
+        bool Arrived() const { return false; }
+        uint32 GetId() const { return id; }
+        void _Interrupt() { finalized = true; }
+        Location ComputePosition() const { return location; }
+        bool isFacing() const { return false; }
+        bool isFacingTarget() const { return false; }
+        bool isFacingPoint() const { return false; }
+        bool isFacingAngle() const { return false; }
+        Facing& GetFacing() { return facing; }
+        Facing facing;
+    };
+}
+class Unit;
+class Creature;
+class Map;
+class MotionMaster;
+class MovementGenerator
+{
+public:
+    virtual ~MovementGenerator() = default;
+    virtual void Initialize(Unit&) {}
+    virtual void Reset(Unit& u) { Initialize(u); }
+    virtual void Finalize(Unit&) {}
+    virtual int GetMovementGeneratorType() const { return TEMPORARY_MOTION_TYPE; }
+};
+struct IdleMovementGenerator : MovementGenerator
+{
+    int GetMovementGeneratorType() const override { return IDLE_MOTION_TYPE; }
+} si_idleMovement;
+bool isStatic(MovementGenerator* p) { return p == &si_idleMovement; }
+class MotionMaster
+{
+public:
+    using ExpireList = std::vector<MovementGenerator*>;
+    explicit MotionMaster(Unit* u) : m_owner(u) {}
+    ~MotionMaster()
+    {
+        for (auto p : stack) if (!isStatic(p)) delete p;
+        if (m_expList) { for (auto p : *m_expList) delete p; delete m_expList; }
+    }
+    void Clear(bool reset = true, bool all = false);
+    void DirectClean(bool reset, bool all);
+    void DelayedClean(bool reset, bool all);
+    void Initialize();
+    void MoveIdle();
+    bool CanChangeMovement() const { return true; }
+    bool IsBotKnockback() const { return false; }
+    void ResetBotMovement() {}
+    void ForgetBotMotion() {}
+    bool empty() const { return stack.empty(); }
+    std::size_t size() const { return stack.size(); }
+    MovementGenerator* top() const { return stack.back(); }
+    void push(MovementGenerator* p) { stack.push_back(p); }
+    void pop() { stack.pop_back(); }
+    void GuardedDeleteGenerator(MovementGenerator* p, char const*) { if (!isStatic(p)) { ++deleted; delete p; } }
+    Unit* m_owner;
+    std::vector<MovementGenerator*> stack;
+    ExpireList* m_expList = nullptr;
+    uint32 m_cleanFlag = 0;
+    MovementOwner m_requestedOwner = MovementOwner::Native;
+    int m_currentPathId = 0, m_defaultPathId = 0, deleted = 0;
+};
+struct MovementScope { MovementScope(MotionMaster&, MovementOwner) {} };
+class Unit : public WorldObject
+{
+public:
+    explicit Unit(Map* m) : i_motionMaster(this), map(m) {}
+    Movement::Spline spline;
+    Movement::Spline* movespline = &spline;
+    MotionMaster i_motionMaster;
+    Map* map;
+    bool alive = true;
+    Position position{10, 10, 5, 0};
+    uint32 state = UNIT_STAT_MOVING;
+    MovementInfo m_movementInfo;
+    uint32 m_lastMoveTime = 0;
+    MotionMaster* GetMotionMaster() { return &i_motionMaster; }
+    Map* GetMap() const { return map; }
+    bool IsAlive() const { return alive; }
+    bool IsPlayer() const { return false; }
+    bool IsCreature() const { return true; }
+    bool IsClientControlled() const { return false; }
+    bool IsInWorld() const { return true; }
+    bool IsStopped() const { return !hasUnitState(UNIT_STAT_MOVING); }
+    int GetTypeId() const { return TYPEID_UNIT; }
+    char const* GetName() const { return "offline-creature"; }
+    uint32 GetEntry() const { return 1; }
+    uint32 GetGUIDLow() const { return 1; }
+    uint32 GetDbGuid() const { return 1; }
+    bool hasUnitState(uint32 flags) const { return (state & flags) != 0; }
+    void addUnitState(uint32 flags) { state |= flags; }
+    void clearUnitState(uint32 flags) { state &= ~flags; }
+    void Relocate(float x, float y, float z, float o) { position = {x, y, z, o}; }
+    float GetPositionX() const { return position.x; }
+    float GetPositionY() const { return position.y; }
+    float GetOrientation() const { return position.o; }
+    GenericTransport* GetTransport() const { return nullptr; }
+    float GetAngle(WorldObject const*) const { return 0; }
+    float GetAngle(float, float) const { return 0; }
+    void SendHeartBeat() {}
+    void UpdateSplinePosition(bool relocateOnly = false);
+    void InterruptMoving(bool forceSendStop = false);
+    void StopMoving(bool forceSendStop = false);
+};
+struct Player : Unit { using Unit::Unit; void SetPosition(float, float, float, float) {} };
+struct FormationEntry { uint32 MovementIdOrWander = 0; };
+struct FormationData { FormationEntry const& GetFormationEntry() const { return entry; } FormationEntry entry; };
+struct GroupEntry { int GetFormationSlotId(uint32) const { return 0; } };
+struct CreatureGroup
+{
+    FormationData* GetFormationData() const { return nullptr; }
+    GroupEntry GetGroupEntry() const { return {}; }
+};
+enum class Kind { Idle, Point, Path };
+class Creature : public Unit
+{
+public:
+    explicit Creature(Map* m) : Unit(m) {}
+    Cell cell{MaNGOS::ComputeCellPair(10, 10)};
+    GridRef gridRef;
+    ViewPoint view;
+    Kind defaultKind = Kind::Point;
+    int factoryCalls = 0, notifications = 0, combatStops = 0;
+    void GetRespawnCoord(float& x, float& y, float& z, float* o) { x = 110; y = 10; z = 7; *o = 1; }
+    void CombatStopWithPets() { ++combatStops; }
+    Cell const& GetCurrentCell() const { return cell; }
+    bool isActiveObject() const { return false; }
+    bool IsDespawned() const { return false; }
+    GridRef& GetGridRef() { return gridRef; }
+    ViewPoint& GetViewPoint() { return view; }
+    CreatureGroup* GetCreatureGroup() const { return nullptr; }
+    void OnRelocated() { ++notifications; }
+};
+class Map
+{
+public:
+    std::map<std::pair<int, int>, NGridType> grids{{{0, 0}, {}}, {{1, 0}, {}}};
+    int depth = 0, maxDepth = 0, respawnCalls = 0;
+    bool loaded(CellPair p) const { return grids.count({p.x, p.y}) != 0; }
+    NGridType* getNGrid(int x, int y) { auto it = grids.find({x, y}); return it == grids.end() ? nullptr : &it->second; }
+    void EnsureGridLoadedAtEnter(Cell const&) {}
+    void ReportGridLoad(char const*, Creature*, int, int) {}
+    void RemoveFromGrid(Creature*, NGridType*, Cell const&) {}
+    void AddToGrid(Creature* c, NGridType*, Cell const& cell) { c->cell = cell; }
+    void ReportCorpseDriver(Creature*, char const*, void*) { throw std::runtime_error("corpse reinitialized"); }
+    WorldObject const* GetWorldObject(ObjectGuid) const { return nullptr; }
+    uint32 GetCurrentClockTime() const { return 1; }
+    bool CreatureRespawnRelocation(Creature*);
+    void CreatureRelocation(Creature*, float, float, float, float);
+    bool CreatureCellRelocation(Creature*, Cell const&);
+};
+struct RecursionFailure : std::runtime_error { using std::runtime_error::runtime_error; };
+struct RespawnCallGuard
+{
+    Map& map;
+    explicit RespawnCallGuard(Map& m) : map(m)
+    {
+        ++map.respawnCalls;
+        if (map.depth >= 8) throw RecursionFailure("respawn recursion: Clear -> Reset -> Initialize -> old spline -> unloaded grid");
+        map.maxDepth = std::max(map.maxDepth, ++map.depth);
+    }
+    ~RespawnCallGuard() { --map.depth; }
+};
+namespace Movement
+{
+    bool GroundBotStopZ(Unit&, float, float, float&) { return false; }
+    bool GroundBotMaySettle(Unit&) { return false; }
+    bool GroundBotRaisedFloorZ(Unit&, float, float, float, float&) { return false; }
+    struct MoveSplineInit
+    {
+        Unit& unit;
+        explicit MoveSplineInit(Unit& u) : unit(u) {}
+        void Stop(bool) { if (!unit.movespline->Finalized()) unit.UpdateSplinePosition(); unit.movespline->_Interrupt(); }
+    };
+}
+void LaunchNewSpline(Unit& unit)
+{
+    unit.movespline->finalized = false;
+    ++unit.movespline->id;
+    unit.movespline->location = {115, 10, 7, 1};
+    unit.addUnitState(UNIT_STAT_MOVING);
+}
+class PointMovementGenerator : public MovementGenerator
+{
+public:
+    bool m_speedChanged = false;
+    uint32 m_splineId = 0;
+    void Initialize(Unit&) override;
+    void Reset(Unit&) override;
+    void Finalize(Unit&) override;
+    void Move(Unit& u) { LaunchNewSpline(u); m_splineId = u.movespline->GetId(); }
+    void MovementInform(Unit&) {}
+    int GetMovementGeneratorType() const override { return POINT_MOTION_TYPE; }
+};
+struct Node { float x = 115, y = 10, z = 7; uint32 delay = 0; float orientation = 1; };
+struct Timer { void Reset(uint32) {} };
+class AbstractPathMovementGenerator : public MovementGenerator
+{
+public:
+    std::map<uint32, Node> m_path{{0, {}}};
+    std::vector<Vector3> m_spline;
+    int m_pathIndex = 0;
+    uint32 m_retryTime = 0;
+    bool m_cyclic = true, m_speedChanged = false;
+    Timer m_timer;
+    std::optional<float> m_orientation;
+    void Initialize(Unit&) override;
+    void Reset(Unit&) override;
+    void Finalize(Unit&) override;
+};
+class FixedPathMovementGenerator : public AbstractPathMovementGenerator
+{
+public:
+    bool m_firstCycle = false;
+    int m_startPoint = 0;
+    void Initialize(Unit&) override;
+    void Reset(Unit&) override;
+    void Finalize(Unit&) override;
+    bool Move(Unit& u) { LaunchNewSpline(u); return true; }
+    int GetMovementGeneratorType() const override { return PATH_MOTION_TYPE; }
+};
+template<class T> struct WaypointMovementGenerator : MovementGenerator
+{
+    void InitializeWaypointPath(T&, int, WaypointPathOrigin, int) { throw std::runtime_error("unexpected waypoint factory"); }
+};
+MovementGenerator* MakeGenerator(Kind k)
+{
+    if (k == Kind::Point) return new PointMovementGenerator;
+    if (k == Kind::Path) return new FixedPathMovementGenerator;
+    return &si_idleMovement;
+}
+namespace FactorySelector
+{
+    MovementGenerator* selectMovementGenerator(Creature* c) { ++c->factoryCalls; return MakeGenerator(c->defaultKind); }
+}
+
+// INSERT_PRODUCTION
+
+void Check(bool ok, char const* message) { if (!ok) throw std::runtime_error(message); }
+enum class Temporary { None, Passive, Point, Path };
+void RunCase(Kind kind, Temporary temporary, bool alive, bool available, bool delayed)
+{
+    Map map;
+    if (!available) map.grids.erase({1, 0});
+    Creature c(&map);
+    c.defaultKind = kind;
+    c.alive = alive;
+    auto& mm = *c.GetMotionMaster();
+    mm.push(MakeGenerator(kind));
+    if (temporary == Temporary::Passive) mm.push(new MovementGenerator);
+    if (temporary == Temporary::Point) mm.push(new PointMovementGenerator);
+    if (temporary == Temporary::Path) mm.push(new FixedPathMovementGenerator);
+    if (delayed) mm.m_cleanFlag = MMCF_UPDATE | MMCF_RESET;
+    uint32 const oldSpline = c.movespline->GetId();
+    // Enter through the actual unloaded-grid relocation path, except for the
+    // explicit false-result checks, where the respawn API's result is observed.
+    if (available)
+        map.CreatureRelocation(&c, 210, 10, 5, 0);
+    else
+        Check(!map.CreatureRespawnRelocation(&c), "unavailable respawn grid must return false");
+    Check(map.maxDepth == 1 && map.respawnCalls == 1, "relocation must not re-enter respawn");
+    Check(map.depth == 0, "call-depth instrumentation must unwind");
+    if (available)
+    {
+        Check(c.GetCurrentCell().GridX() == 1, "creature must enter loaded respawn grid");
+        Check(c.position.x == 110 && c.position.y == 10 && c.position.z == 7 && c.position.o == 1,
+              "creature must end at exact respawn coordinates");
+        Check(c.notifications == 1, "successful respawn must notify once");
+        Check(c.factoryCalls == int(alive), "only living creatures may reinstall default motion");
+        Check(mm.top()->GetMovementGeneratorType() == (alive ? (kind == Kind::Point ? POINT_MOTION_TYPE :
+              kind == Kind::Path ? PATH_MOTION_TYPE : IDLE_MOTION_TYPE) : IDLE_MOTION_TYPE),
+              "living default / corpse idle motion contract");
+        if (alive && kind != Kind::Idle)
+            Check(!c.movespline->Finalized() && c.movespline->GetId() != oldSpline,
+                  "living creature must initialize a new route");
+        else
+            Check(c.movespline->Finalized(), "corpse or idle creature must stop the old spline");
+    }
+    else
+    {
+        Check(c.GetCurrentCell().GridX() == 0, "failed respawn must retain original grid");
+        Check(c.factoryCalls == 0 && c.notifications == 0, "failed respawn must not initialize or notify");
+    }
+    if (temporary != Temporary::None && !delayed)
+        Check(mm.deleted >= 1, "direct cleanup must delete temporary motion");
+    if (delayed)
+    {
+        Check(!(mm.m_cleanFlag & MMCF_RESET), "delayed cleanup must not schedule default reset");
+        if (temporary != Temporary::None)
+            Check(mm.m_expList && !mm.m_expList->empty(), "delayed cleanup must retain expired motion for disposal");
+    }
+}
+int main()
+{
+    int passed = 0, failed = 0;
+    for (auto kind : {Kind::Point, Kind::Path, Kind::Idle})
+        for (auto temp : {Temporary::None, Temporary::Passive, Temporary::Point, Temporary::Path})
+            for (bool alive : {true, false})
+                for (bool available : {true, false})
+                    for (bool delayed : {false, true})
+                    {
+                        try { RunCase(kind, temp, alive, available, delayed); ++passed; }
+                        catch (std::exception const& e)
+                        {
+                            ++failed;
+                            std::cout << "FAIL default=" << int(kind) << " temporary=" << int(temp)
+                                      << " alive=" << alive << " respawn_loaded=" << available
+                                      << " delayed=" << delayed << ": " << e.what() << '\n';
+                        }
+                    }
+    std::cout << "CreatureRespawnRelocation: " << passed << " passed, " << failed << " failed\n";
+    return failed ? 1 : 0;
+}
