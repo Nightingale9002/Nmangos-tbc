@@ -42,7 +42,12 @@ namespace Movement
             auto const* header = Header(start.ref);
             if (!header)
                 return false;
-            float const length = dtVdist2D(start.point.data(), target.data());
+            if (!JoinSurface(start, end))
+                return false;
+            if (surfacePath && dtVdistSqr(start.point.data(), end.point.data()) > 1e-8f)
+                surfacePath->push_back(end);
+            Vertex const origin = end;
+            float const length = dtVdist2D(origin.point.data(), target.data());
             float const spacing = std::max(header->walkableRadius, m_radius);
             if (!(spacing > 0.f))
                 return false;
@@ -50,7 +55,7 @@ namespace Movement
             for (int i = 1; i <= count; ++i)
             {
                 Point next;
-                dtVlerp(next.data(), start.point.data(), target.data(), float(i) / count);
+                dtVlerp(next.data(), origin.point.data(), target.data(), float(i) / count);
                 dtPolyRef visited[64];
                 int visitedCount = 0;
                 float hit = 0.f, normal[3];
@@ -118,6 +123,9 @@ namespace Movement
             auto const* header = Header(start.ref);
             if (!header)
                 return false;
+            Vertex origin;
+            if (!JoinSurface(start, origin))
+                return false;
             float const step = std::max(header->walkableRadius * 2.f, m_radius);
             if (!(step > 0.f) || maxNodes < 1)
                 return false;
@@ -131,11 +139,11 @@ namespace Movement
             nodes.reserve(maxNodes);
             std::map<std::tuple<int, int, dtPolyRef>, unsigned> known;
             std::priority_queue<Open> open;
-            nodes.push_back({start, 0, 0, -1, 0.f, false});
+            nodes.push_back({origin, 0, 0, -1, 0.f, false});
             known[{0, 0, start.ref}] = 0;
             open.push({dtVdist2D(start.point.data(), target.data()), 0});
             unsigned best = 0;
-            Vertex bestEnd = start;
+            Vertex bestEnd = origin;
             std::vector<Vertex> bestTail;
             float bestDistance = dtVdist2D(start.point.data(), target.data());
             bool complete = false;
@@ -177,8 +185,8 @@ namespace Movement
                             continue;
                         Point next = node.vertex.point;
                         int const nx = node.x + x, ny = node.y + y;
-                        next[0] = start.point[0] + nx * step;
-                        next[2] = start.point[2] + ny * step;
+                        next[0] = origin.point[0] + nx * step;
+                        next[2] = origin.point[2] + ny * step;
                         // Use the actual navmesh floor for the next lattice
                         // point; the edge still has to cross connected polygons.
                         dtPolyRef visited[64]; int count = 0; float hit = 0.f, normal[3];
@@ -226,6 +234,8 @@ namespace Movement
             for (int index = int(best); index >= 0; index = nodes[index].parent)
                 route.push_back(nodes[index].vertex);
             std::reverse(route.begin(), route.end());
+            if (dtVdistSqr(start.point.data(), origin.point.data()) > 1e-8f)
+                route.insert(route.begin(), start);
             if (!bestTail.empty())
                 route.insert(route.end(), bestTail.begin(), bestTail.end());
             else if (dtVdistSqr(route.back().point.data(), bestEnd.point.data()) > 1e-8f)
@@ -247,6 +257,32 @@ namespace Movement
         }
 
     private:
+        bool JoinSurface(Vertex const& start, Vertex& joined) const
+        {
+            joined = start;
+            auto const* header = Header(start.ref);
+            bool overPoly = false;
+            Point projection;
+            if (!header || dtStatusFailed(m_query.closestPointOnPoly(start.ref, start.point.data(), projection.data(), &overPoly)))
+                return false;
+            if (overPoly)
+                return true;
+            // Knockback can land in the navmesh's baked radius margin. Keep the
+            // real feet position in the route and walk onto its nearest polygon;
+            // raycasting from outside that polygon cannot prove the first step.
+            if (dtVdist2D(start.point.data(), projection.data()) > header->walkableRadius
+                || std::fabs(start.point[1] - projection[1]) > header->walkableClimb)
+                return false;
+            // Preserve physical floor height over this short horizontal join.
+            projection[1] = start.point[1];
+            float const bottom = m_radius * 0.01f;
+            if (m_dynamicSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
+                || m_staticSweep(start.point, projection, bottom, m_height, m_radius) < 1.f)
+                return false;
+            joined.point = projection;
+            return true;
+        }
+
         dtMeshHeader const* Header(dtPolyRef ref) const
         {
             dtMeshTile const* tile = nullptr; dtPoly const* poly = nullptr;
