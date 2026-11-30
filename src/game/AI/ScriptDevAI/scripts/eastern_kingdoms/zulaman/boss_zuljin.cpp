@@ -530,7 +530,7 @@ struct npc_feather_vortexAI : public ScriptedAI
             // Change target on player hit
             if (m_creature->GetVictim())
                 m_params.skip.guid = m_creature->GetVictim()->GetObjectGuid();
-            if (Unit* target = zuljin->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER | SELECT_FLAG_SKIP_CUSTOM))
+            if (Unit* target = zuljin->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER | SELECT_FLAG_SKIP_CUSTOM, m_params))
             {
                 DoResetThreat();
                 m_creature->AddThreat(target, 1000000.f);
