@@ -11835,6 +11835,14 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             if (!movespline->Finalized())
                 UpdateSplinePosition();
 
+            float raisedFloor;
+            if (Movement::GroundBotMaySettle(*this)
+                && Movement::GroundBotRaisedFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), raisedFloor))
+            {
+                botPlayer->SetPosition(GetPositionX(), GetPositionY(), raisedFloor, GetOrientation());
+                m_movementInfo.ChangePosition(GetPositionX(), GetPositionY(), raisedFloor, GetOrientation());
+            }
+
             float constexpr GRAVITY = 19.291105f;           // 客户端重力（码/s^2）
             float const vz  = std::max(0.1f, verticalSpeed);
             float const vxy = std::max(0.1f, horizontalSpeed);
@@ -11847,13 +11855,14 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
                 return map->SweepCapsule({{from.x, from.y, from.z + radius},
                     {from.x, from.y, from.z + height - radius}, {to.x - from.x, to.y - from.y, to.z - from.z}, radius});
             };
+            auto const trace = [map](float x, float y, float z, float& endX, float& endY, float& endZ)
+            { return map->GetHitPosition(x, y, z, endX, endY, endZ, 0.0f); };
             std::vector<Movement::KnockbackLanding> samples;
             Movement::KnockbackLanding const landing = Movement::TraceKnockbackLanding(
                 GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, sweep, &samples);
             float const terrainZ = map->GetTerrain()->GetHeightStatic(landing.x, landing.y, landing.z, false);
             auto floor = Movement::FindKnockbackSupport(landing, terrainZ, height,
-                [map](float x, float y, float z, float& endX, float& endY, float& endZ)
-                { return map->GetHitPosition(x, y, z, endX, endY, endZ, 0.0f); });
+                trace);
             if (floor && *floor > landing.z && sweep(landing, {landing.x, landing.y, *floor, false}) < 1.f)
                 floor.reset();
             float const targetZ = floor.value_or(landing.z);
@@ -12132,12 +12141,13 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
             {
                 m_movesplineTimer.Reset(POSITION_UPDATE_DELAY);
                 float floor;
-                if (Movement::GroundBotFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), MAX_FALL_DISTANCE, floor) &&
+                if ((Movement::GroundBotFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), MAX_FALL_DISTANCE, floor)
+                    || Movement::GroundBotRaisedFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), floor)) &&
                     !GetTerrain()->IsInWater(GetPositionX(), GetPositionY(), floor))
                 {
                     if (GetPositionZ() - floor > 2.0f)
                         i_motionMaster.MoveFall();
-                    else if (GetPositionZ() - floor > 0.01f)
+                    else if (std::fabs(GetPositionZ() - floor) > 0.01f)
                     {
                         static_cast<Player*>(this)->SetPosition(GetPositionX(), GetPositionY(), floor, GetOrientation());
                         m_movementInfo.ChangePosition(GetPositionX(), GetPositionY(), floor, GetOrientation());
@@ -12284,8 +12294,9 @@ void Unit::UpdateSplinePosition(bool relocateOnly)
     else if (!faced)
         pos.o = GetOrientation();
 
-    bool const settledGroundBot = !relocateOnly && movespline->Finalized() &&
-        Movement::GroundBotStopZ(*this, pos.x, pos.y, pos.z);
+    bool const settledGroundBot = !relocateOnly && (movespline->Finalized()
+        ? Movement::GroundBotStopZ(*this, pos.x, pos.y, pos.z)
+        : Movement::GroundBotMaySettle(*this) && Movement::GroundBotRaisedFloorZ(*this, pos.x, pos.y, pos.z, pos.z));
 
     m_lastMoveTime = GetMap()->GetCurrentClockTime();
 

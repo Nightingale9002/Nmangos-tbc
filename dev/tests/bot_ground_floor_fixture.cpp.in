@@ -39,8 +39,9 @@ struct Map
         if (malformed) { endZ = malformedZ; return true; }
         bool hit = false;
         float closest = endZ;
+        bool const down = endZ <= z;
         for (float candidate : hits)
-            if (candidate <= z && candidate >= closest)
+            if (down ? candidate <= z && candidate >= closest : candidate >= z && candidate <= closest)
             {
                 closest = candidate;
                 hit = true;
@@ -56,6 +57,7 @@ struct Unit
     Map map;
     Terrain* GetTerrain() { return &terrain; }
     Map* GetMap() { return &map; }
+    float GetCollisionHeight() const { return 2.25f; }
 };
 
 #include "Movement/BotGroundMovement.h"
@@ -171,6 +173,42 @@ int main() try
         float floor = 123.f;
         Check(!Movement::GroundBotFloorZ(unit, 1.f, 2.f, 0.f, drop, floor), "nonpositive range refused");
         Check(unit.terrain.reads == 0 && unit.map.reads == 0, "invalid range performs no geometry reads");
+    }
+    {
+        Unit unit;
+        unit.map.hits = {45.1114f};
+        float floor = 0.f;
+        Check(Movement::GroundBotRaisedFloorZ(unit, 120.f, 706.f, 44.7694f, floor), "Zuljin navmesh feet rise to actual collision floor");
+        Check(Near(floor, 45.1114f), "raised floor uses collision height without changing XY");
+        Check(!Movement::GroundBotRaisedFloorZ(unit, 120.f, 706.f, floor, floor), "already grounded feet stay stable");
+    }
+    for (float rise : {.342f, .499f, .501f, 1.f})
+    {
+        Unit unit;
+        unit.terrain.height = rise;
+        unit.map.hits = {rise};
+        float floor = 0.f;
+        bool raised = Movement::GroundBotRaisedFloorZ(unit, 1.f, 2.f, 0.f, floor);
+        Check(raised == (rise < .5f), "only shallow floor penetration is corrected");
+        if (raised) Check(Near(floor, rise), "nearby supporting surface becomes actual feet height");
+    }
+    {
+        Unit unit;
+        unit.map.hits = {.342f, 1.5f};
+        float floor = 0.f;
+        Check(!Movement::GroundBotRaisedFloorZ(unit, 1.f, 2.f, 0.f, floor), "raising does not place body through overhead collision");
+    }
+    {
+        Unit unit;
+        unit.map.hits = {-1.f};
+        float floor = 0.f;
+        Check(!Movement::GroundBotRaisedFloorZ(unit, 1.f, 2.f, 0.f, floor), "upward correction does not snap airborne feet down");
+    }
+    {
+        Unit unit;
+        float floor = 0.f;
+        Check(!Movement::GroundBotRaisedFloorZ(unit, 1.f, 2.f, std::numeric_limits<float>::quiet_NaN(), floor), "raising refuses nonfinite position");
+        Check(unit.map.reads == 0 && unit.terrain.reads == 0, "invalid raised position performs no geometry reads");
     }
     std::cout << "BotGroundFloor: " << checks << " production-header checks passed\n";
 }

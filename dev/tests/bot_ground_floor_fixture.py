@@ -30,7 +30,7 @@ def main():
     source = Path(__file__).with_suffix('.cpp.in').read_text().replace('@CONSTANTS@', constants)
     production = args.baseline_header or REPO / HEADER
     manifest = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (
-        production, REPO / 'src/game/MotionGenerators/MotionMaster.cpp',
+        production, REPO / 'src/game/Movement/BotKnockbackCollision.h', REPO / 'src/game/MotionGenerators/MotionMaster.cpp',
         REPO / 'src/game/Maps/GridDefines.h', Path(__file__), Path(__file__).with_suffix('.cpp.in'))}
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -46,10 +46,11 @@ def main():
         copied = base / 'production' / 'Movement/BotGroundMovement.h'
         copied.parent.mkdir(parents=True, exist_ok=True)
         copied.write_bytes(production.read_bytes())
+        copied.with_name('BotKnockbackCollision.h').write_bytes((REPO / 'src/game/Movement/BotKnockbackCollision.h').read_bytes())
         binary = base / 'fixture'
         command = [args.compiler, '-std=c++17', '-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-parameter',  # The header's disabled PlayerBots branch leaves Unit unused.
-                   '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g',
+                   '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-fno-pie', '-no-pie', '-g',
                    '-I' + str(base / 'stubs'), '-I' + str(base / 'production'),
                    str(base / 'fixture.cpp'), '-o', str(binary)]
         subprocess.run(command, check=True)

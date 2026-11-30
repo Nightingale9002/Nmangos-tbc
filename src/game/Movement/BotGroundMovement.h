@@ -5,6 +5,7 @@
 #include "Maps/Map.h"
 #include "MotionGenerators/MotionMaster.h"
 #include "Movement/MoveSpline.h"
+#include "Movement/BotKnockbackCollision.h"
 #include <cmath>
 
 namespace Movement
@@ -68,12 +69,27 @@ namespace Movement
         return std::isfinite(floor) && floor > INVALID_HEIGHT && floor <= z && z - floor <= maxDrop;
     }
 
+    inline bool GroundBotRaisedFloorZ(Unit& unit, float x, float y, float z, float& floor)
+    {
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+            return false;
+        auto const support = FindKnockbackSupport({x, y, z, false},
+            unit.GetTerrain()->GetHeightStatic(x, y, z, false), unit.GetCollisionHeight(),
+            [&unit](float fromX, float fromY, float fromZ, float& endX, float& endY, float& endZ)
+            { return unit.GetMap()->GetHitPosition(fromX, fromY, fromZ, endX, endY, endZ, 0.0f); });
+        if (!support || *support - z <= 0.01f)
+            return false;
+        floor = *support;
+        return true;
+    }
+
     inline bool GroundBotStopZ(Unit& unit, float x, float y, float& z)
     {
         if (!GroundBotMaySettle(unit) || unit.GetTerrain()->IsInWater(x, y, z))
             return false;
         float floor;
-        if (!GroundBotFloorZ(unit, x, y, z, 2.0f, floor) || z - floor <= 0.01f)
+        if ((!GroundBotFloorZ(unit, x, y, z, 2.0f, floor)
+            && !GroundBotRaisedFloorZ(unit, x, y, z, floor)) || std::fabs(z - floor) <= 0.01f)
             return false;
         z = floor;
         return true;
