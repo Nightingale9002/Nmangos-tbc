@@ -5165,7 +5165,7 @@ bool Spell::CheckBotTargets()
 SpellCastResult Spell::CheckCast(bool strict)
 {
     if (m_caster && !m_IsTriggeredSpell && BotCastGateProvider()
-        && !BotCastGateProvider()(m_caster, m_spellInfo, m_CastItem, m_targets.getUnitTarget()))
+        && !BotCastGateProvider()(m_caster, m_spellInfo, m_CastItem, m_targets.getUnitTarget(), m_botItemId))
         return SPELL_FAILED_NOT_READY;
     if (m_caster && m_caster->GetMotionMaster()->IsBotMovementLocked())
         for (uint32 i = 0; i < MAX_EFFECT_INDEX; ++i)

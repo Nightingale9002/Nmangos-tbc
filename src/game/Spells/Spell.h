@@ -499,13 +499,15 @@ class Spell
         void TakeReagents();
         void TakeCastItem();
 
-        using BotCastGate = bool (*)(Unit*, SpellEntry const*, Item*, Unit*);
+        using BotCastGate = bool (*)(Unit*, SpellEntry const*, Item*, Unit*, uint32);
         static BotCastGate& BotCastGateProvider()
         { static BotCastGate provider = nullptr; return provider; }
         using BotTargetGate = bool (*)(Unit*, SpellEntry const*, Unit*, uint8, bool, Unit*);
         static BotTargetGate& BotTargetGateProvider()
         { static BotTargetGate provider = nullptr; return provider; }
         bool m_botNewTriggeredAction = false;
+        // Item-cheat casts retain their source without fabricating an inventory Item.
+        uint32 m_botItemId = 0;
         bool CheckBotTargets();
         SpellCastResult CheckCast(bool strict);
 
