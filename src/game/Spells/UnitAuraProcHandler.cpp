@@ -881,6 +881,10 @@ SpellAuraProcResult Unit::HandleHasteAuraProc(ProcExecutionData& data)
         case 13877:
         case 33735:
         {
+            // Recheck extra attacks when control appears during an active buff.
+            if (Spell::BotTargetGateProvider() && pVictim
+                && !Spell::BotTargetGateProvider()(this, hasteSpell, pVictim, EFFECT_MASK_ALL, false, pVictim))
+                return SPELL_AURA_PROC_FAILED;
             target = SelectRandomUnfriendlyTarget(pVictim);
             if (!target)
                 return SPELL_AURA_PROC_FAILED;
@@ -956,6 +960,9 @@ SpellAuraProcResult Unit::HandleDummyAuraProc(ProcExecutionData& data)
                     if (spellInfo && (spellInfo->Id == 26654 || spellInfo->Id == 12723))
                         return SPELL_AURA_PROC_FAILED;
 
+                    if (Spell::BotTargetGateProvider() && pVictim
+                        && !Spell::BotTargetGateProvider()(this, dummySpell, pVictim, EFFECT_MASK_ALL, false, pVictim))
+                        return SPELL_AURA_PROC_FAILED;
                     target = SelectRandomUnfriendlyTarget(pVictim);
                     if (!target)
                         return SPELL_AURA_PROC_FAILED;
