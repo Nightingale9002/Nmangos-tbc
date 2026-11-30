@@ -8980,6 +8980,12 @@ bool Spell::OnCheckTarget(Unit* target, SpellEffectIndex eff) const
             if (!target->HasAura(41001)) // Fatal Attraction Aura
                 return false;
             break;
+        case 42479:                             // Protective Ward - Amani Protective Ward
+            // Amani wards use the totem subtype; scripted totems may only have the creature type.
+            if (target->GetTypeId() == TYPEID_UNIT &&
+                (static_cast<Creature*>(target)->IsTotem() || target->GetCreatureType() == CREATURE_TYPE_TOTEM))
+                return false;
+            break;
         case 43657:                             // Electrical Storm - Akil'zon
             if (target->HasAura(44007)) // Electrical Storm - Safe within eye
                 return false;
