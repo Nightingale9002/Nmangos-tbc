@@ -1335,6 +1335,9 @@ class Unit : public WorldObject
         using BotAttackGate = bool (*)(Unit*, Unit*);
         static BotAttackGate& BotAttackGateProvider()
         { static BotAttackGate provider = nullptr; return provider; }
+        using BotCombatStartObserver = void (*)(Unit*, Unit*);
+        static BotCombatStartObserver& BotCombatStartObserverProvider()
+        { static BotCombatStartObserver observer = nullptr; return observer; }
         bool Attack(Unit* victim, bool meleeAttack, bool updateThreatVictim = true);
         /**
          * Called when we are attacked by someone in someway, might be when a fear runs out and

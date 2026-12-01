@@ -8716,6 +8716,11 @@ void Unit::SetInCombatState(bool PvP, Unit* enemy)
 
     SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IN_COMBAT);
 
+    // Observe the native edge, before assistance/AI engine changes. This hook
+    // does not create combat, threat or damage for encounter coordinators.
+    if (notInCombat && IsPlayer() && BotCombatStartObserverProvider())
+        BotCombatStartObserverProvider()(this, enemy);
+
     if (HasCharmer() || !GetOwnerGuid().IsEmpty())
     {
         SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PET_IN_COMBAT);
