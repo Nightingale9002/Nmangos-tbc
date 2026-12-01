@@ -12317,6 +12317,22 @@ ERROR:AreaId 329 defined in `skill_fishing_base_level` does not exist
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
+### 2026-12-01 莫加尔议会：四组策略与法师坦装备
+
+**替代旧草案结论：** `[ENCOUNTER-GROUP] groups=4` 只证明配置缓存加载，不能证明战斗分组已启用。此前25人实测未启用四组，约64.206秒重置、0/5击杀；旧表只有14席且要求8牧师，当前预设为25人、3坦/7治疗/15DPS，不匹配。
+
+本轮接入 `EncounterGroupRuntime.cpp → Update()`，按地图、实例、团队及原生怪物GUID持有一场战斗的编组；仅原生议会已与本团接战且完整名单/目标均可解析时启用，不创建spread profile。`EncounterGroups.h → AssignByComposition()` 同时求解职业和实际治疗配额，不再把前N席视为治疗、不再用同职业DPS替代。25人配置为主坦3、法坦3、基戈尔3、主团16；主团两个坦克分别持盲眼/欧尔姆，伤害按18836→18834；本组目标确认死亡后向尚存组支援，成员死亡不重排。真人GM不进入bot名单。
+
+`DpsFsm.cpp → SelectSingleDamageTarget()/TickTankFsm()` 接专属目标，禁普通PRIO5改写；`PossibleAttackTargetsValue.cpp → AllowsTargetWithoutControl()`、`TargetCastAdmission.h → Allows()` 覆盖普通攻击、宠物和法术次级伤害/治疗。`ThreatValues.cpp → GetTankThreat()` 与 `AttackAction.cpp → ShouldControlThreat()/WaitingForTankThreat()` 使用本目标指定承伤者的真实仇恨，法坦/猎坦只对自己负责的目标豁免，承伤者失效返回0而不改取其他组真坦。`HealCollectTargets()/HealDutyFor()` 按组采集病人并识别远程承伤者；原生群疗、HoT和吸收盾按命中门约束。配置不足记录REJECT；实际取得职责才记录ACTIVE，mode=combat明确只接战中职责。
+
+角色库迁移在模块 `sql/characters/ai_playerbot_encounter_group_maulgar25.sql`，只定向替换旧四行的职业/治疗配额，保留坐标和其它人工改动；基础种子改为INSERT IGNORE。高耐/法术命中法师坦装备另存 `ai_playerbot_fixed_gear_mage_tank.sql`，class8/tab3仅为装备角色，保留法师原天赋。`BotSpecialization.cpp → FixedEquipmentTab()` 仅在原生克罗斯仍存活时，脱战使用同一完整编组选择18832的法师owner；克罗斯已死或未解析时返回原输出套，避免格鲁尔战继续穿法坦装。
+
+法坦19槽装备单件装等≤115，582耐、150法术命中等级、227智；装备常驻法伤530，虚空布两件再加23，合计553通用法伤，未计附魔/增益/触发。全套无插槽；自动头附魔3002加14命中，手2937与主手附魔不加命中，故装备命中164。当前25人编组指定火法具有3/3元素精准（火球+3%）、3/5奥术集中（法术偷取+6%）；本地 `gtCombatRatings.dbc` 的70级换算与 `Player.cpp → GetRatingMultiplier()` float精度核算164恰为13%，火球合计16%。`spell_affect` 掩码证明奥术集中覆盖30449、元素精准不覆盖，不能把火系3%抵扣偷取需求。此套按当前火法模板设计，自定义或奥法天赋不自动重算装备。
+
+**仍缺：** 开怪前四组集合、点位路径/治疗覆盖验收及同步开怪；克罗斯33054专属窃取者、续盾和防其他驱散者抢盾；盲眼治疗打断轮换与护盾处理；欧尔姆恶魔控制；旋风斩/近战正面避让；承伤者死亡后的接替职责；上述机制与职责的真实战斗验收。本轮不得用离线分组通过替代原生游戏实测，也未授权云端部署。
+
+2026-12-01本轮验证：本地WSL Ubuntu-20.04、`/root/nb-build`构建通过，MAKE_RC=0、errors=0，最终完整二进制MD5为205dc0cd4f58149d1fd97b04f8d759f1。只进行一次组合离线测试：`EncounterGroupPlanTest.cpp`直接包含真实计划头文件，94项场景断言通过，ASan/UBSan无报错；装备SQL的19槽、正常候选、等级/职业/种族/专业、主副手、唯一物品、套装及属性汇总通过。该轮在本地角色库迁移旧配额4行、补入装备19行并读回一致。未跑游戏战斗、未替换当前游戏进程、未部署云端。原始证据和完整装备来源保留工作区 `_agent_tmp/maulgar_strategy_20261201/`，不提交临时文件。
+
 ### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
 
 > **性质：只读静态核查。** 本轮**没有改任何代码、没有编译、没有进游戏**。下文严格区分「源码里有实现」与「本构建是否编入」两层；凡写「行为」的地方都是从代码推出的**预期**，不是游戏内观测。审计覆盖 `src/modules/PlayerBots` 下 PvP 相关文件（战术主文件 `BattleGroundTactics.cpp` 5010 行，其中 1~2300 行是 waypoint 数据）。
