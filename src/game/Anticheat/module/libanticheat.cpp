@@ -12,6 +12,7 @@
 #include "World/World.h"
 #include "Entities/Player.h"
 #include "Server/WorldSession.h"
+#include "Spells/SpellMgr.h"
 #include "Accounts/AccountMgr.h"
 #include "Globals/ObjectAccessor.h"
 #include "Chat/Channel.h"
@@ -140,7 +141,7 @@ void LogCheat(WorldSession *session, uint32 actionMask, const std::string &info)
     LogsDatabase.BeginTransaction();
 
     auto stmt = LogsDatabase.CreateStatement(insLog,
-        "INSERT INTO logs_anticheat (realm, account, ip, fingerprint, actionMask, player, info) VALUES(?, ?, ?, ?, ?, ?, ?)");
+        "INSERT INTO logs_anticheat (time, realm, account, ip, fingerprint, actionMask, player, info) VALUES(NOW(), ?, ?, ?, ?, ?, ?, ?)");
 
     stmt.addUInt32(realmID);
     stmt.addUInt32(session->GetAccountId());
@@ -801,6 +802,8 @@ bool SessionAnticheat::IsSilenced() const
 
 void SessionAnticheat::NewPlayer()
 {
+    _periodicCasts.Clear();
+    _periodicInteractions.Clear();
     auto const player = _session->GetPlayer();
 
     if (!player)
@@ -811,6 +814,8 @@ void SessionAnticheat::NewPlayer()
 
 void SessionAnticheat::LeaveWorld()
 {
+    _periodicCasts.Clear();
+    _periodicInteractions.Clear();
     if (_inWorld) // disconnect case
     {
         _inWorld = false;
@@ -930,6 +935,75 @@ void SessionAnticheat::RecordCheat(uint32 actionMask, const char *detector, cons
         BeginBanTimer(!!(actionMask & CHEAT_ACTION_BAN_ACCOUNT), !!(actionMask & CHEAT_ACTION_BAN_IP));
 }
 
+void SessionAnticheat::ClientAction(WorldPacket const& packet)
+{
+    auto const player = _session->GetPlayer();
+    if (!sAnticheatConfig.EnableAnticheat() || !_inWorld || !player || !player->IsInWorld() ||
+        !player->IsSelfMover() || player->IsBeingTeleported() || !_session->GetSocketSnapshot())
+    {
+        _periodicCasts.Clear();
+        _periodicInteractions.Clear();
+        return;
+    }
+#if defined(BUILD_DEPRECATED_PLAYERBOT) || defined(ENABLE_PLAYERBOTS)
+    if (player->GetPlayerbotAI())
+        return;
+#endif
+    // Synthetic server/bot packets have no socket receive timestamp.
+    auto const received = packet.GetReceivedTime();
+    if (received == std::chrono::steady_clock::time_point{})
+        return;
+
+    PeriodicActionTracker::Key key{ static_cast<uint16>(packet.GetOpcode()), 0 };
+    CheatType type;
+    PeriodicActionTracker* tracker;
+    switch (packet.GetOpcode())
+    {
+        case CMSG_CAST_SPELL:
+        {
+            if (packet.size() < 5)
+                return;
+            uint32 const spellId = packet.read<uint32>(0);
+            auto const spell = sSpellTemplate.LookupEntry<SpellEntry>(spellId);
+            if (!spell || IsPassiveSpell(spell) || IsAutoRepeatRangedSpell(spell))
+                return;
+            key.subject = spellId;
+            type = CHEAT_TYPE_PERIODIC_CAST;
+            tracker = &_periodicCasts;
+            break;
+        }
+        case CMSG_GAMEOBJ_USE:
+        case CMSG_GOSSIP_HELLO:
+        case CMSG_GOSSIP_SELECT_OPTION:
+            if (packet.size() < (packet.GetOpcode() == CMSG_GOSSIP_SELECT_OPTION ? 16u : 8u))
+                return;
+            key.subject = packet.read<uint64>(0);
+            if (packet.GetOpcode() == CMSG_GOSSIP_SELECT_OPTION)
+            {
+                key.menu = packet.read<uint32>(8);
+                key.option = packet.read<uint32>(12);
+            }
+            type = CHEAT_TYPE_PERIODIC_INTERACT;
+            tracker = &_periodicInteractions;
+            break;
+        default:
+            return;
+    }
+
+    if (!sAnticheatConfig.IsEnabled(type))
+    {
+        tracker->Clear();
+        return;
+    }
+    uint32 const now = static_cast<uint32>(std::chrono::duration_cast<std::chrono::milliseconds>(received.time_since_epoch()).count());
+    PeriodicActionTracker::Evidence evidence{};
+    if (tracker->Observe(key, now, evidence))
+        RecordCheatInternal(type,
+            "Suspected periodic client input: opcode %s subject %llu menu %u option %u, %u requests over %u ms, intervals %u-%u ms; dispatched requests, not proof of script or successful actions",
+            LookupOpcodeName(key.opcode), static_cast<unsigned long long>(key.subject), key.menu, key.option,
+            evidence.count, evidence.elapsed, evidence.minimum, evidence.maximum);
+}
+
 bool SessionAnticheat::Movement(MovementInfo &mi, const WorldPacket &packet)
 {
     // we use this as a signal that the client has finished its world entry process.  don't bother
@@ -943,22 +1017,7 @@ bool SessionAnticheat::Movement(MovementInfo &mi, const WorldPacket &packet)
     if (!_movementData)
         return false;
 
-    if (_movementData->HandleAnticheatTests(mi, _session, packet))
-        return true;
-
-    if (_movementData->CheckTeleport(packet.GetOpcode(), mi))
-        return true;
-
-    // if the above checks do not object to the message, update some other status...
-    if (mi.HasMovementFlag(MOVEFLAG_ONTRANSPORT))
-    {
-        auto const mover = _session->GetPlayer()->GetMover();
-
-        if (mover->GetTypeId() == TYPEID_PLAYER)
-            _movementData->OnTransport(reinterpret_cast<Player *>(mover), mi.GetTransportGuid());
-    }
-
-    return false;
+    return _movementData->HandleAnticheatTests(mi, _session, packet);
 }
 
 void SessionAnticheat::TimeSkipped(const ObjectGuid &mover, uint32 ms)

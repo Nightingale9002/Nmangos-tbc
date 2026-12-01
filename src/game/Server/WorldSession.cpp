@@ -1252,6 +1252,8 @@ void WorldSession::ExecuteOpcode(OpcodeHandler const& opHandle, WorldPacket& pac
 
     try
     {
+        if (m_anticheat)
+            m_anticheat->ClientAction(packet);
         (this->*opHandle.handler)(packet);
     }
     catch (const ByteBufferException&)

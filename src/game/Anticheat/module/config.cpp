@@ -32,7 +32,10 @@ static const char *sCheatTypeNames[] =
     "TeleportFar",
     "FixedZ",
     "BadOrderAck",
-    "Warden"
+    "Warden",
+    "PeriodicJump",
+    "PeriodicCast",
+    "PeriodicInteract"
 };
 
 static_assert(sizeof(sCheatTypeNames) / sizeof(sCheatTypeNames[0]) == NamreebAnticheat::CheatType::CHEATS_COUNT,
@@ -126,10 +129,14 @@ void AnticheatConfig::loadConfigSettings()
             totalAction << "Movement." << GetDetectorName(static_cast<CheatType>(i)) << ".TotalAction";
         }
 
+        // Existing installations may not yet have the new observational rule in their config.
+        bool const observational = i == CHEAT_TYPE_PERIODIC_JUMP || i == CHEAT_TYPE_PERIODIC_CAST || i == CHEAT_TYPE_PERIODIC_INTERACT;
+        uint32 const defaultCount = observational ? 1 : 0;
+        uint32 const defaultAction = observational ? CHEAT_ACTION_INFO_LOG : 0;
         _responseRules[i] =
         {
-            static_cast<uint32>(GetIntDefault(tickCount.str().c_str(), 0)),
-            static_cast<uint32>(GetIntDefault(tickAction.str().c_str(), 0)),
+            static_cast<uint32>(GetIntDefault(tickCount.str().c_str(), defaultCount)),
+            static_cast<uint32>(GetIntDefault(tickAction.str().c_str(), defaultAction)),
             static_cast<uint32>(GetIntDefault(totalCount.str().c_str(), 0)),
             static_cast<uint32>(GetIntDefault(totalAction.str().c_str(), 0))
         };

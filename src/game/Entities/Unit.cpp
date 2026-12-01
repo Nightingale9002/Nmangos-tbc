@@ -13950,6 +13950,8 @@ void Unit::SetSwim(bool enable)
 
 void Unit::SetCanFly(bool enable)
 {
+    // Keep server authorization separate from movement flags supplied by the client.
+    m_serverFlightEnabled = enable;
     bool isClientControlled = IsClientControlled();
 
     if (!isClientControlled)

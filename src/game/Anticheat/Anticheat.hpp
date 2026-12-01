@@ -86,6 +86,8 @@ class SessionAnticheatInterface
 
         // movement cheats
         virtual bool Movement(MovementInfo &mi, const WorldPacket &) = 0;
+        // Observational client requests; implementations without script detection do nothing.
+        virtual void ClientAction(WorldPacket const& /*packet*/) {}
         virtual void TimeSkipped(const ObjectGuid &mover, uint32 ms) = 0;
         virtual bool ExtrapolateMovement(MovementInfo const& mi, uint32 diffMs, Position &pos) = 0;
         virtual bool SpeedChangeAck(MovementInfo &mi, const WorldPacket &packet, float newSpeed) = 0;

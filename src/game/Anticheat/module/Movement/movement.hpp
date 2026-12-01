@@ -49,6 +49,9 @@ class Movement
         // movement orders sent to the client, acknowledgement still pending
         std::deque<PendingOrder> _orders;
 
+        // Match a late ACK once without keeping its movement order active.
+        nam::cyclic<PendingOrder, 15> _expiredOrders;
+
         // keep track of the client clock in relation to our own.  some speed hacks function by accelerating the client clock.
         // if more time passes for the client than for us then it is probably a hack as this should not happen under normal circumstances.
         uint32 _serverInitTime;
@@ -56,6 +59,32 @@ class Movement
 
         float _jumpInitialSpeed;
         bool _inKnockBack;
+
+        // An unused lateral parameter is tolerated only while the whole jump stays still.
+        bool _stationaryJumpPending = false;
+        bool _stationaryJumpReported = false;
+        float _stationaryJumpSpeed = 0.f;
+        Position _stationaryJumpOrigin{};
+        uint32 _jumpCheckSplineId = 0;
+        uint32 _lastMovementCheckTime = 0;
+        float _lastAllowedXYSpeed = 0.f;
+        bool _speedAckPending = false;
+        UnitMoveType _speedAckMoveType = MOVE_RUN;
+        float _speedAckNewSpeed = 0.f;
+        bool HasFlightPermission() const;
+        float GetAuthorizedSpeedUpperBound() const;
+
+        struct PeriodicJump
+        {
+            Position origin{};
+            uint32 count = 0;
+            uint32 clientTime = 0, serverTime = 0;
+            uint32 clientMin = 0, clientMax = 0, serverMin = 0, serverMax = 0;
+            bool reported = false;
+        } _periodicJump;
+
+        void CheckJumpSpeed(uint16 opcode, MovementInfo const& movementInfo, float dist2d);
+        void CheckPeriodicJump(uint16 opcode, MovementInfo const& movementInfo);
 
         struct Order
         {
@@ -138,7 +167,7 @@ class Movement
         void OnExplore(AreaTableEntry const* p);
         void OnTransport(Player* plMover, ObjectGuid transportGuid);
 
-        bool CheckTeleport(uint16 opcode, MovementInfo& movementInfo);
+        void CheckTeleport(uint16 opcode, MovementInfo const& movementInfo);
 
         // commands
         void SendOrderInfo(ChatHandler *handler) const;

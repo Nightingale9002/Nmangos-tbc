@@ -257,6 +257,10 @@ bool WorldSocket::ProcessIncomingData()
                     case CMSG_KEEP_ALIVE:
                         DEBUG_LOG("CMSG_KEEP_ALIVE, size: " SIZEFMTD " ", pct->size());
                         break;
+                    case CMSG_CAST_SPELL:
+                    case CMSG_GAMEOBJ_USE:
+                    case CMSG_GOSSIP_HELLO:
+                    case CMSG_GOSSIP_SELECT_OPTION:
                     case CMSG_TIME_SYNC_RESP:
                         pct->SetReceivedTime(std::chrono::steady_clock::now());
                         [[fallthrough]];

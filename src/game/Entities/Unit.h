@@ -1905,6 +1905,10 @@ class Unit : public WorldObject
         void SetLevitate(bool enabled);
         void SetSwim(bool enabled);
         void SetCanFly(bool enabled);
+        bool IsServerFlightEnabled() const { return m_serverFlightEnabled; }
+    private:
+        bool m_serverFlightEnabled = false;
+    public:
         void SetFeatherFall(bool enabled);
         void SetHover(bool enabled);
         void SetWaterWalk(bool enabled);

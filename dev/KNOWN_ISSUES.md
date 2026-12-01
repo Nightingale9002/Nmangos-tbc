@@ -11161,6 +11161,16 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 地图包核查已得非敏感实证：2833文件/1,636,212,868字节，其中2761个mmtile的MMAP magic、Detour7、mmap8和payload大小与map参数一致；来源回溯到`dev/tools/bake_all.ps1`和完整生成日志，72图、2743地形tile＋18个刻意继承的transport/elevator GO tile，full/work/运行目录三套2833文件SHA256一致，无TILE-FAILED。**站长2026-11-12明确废弃off-mesh补连，零offMeshConCount是预期，不恢复旧自动补连/旧表，不因此重烘焙，也不能丢掉18个GO tile**。格式与来源核对不等于所有silent无输出格均已证明应有产物，更不等于游戏寻路或云端切换验收；原manifest、完整日志及历史包保留。
 
+### 2026-12-01 反作弊误报清理与周期输入观测
+
+专表历史61,548条均为Inform且time为空；不能据数量定罪或编造时间。`libanticheat.cpp → LogCheat()`补写NOW()，不回填历史。ACK补齐飞行速度/权限、传送、击退映射与发送登记；`movement.cpp → OrderAck()/CheckExpiredOrders()`将最多15条已过期命令按opcode/counter精确消费一次，不延长pending许可，未知/错误/重复ACK仍记。`OnExplore()`停用仅由探索次数/区域等级造成的告警，保留旧枚举和配置键。
+
+`SessionAnticheat::Movement()`旧正常返回路径跳过了瞬移、严格flags与transport检查，现纳入`HandleAnticheatTests()`正常分支，只记录，不新增拒包/剥flags/写characters。`Unit.cpp → SetCanFly()`保存独立服务器授权，配合飞行光环与active撤销过渡，普通玩家被GM授飞也合法；FLYING/FLYING2使用flight/back速度。`IsTeleportAllowed()`同时考虑距离、双端时间上界、前后服务器授权速度及落速，避免flat40误报长飞、落体、网络积压和降速在途段。速度ACK只检查一次，按旧/新授权上界处理确认段后提交新值，不信客户端声明速度。服务端传送、击退和样条ID变更使原地跳跃状态失效，不对目标永久白名单。
+
+保留原包的51次原地跳/153移动包XY恒定，间隔59.996—60.052秒：不能证明加速，但高度疑似防挂机。`CheckJumpSpeed()`仅在整段原地时容忍闲置横向字段；后续实际横移仍报警，预测不采用该参数。新增`PeriodicJump`（16次、半径0.1码、间隔30—300秒、双时钟各极差<=250ms）；`periodic_action.hpp → PeriodicActionTracker`及`SessionAnticheat::ClientAction()`观察同技能、物件使用、NPC对话/菜单签名的固定周期请求（>=48次且>=5分钟、间隔50—300000ms、极差<=50ms，每类16槽）。时间取socket收包，排除服务器bot、零戳、被动/自动重复技能，保留handler读指针。三类默认仅Inform；宏、插件、连按也可能产生类似节奏，记录只支持疑似线索，不证明脚本或动作成功。
+
+离线验证：WSL抽取22个真实Movement方法，原153包FastJump=0/PeriodicJump=1；普通SEC_PLAYER被GM授飞、14/28调速、14→7降速、传送、击退/新样条不误报，伪造飞行、1000码/100ms位移、高速心跳/落地仍命中。动作夹具无bot58/58、有bot59/59及6项接入断言通过，UBSan无异常；源码/原始报告在本地`_agent_tmp/cloud_cheat_audit_20261201/`，敏感证据不入Git。地图/地形、垂直物理和命令后状态为夹具，未做GM命令handler端到端或游戏实测；ASan环境停滞，不列通过。完整本地构建与交付提交以该目录最终证据为准，旧快照构建标stale。本轮没有上线、重启、reload或git push。
+
 ### 2026-11-25 “同步到云”授权口径与已提交候选发布
 
 站长明确：“同步到云”就是允许上线，应自动寻找时间部署。**自本日起，该措辞即构成上线授权**，同步后进入既有零真人队列，不再额外索要上线确认；此前将该措辞仅解释为暂存的口径被本条取代。“继续/做完”仍不单独构成上线授权。根AGENTS入口已同步；零真人、数据库查询失败拒绝、共用维护锁及原03:00提醒/04:06正常维护职责不变。

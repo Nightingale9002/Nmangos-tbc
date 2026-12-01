@@ -10,6 +10,7 @@
 
 #include "Anticheat/Anticheat.hpp"
 #include "priority.hpp"
+#include "periodic_action.hpp"
 #include "Entities/Unit.h"
 #include "Policies/Singleton.h"
 
@@ -58,6 +59,9 @@ enum CheatType
     CHEAT_TYPE_FIXED_Z,
     CHEAT_TYPE_BAD_ORDER_ACK,
     CHEAT_TYPE_WARDEN,
+    CHEAT_TYPE_PERIODIC_JUMP,
+    CHEAT_TYPE_PERIODIC_CAST,
+    CHEAT_TYPE_PERIODIC_INTERACT,
     CHEATS_COUNT
 };
 
@@ -89,6 +93,7 @@ class SessionAnticheat final : public SessionAnticheatInterface
         // movement cheats
         // TODO: Mark these as const where possible
         virtual bool Movement(MovementInfo &mi, const WorldPacket &packet) override;
+        void ClientAction(WorldPacket const& packet) override;
         virtual void TimeSkipped(const ObjectGuid &mover, uint32 ms) override;
         virtual bool ExtrapolateMovement(MovementInfo const& mi, uint32 diffMs, Position &pos) override;
         virtual bool SpeedChangeAck(MovementInfo &mi, const WorldPacket &packet, float newSpeed) override;
@@ -153,6 +158,7 @@ class SessionAnticheat final : public SessionAnticheatInterface
         // for readability purposes, but also because not all sessions have a player (and therefore
         // movement) possible; i.e. a session on the login screen, or transferring between maps.
         std::unique_ptr<NamreebAnticheat::Movement> _movementData;
+        PeriodicActionTracker _periodicCasts, _periodicInteractions;
 
         // shared with antispam worker thread loop
         std::shared_ptr<NamreebAnticheat::Antispam> _antispam;

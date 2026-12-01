@@ -166,6 +166,28 @@ Movement.TimeBack.TickAction = 1
 Movement.TimeBack.TotalCount = 0
 Movement.TimeBack.TotalAction = 0
 
+# Suspected anti-AFK timer: 16 jumps at one spot, intervals 30-300 seconds,
+# client and server interval ranges at most 250 ms. Record once per stationary episode.
+# Observation only by default; this alone does not prove use of a script.
+Movement.PeriodicJump.TickCount = 1
+Movement.PeriodicJump.TickAction = 1
+Movement.PeriodicJump.TotalCount = 0
+Movement.PeriodicJump.TotalAction = 0
+
+# Periodic client cast / object / gossip requests. At least 48 matching inputs
+# over five minutes, interval 50-300000 ms and total interval range <= 50 ms.
+# Uses socket receive time before spell queues; excludes passive/autorepeat spells
+# and server bots. A macro/addon can also repeat requests: review evidence only.
+# Keys keep the legacy Movement prefix used by the shared response-rule loader.
+Movement.PeriodicCast.TickCount = 1
+Movement.PeriodicCast.TickAction = 1
+Movement.PeriodicCast.TotalCount = 0
+Movement.PeriodicCast.TotalAction = 0
+Movement.PeriodicInteract.TickCount = 1
+Movement.PeriodicInteract.TickAction = 1
+Movement.PeriodicInteract.TotalCount = 0
+Movement.PeriodicInteract.TotalAction = 0
+
 # Watches for a player jumping with a lateral speed faster than their run speed
 Movement.FastJump.TickCount = 1
 Movement.FastJump.TickAction = 1
@@ -190,15 +212,15 @@ Movement.RootMove.TickAction = 1
 Movement.RootMove.TotalCount = 0
 Movement.RootMove.TotalAction = 0
 
-# Watches for a player rapidly gaining exploration experience
-Movement.Explore.TickCount = 3
-Movement.Explore.TickAction = 1
+# Retired: discovering areas is normal gameplay, not evidence of a movement cheat.
+# Keep these legacy keys disabled for compatibility with existing configurations.
+Movement.Explore.TickCount = 0
+Movement.Explore.TickAction = 0
 Movement.Explore.TotalCount = 0
 Movement.Explore.TotalAction = 0
 
-# Watches for a player rapidly gaining exploration experience in high level areas
-Movement.ExploreHigh.TickCount = 1
-Movement.ExploreHigh.TickAction = 1
+Movement.ExploreHigh.TickCount = 0
+Movement.ExploreHigh.TickAction = 0
 Movement.ExploreHigh.TotalCount = 0
 Movement.ExploreHigh.TotalAction = 0
 

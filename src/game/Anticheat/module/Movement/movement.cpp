@@ -42,6 +42,10 @@ uint16 GetOrderResponse(uint16 opcode)
             return CMSG_FORCE_SWIM_BACK_SPEED_CHANGE_ACK;
         case SMSG_FORCE_TURN_RATE_CHANGE:
             return CMSG_FORCE_TURN_RATE_CHANGE_ACK;
+        case SMSG_FORCE_FLIGHT_SPEED_CHANGE:
+            return CMSG_FORCE_FLIGHT_SPEED_CHANGE_ACK;
+        case SMSG_FORCE_FLIGHT_BACK_SPEED_CHANGE:
+            return CMSG_FORCE_FLIGHT_BACK_SPEED_CHANGE_ACK;
         case SMSG_FORCE_MOVE_ROOT:
             return CMSG_FORCE_MOVE_ROOT_ACK;
         case SMSG_FORCE_MOVE_UNROOT:
@@ -58,6 +62,13 @@ uint16 GetOrderResponse(uint16 opcode)
         case SMSG_MOVE_WATER_WALK:
         case SMSG_MOVE_LAND_WALK:
             return CMSG_MOVE_WATER_WALK_ACK;
+        case SMSG_MOVE_SET_CAN_FLY:
+        case SMSG_MOVE_UNSET_CAN_FLY:
+            return CMSG_MOVE_SET_CAN_FLY_ACK;
+        case MSG_MOVE_TELEPORT_ACK:
+            return MSG_MOVE_TELEPORT_ACK;
+        case SMSG_MOVE_KNOCK_BACK:
+            return CMSG_MOVE_KNOCK_BACK_ACK;
         default:
             return 0;
     }
@@ -76,7 +87,9 @@ float DistanceSquared(const Position &a, const Position &b, bool includeZ)
 
 uint32 GetMoveType(uint32 moveFlags)
 {
-    if (moveFlags & MOVEFLAG_SWIMMING)
+    if (moveFlags & (MOVEFLAG_FLYING | MOVEFLAG_FLYING2))
+        return moveFlags & MOVEFLAG_BACKWARD ? MOVE_FLIGHT_BACK : MOVE_FLIGHT;
+    else if (moveFlags & MOVEFLAG_SWIMMING)
         return moveFlags & MOVEFLAG_BACKWARD ? MOVE_SWIM_BACK : MOVE_SWIM;
     else if (moveFlags & MOVEFLAG_WALK_MODE)
         return MOVE_WALK;
@@ -109,6 +122,8 @@ Movement::Movement(Player* me) :
 
 void Movement::KnockBack(float speedxy, float speedz, float cos, float sin)
 {
+    _stationaryJumpPending = false;
+    _periodicJump = {};
     GetLastMovementInfo().jump.startClientTime = WorldTimer::getMSTime() - GetLastMovementInfo().stime + GetLastMovementInfo().ctime;
     GetLastMovementInfo().jump.start.x = _me->GetPositionX();
     GetLastMovementInfo().jump.start.y = _me->GetPositionY();
@@ -163,11 +178,11 @@ void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool stric
         }
 
         // no need to check pending orders.  players should never have this.
-        if (flags & MOVEFLAG_CAN_FLY)
+        if ((flags & (MOVEFLAG_CAN_FLY | MOVEFLAG_FLYING | MOVEFLAG_FLYING2)) && !HasFlightPermission())
         {
-            _anticheat->RecordCheatInternal(CHEAT_TYPE_FLY_HACK, "MovementFlags hack: Player %s had MOVE_CAN_FLY (flags: 0x%lx)",
+            _anticheat->RecordCheatInternal(CHEAT_TYPE_FLY_HACK, "MovementFlags hack: Player %s claimed flight without server permission (flags: 0x%lx)",
                 _me->GetName(), flags);
-            removeFlags |= MOVEFLAG_CAN_FLY;
+            removeFlags |= flags & (MOVEFLAG_CAN_FLY | MOVEFLAG_FLYING | MOVEFLAG_FLYING2);
         }
     }
 
@@ -248,19 +263,11 @@ void Movement::OrderAck(uint16 opcode, uint32 counter)
 
     sLog.outDebug("ORDER: %s (%u) ACK %s (counter = %u)", LookupOpcodeName(opcode), opcode, _me->GetName(), counter);
 
-    if (_orders.empty())
-    {
-        if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_BAD_ORDER_ACK))
-            _anticheat->RecordCheatInternal(CHEAT_TYPE_BAD_ORDER_ACK, "Received ACK %s (%u) but no orders are pending",
-                LookupOpcodeName(opcode), opcode);
-
-        return;
-    }
-
     // if this detection method is disabled, just empty the results and stop
     if (!sAnticheatConfig.IsEnabled(CHEAT_TYPE_BAD_ORDER_ACK))
     {
         _orders.clear();
+        _expiredOrders.clear();
         return;
     }
 
@@ -281,8 +288,27 @@ void Movement::OrderAck(uint16 opcode, uint32 counter)
         }
     }
 
-    // if execution reaches here, it means that the acknowledgement we received was not in the queue to be received.
-    // this should never happen for legitimate players.
+    // A client may defer an ACK while processing logout/UI pauses. The order is
+    // no longer active, but its exact opcode/counter still identifies our command.
+    for (auto& order : _expiredOrders)
+    {
+        if (order.opcode && GetOrderResponse(order.opcode) == opcode && order.counter == counter)
+        {
+            order.opcode = 0; // consume once; a repeated ACK is still unexpected
+            sLog.outDebug("ORDER: late ACK %s (%u) from %s (counter = %u)",
+                LookupOpcodeName(opcode), opcode, _me->GetName(), counter);
+            return;
+        }
+    }
+
+    if (_orders.empty())
+    {
+        _anticheat->RecordCheatInternal(CHEAT_TYPE_BAD_ORDER_ACK, "Received ACK %s (%u) but no orders are pending",
+            LookupOpcodeName(opcode), opcode);
+        return;
+    }
+
+    // Unknown ACKs and counters still reach the normal detection path.
 
     _anticheat->RecordCheatInternal(CHEAT_TYPE_BAD_ORDER_ACK, "Received ACK %s (%u) counter = %u which was not pending",
         LookupOpcodeName(opcode), opcode, counter);
@@ -293,7 +319,7 @@ void Movement::CheckExpiredOrders(uint32 latency)
     auto const now = WorldTimer::getMSTime();
     const uint32 expirationDelay = 2.5 * latency;
 
-    for (auto i = _orders.begin(); i != _orders.end(); ++i)
+    for (auto i = _orders.begin(); i != _orders.end();)
     {
         auto const expected = i->time + expirationDelay;
 
@@ -301,27 +327,155 @@ void Movement::CheckExpiredOrders(uint32 latency)
         {
             //m_anticheat->RecordCheatInternal(CHEAT_TYPE_BAD_ORDER_ACK, "Expired order received no ACK for %s (%u) counter %u sent %u expected %u latency %u now %u",
             //    LookupOpcodeName(i->opcode), i->opcode, i->counter, i->time, expected, latency, now);
+            _expiredOrders.push_back(*i);
             i = _orders.erase(i);
-
-            if (i == _orders.end())
-                break;
         }
+        else
+            ++i;
+    }
+}
+
+void Movement::CheckJumpSpeed(uint16 opcode, MovementInfo const& movementInfo, float dist2d)
+{
+    if (!sAnticheatConfig.IsEnabled(CHEAT_TYPE_OVERSPEED_JUMP) || IsInKnockBack() || _justTeleported)
+    {
+        _stationaryJumpPending = false;
+        return;
+    }
+
+    if (_stationaryJumpPending && !_stationaryJumpReported &&
+        (movementInfo.pos.x != _stationaryJumpOrigin.x || movementInfo.pos.y != _stationaryJumpOrigin.y))
+    {
+        _anticheat->RecordCheatInternal(CHEAT_TYPE_OVERSPEED_JUMP,
+            "Stationary jump used lateral speed %f after XY changed (%f, %f) -> (%f, %f), opcode %s",
+            _stationaryJumpSpeed, _stationaryJumpOrigin.x, _stationaryJumpOrigin.y,
+            movementInfo.pos.x, movementInfo.pos.y, LookupOpcodeName(opcode));
+        _stationaryJumpReported = true;
+    }
+
+    if (opcode != MSG_MOVE_JUMP)
+        return;
+
+    // if the player is jumping, use the movement speed based on flags from the last movement.
+    // otherwise, use this one.  note that if the player was swimming, we should also use the
+    // old movement flags.  this is because the client will use the swimming speed for this
+    // case, rather than the ground speed.
+    auto const expected = !!(GetLastMovementInfo().moveFlags & (MOVEFLAG_JUMPING | MOVEFLAG_SWIMMING)) ?
+        GetXYFlagBasedClientSpeed(GetLastMovementInfo().moveFlags) :
+        GetXYFlagBasedClientSpeed(movementInfo.moveFlags);
+
+    // XXX: these should all be temporary until the above logic is perfected
+    auto const oldServerSpeed = _me->GetXYFlagBasedSpeed(GetLastMovementInfo().moveFlags);
+    auto const oldClientSpeed = GetXYFlagBasedClientSpeed(GetLastMovementInfo().moveFlags);
+    auto const serverSpeed = _me->GetXYFlagBasedSpeed(movementInfo.moveFlags);
+    auto const clientSpeed = GetXYFlagBasedClientSpeed(movementInfo.moveFlags);
+
+    _stationaryJumpPending = movementInfo.jump.xyspeed > expected && expected == 0.f && dist2d == 0.f;
+    _stationaryJumpReported = false;
+    _stationaryJumpSpeed = movementInfo.jump.xyspeed;
+    _stationaryJumpOrigin = movementInfo.pos;
+
+    // Defer the stale-parameter warning only while the entire jump stays still.
+    if (movementInfo.jump.xyspeed > expected && (expected > 0.f || dist2d > 0.f))
+    {
+        _anticheat->RecordCheatInternal(CHEAT_TYPE_OVERSPEED_JUMP,
+            "Lateral jump speed is too high (%f > %f) flags 0x%lx -> 0x%lx old server: %f old client: %f new server: %f new client: %f opcode: %s",
+            movementInfo.jump.xyspeed, expected, GetLastMovementInfo().moveFlags, movementInfo.moveFlags,
+            oldServerSpeed, oldClientSpeed, serverSpeed, clientSpeed, LookupOpcodeName(opcode));
+
+        std::string str;
+
+        _anticheat->GetMovementDebugString(str);
+
+        sLog.outBasic("%s", str.c_str());
+    }
+}
+
+void Movement::CheckPeriodicJump(uint16 opcode, MovementInfo const& movementInfo)
+{
+    auto& state = _periodicJump;
+    if (!sAnticheatConfig.IsEnabled(CHEAT_TYPE_PERIODIC_JUMP) || IsInKnockBack() ||
+        _justTeleported || _me->IsTaxiFlying() || (movementInfo.moveFlags & MOVEFLAG_ONTRANSPORT))
+    {
+        state = {};
+        return;
+    }
+
+    // Any lateral activity breaks the stationary episode, even between jumps.
+    float const dx = movementInfo.pos.x - state.origin.x;
+    float const dy = movementInfo.pos.y - state.origin.y;
+    if (state.count && dx * dx + dy * dy > 0.01f)
+        state = {};
+
+    if (opcode != MSG_MOVE_JUMP)
+        return;
+
+    if (state.count)
+    {
+        uint32 const clientInterval = movementInfo.ctime - state.clientTime;
+        uint32 const serverInterval = movementInfo.stime - state.serverTime;
+        uint32 const clientMin = state.count == 1 ? clientInterval : std::min(state.clientMin, clientInterval);
+        uint32 const clientMax = state.count == 1 ? clientInterval : std::max(state.clientMax, clientInterval);
+        uint32 const serverMin = state.count == 1 ? serverInterval : std::min(state.serverMin, serverInterval);
+        uint32 const serverMax = state.count == 1 ? serverInterval : std::max(state.serverMax, serverInterval);
+
+        // Conservative evidence of a timer: at least 15 tightly repeated long intervals,
+        // confirmed independently by client and server clocks. This is suspicion only.
+        if (clientInterval < 30000 || clientInterval > 300000 || serverInterval < 30000 || serverInterval > 300000 ||
+            clientMax - clientMin > 250 || serverMax - serverMin > 250)
+            state = {};
+        else
+        {
+            state.clientMin = clientMin; state.clientMax = clientMax;
+            state.serverMin = serverMin; state.serverMax = serverMax;
+        }
+    }
+
+    if (!state.count)
+        state.origin = movementInfo.pos;
+    if (state.count < 16)
+        ++state.count;
+    state.clientTime = movementInfo.ctime;
+    state.serverTime = movementInfo.stime;
+
+    if (state.count == 16 && !state.reported)
+    {
+        _anticheat->RecordCheatInternal(CHEAT_TYPE_PERIODIC_JUMP,
+            "Suspected anti-AFK automation: %u stationary jumps, client intervals %u-%u ms, server intervals %u-%u ms, map %u at %.3f %.3f %.3f",
+            state.count, state.clientMin, state.clientMax, state.serverMin, state.serverMax,
+            _me->GetMapId(), state.origin.x, state.origin.y, state.origin.z);
+        state.reported = true;
     }
 }
 
 // Movement processing anticheat main routine
 bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* session, const WorldPacket& packet)
 {
+    // A speed ACK describes travel before the change. Check that packet once with
+    // the greater of the old and new server-authorized speeds, then commit the new one.
+    struct SpeedAckScope
+    {
+        float& speed;
+        bool& pending;
+        float next;
+        ~SpeedAckScope() { if (pending) { speed = next; pending = false; } }
+    } speedAckScope{ clientSpeeds[_speedAckMoveType], _speedAckPending, _speedAckNewSpeed };
     MANGOS_ASSERT(!!_me);
     MANGOS_ASSERT(session);
 
     if (!sAnticheatConfig.EnableAnticheat())
+    {
+        _stationaryJumpPending = false;
+        _periodicJump = {};
         return true;
+    }
 
     // TODO: Currently anticheat is disabled with Mind Controlled players!
     if (!_me->IsSelfMover())
     {
         _wasMovingOther = true;
+        _stationaryJumpPending = false;
+        _periodicJump = {};
         return true;
     }
     // if we were moving someone else, but are no longer, skip one more tick
@@ -333,9 +487,24 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
 
     auto const opcode = packet.GetOpcode();
 
+    // A short server spline can start and finish entirely between client packets.
+    // Its generation still invalidates the preceding stationary-jump episode.
+    uint32 const splineId = _me->movespline->GetId();
+    if (splineId != _jumpCheckSplineId)
+    {
+        _stationaryJumpPending = false;
+        _periodicJump = {};
+        _jumpCheckSplineId = splineId;
+        _lastMovementCheckTime = 0;
+    }
+
     // Dont accept movement packets while movement is controlled by server (fear, charge, etc..)
     if (!_me->movespline->Finalized())
+    {
+        _stationaryJumpPending = false;
+        _periodicJump = {};
         return false;
+    }
 
     // two dimensional distance traveled
     auto const dist2d =
@@ -375,37 +544,8 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
     if (!movementInfo.ctime && sAnticheatConfig.IsEnabled(CHEAT_TYPE_NULL_CLIENT_TIME))
         _anticheat->RecordCheatInternal(CHEAT_TYPE_NULL_CLIENT_TIME);
 
-    // This can happen if the player is knocked back while jumping
-    if (opcode == MSG_MOVE_JUMP && sAnticheatConfig.IsEnabled(CHEAT_TYPE_OVERSPEED_JUMP) && !IsInKnockBack())
-    {
-        // if the player is jumping, use the movement speed based on flags from the last movement.
-        // otherwise, use this one.  note that if the player was swimming, we should also use the
-        // old movement flags.  this is because the client will use the swimming speed for this
-        // case, rather than the ground speed.
-        auto const expected = !!(GetLastMovementInfo().moveFlags & (MOVEFLAG_JUMPING | MOVEFLAG_SWIMMING)) ?
-            GetXYFlagBasedClientSpeed(GetLastMovementInfo().moveFlags) :
-            GetXYFlagBasedClientSpeed(movementInfo.moveFlags);
-
-        // XXX: these should all be temporary until the above logic is perfected
-        auto const oldServerSpeed = _me->GetXYFlagBasedSpeed(GetLastMovementInfo().moveFlags);
-        auto const oldClientSpeed = GetXYFlagBasedClientSpeed(GetLastMovementInfo().moveFlags);
-        auto const serverSpeed = _me->GetXYFlagBasedSpeed(movementInfo.moveFlags);
-        auto const clientSpeed = GetXYFlagBasedClientSpeed(movementInfo.moveFlags);
-
-        if (movementInfo.jump.xyspeed > expected)
-        {
-            _anticheat->RecordCheatInternal(CHEAT_TYPE_OVERSPEED_JUMP,
-                "Lateral jump speed is too high (%f > %f) flags 0x%lx -> 0x%lx old server: %f old client: %f new server: %f new client: %f opcode: %s",
-                movementInfo.jump.xyspeed, expected, GetLastMovementInfo().moveFlags, movementInfo.moveFlags,
-                oldServerSpeed, oldClientSpeed, serverSpeed, clientSpeed, LookupOpcodeName(opcode));
-
-            std::string str;
-
-            _anticheat->GetMovementDebugString(str);
-
-            sLog.outBasic("%s", str.c_str());
-        }
-    }
+    CheckPeriodicJump(opcode, movementInfo);
+    CheckJumpSpeed(opcode, movementInfo, dist2d);
 
     // Not allowed to change horizontal speed while jumping (unless it was zero)
     if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_JUMP_SPEED_CHANGE) &&
@@ -605,6 +745,12 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
             _anticheat->RecordCheatInternal(CHEAT_TYPE_SKIPPED_HEARTBEATS, "Time since last movement: %d", dt);
     }
 
+    CheckTeleport(opcode, movementInfo);
+    if (movementInfo.HasMovementFlag(MOVEFLAG_ONTRANSPORT))
+        OnTransport(_me, movementInfo.GetTransportGuid());
+    _lastMovementCheckTime = WorldTimer::getMSTime();
+    _lastAllowedXYSpeed = GetAuthorizedSpeedUpperBound();
+
     //GetLastMovementInfo() = movementInfo;
     //GetLastMovementInfo().UpdateTime(WorldTimer::getMSTime());
     // This is required for proper movement interpolation
@@ -622,14 +768,19 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
         _justTeleported = false;
     }
 
+    // Keep the prediction restriction until after this packet (including landing) was checked.
+    if (opcode == MSG_MOVE_FALL_LAND ||
+        (opcode != MSG_MOVE_JUMP && !(movementInfo.moveFlags & (MOVEFLAG_FALLING | MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR))))
+        _stationaryJumpPending = false;
+
     _moveHistory.push_back({ static_cast<uint16>(packet.GetOpcode()), movementInfo });
 
     return true;
 }
 
-bool Movement::HandleSpeedChangeAck(MovementInfo& movementInfo, WorldSession* session, const WorldPacket& packet, float newSpeed)
+bool Movement::HandleSpeedChangeAck(MovementInfo& /*movementInfo*/, WorldSession* /*session*/, const WorldPacket& packet, float newSpeed)
 {
-    static char const* move_type_name[MAX_MOVE_TYPE] = {"Walk", "Run", "RunBack", "Swim", "SwimBack", "TurnRate"};
+    static char const* move_type_name[MAX_MOVE_TYPE] = {"Walk", "Run", "RunBack", "Swim", "SwimBack", "TurnRate", "Flight", "FlightBack"};
     UnitMoveType moveType;
     switch (packet.GetOpcode())
     {
@@ -669,9 +820,12 @@ bool Movement::HandleSpeedChangeAck(MovementInfo& movementInfo, WorldSession* se
         _me->SetSpeedRate(moveType, _me->GetSpeedRate(moveType), true);
     }
 
-    // Compute anticheat generic checks - with old speed.
-    HandleAnticheatTests(movementInfo, session, packet);
-    clientSpeeds[moveType] = newSpeed;
+    _speedAckMoveType = moveType;
+    _speedAckNewSpeed = _me->GetSpeed(moveType);
+    clientSpeeds[moveType] = std::max(clientSpeeds[moveType], _speedAckNewSpeed);
+    _speedAckPending = true;
+    // ProcessMovementInfo performs the sole movement check and commits this transition.
+    // The client-reported newSpeed is diagnostic input, never a speed authorization.
     return true;
 }
 
@@ -688,6 +842,9 @@ void Movement::HandleLeaveWorld()
     _worldChangeHistory.push_back({ false, WorldTimer::getMSTime() });
 
     _serverInitTime = _clientInitTime = 0;
+    _lastMovementCheckTime = 0;
+    _stationaryJumpPending = false;
+    _periodicJump = {};
 }
 
 void Movement::TimeSkipped(const ObjectGuid &mover, uint32 ms)
@@ -719,6 +876,9 @@ float Movement::GetXYFlagBasedClientSpeed(uint32 moveFlags) const
     // not moving laterally? zero!
     if (!(moveFlags & MOVEFLAG_MASK_XY))
         return 0.f;
+
+    if (moveFlags & (MOVEFLAG_FLYING | MOVEFLAG_FLYING2))
+        return clientSpeeds[moveFlags & MOVEFLAG_BACKWARD ? MOVE_FLIGHT_BACK : MOVE_FLIGHT];
 
     // walking?
     if (!!(moveFlags & MOVEFLAG_WALK_MODE))
@@ -793,8 +953,10 @@ bool Movement::ExtrapolateMovement(MovementInfo const& mi, uint32 diffMs, Positi
         // Fatal error. Avoid crashing here ...
         if (!pos.x || !pos.y || !pos.z || diffT > 10000.f)
             return false;
-        pos.x += mi.jump.cosAngle * mi.jump.xyspeed * diffT;
-        pos.y += mi.jump.sinAngle * mi.jump.xyspeed * diffT;
+        // An unvalidated stationary-jump parameter must never authorize lateral travel.
+        float const xySpeed = _stationaryJumpPending ? 0.f : mi.jump.xyspeed;
+        pos.x += mi.jump.cosAngle * xySpeed * diffT;
+        pos.y += mi.jump.sinAngle * xySpeed * diffT;
         pos.z -= ::Movement::computeFallElevation(diffT, mi.moveFlags & MOVEFLAG_SAFE_FALL, -_jumpInitialSpeed);
     }
     else if (mi.moveFlags & (MOVEFLAG_TURN_LEFT | MOVEFLAG_TURN_RIGHT))
@@ -881,7 +1043,7 @@ bool Movement::GetMaxAllowedDist(MovementInfo const& mi, uint32 diffMs, float &d
 
     if (mi.moveFlags & (MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR))
     {
-        dxy = mi.jump.xyspeed / 1000 * diffMs;
+        dxy = (_stationaryJumpPending ? 0.f : mi.jump.xyspeed) / 1000 * diffMs;
         static constexpr float terminalVelocity = 60.148003f;
         static constexpr float terminalSlowFallVelocity = 7.f;
         dz = (mi.moveFlags & MOVEFLAG_SAFE_FALL) ? terminalSlowFallVelocity : terminalVelocity;
@@ -896,17 +1058,18 @@ bool Movement::GetMaxAllowedDist(MovementInfo const& mi, uint32 diffMs, float &d
     return true;
 }
 
-void Movement::OnExplore(AreaTableEntry const* p)
+void Movement::OnExplore(AreaTableEntry const* /*area*/)
 {
-    if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_EXPLORE))
-        _anticheat->RecordCheatInternal(CHEAT_TYPE_EXPLORE);
-
-    if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_EXPLORE_HIGH_LEVEL) && static_cast<int32>(_me->GetLevel() + 10) < p->area_level)
-        _anticheat->RecordCheatInternal(CHEAT_TYPE_EXPLORE_HIGH_LEVEL);
+    // Exploration, including high-level areas reached by summon or transport,
+    // is legitimate gameplay. Keep the callback and cheat IDs for compatibility;
+    // movement checks must establish an actual speed or position violation.
 }
 
 void Movement::HandleTeleport(const Position &)
 {
+    _lastMovementCheckTime = 0;
+    _stationaryJumpPending = false;
+    _periodicJump = {};
     _justTeleported = true;
 }
 
@@ -922,8 +1085,32 @@ void Movement::OnTransport(Player* plMover, ObjectGuid transportGuid)
         _anticheat->RecordCheatInternal(CHEAT_TYPE_FAKE_TRANSPORT);
 }
 
+bool Movement::HasFlightPermission() const
+{
+    if (_me->IsServerFlightEnabled() || _me->IsFreeFlying())
+        return true;
+    // Only an active server revocation permits the in-flight removal transition.
+    for (auto const& order : _orders)
+        if (order.opcode == SMSG_MOVE_UNSET_CAN_FLY)
+            return true;
+    return false;
+}
+
+float Movement::GetAuthorizedSpeedUpperBound() const
+{
+    float speed = 0.f;
+    for (auto const type : { MOVE_WALK, MOVE_RUN, MOVE_RUN_BACK, MOVE_SWIM, MOVE_SWIM_BACK })
+        speed = std::max(speed, _me->GetSpeed(type));
+    if (HasFlightPermission())
+        speed = std::max(speed, std::max(_me->GetSpeed(MOVE_FLIGHT), _me->GetSpeed(MOVE_FLIGHT_BACK)));
+    return speed;
+}
+
 bool Movement::IsTeleportAllowed(MovementInfo const& movementInfo, float& distance)
 {
+    if (_justTeleported || !_lastMovementCheckTime || !GetLastMovementInfo().ctime)
+        return true;
+
     // check valid source coordinates
     if (_me->GetPositionX() == 0.0f || _me->GetPositionY() == 0.0f || _me->GetPositionZ() == 0.0f)
         return true;
@@ -958,15 +1145,25 @@ bool Movement::IsTeleportAllowed(MovementInfo const& movementInfo, float& distan
             return true;
     }
 
-    float deltaX = _me->GetPositionX() - movementInfo.pos.x;
-    float deltaY = _me->GetPositionY() - movementInfo.pos.y;
-    float deltaZ = _me->GetPositionZ() - movementInfo.pos.z;
-    distance = sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
-
-    if (distance < 40.0f)
+    float const deltaX = _me->GetPositionX() - movementInfo.pos.x;
+    float const deltaY = _me->GetPositionY() - movementInfo.pos.y;
+    float const deltaZ = _me->GetPositionZ() - movementInfo.pos.z;
+    distance = sqrtf(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
+    if (distance < 40.f)
         return true;
 
-    return false;
+    uint32 clientElapsed = movementInfo.ctime - GetLastMovementInfo().ctime;
+    if (clientElapsed > 0x7fffffff)
+        clientElapsed = 0; // Clock reversal is handled separately.
+    uint32 const serverElapsed = WorldTimer::getMSTime() - _lastMovementCheckTime;
+    // Network batching can compress arrival gaps. A distance alert must exceed both
+    // time budgets; client-clock acceleration remains subject to ClockDesync.
+    float const seconds = std::max(clientElapsed, serverElapsed) / 1000.f;
+    float const speed = std::max(_lastAllowedXYSpeed, GetAuthorizedSpeedUpperBound());
+    float const allowedXY = std::max(40.f, speed * seconds + 5.f);
+    // Preserve legitimate long falls and delayed flight updates; never trust jump.xyspeed.
+    float const allowedZ = std::max(40.f, std::max(speed, 60.148003f) * seconds + 5.f);
+    return deltaX * deltaX + deltaY * deltaY <= allowedXY * allowedXY && fabsf(deltaZ) <= allowedZ;
 }
 
 bool Movement::CheckFallReset(MovementInfo const& movementInfo) const
@@ -983,10 +1180,10 @@ bool Movement::CheckFallReset(MovementInfo const& movementInfo) const
     return movementInfo.fallTime != 0 || movementInfo.jump.zspeed != 0.0f;
 }
 
-bool Movement::CheckTeleport(uint16 opcode, MovementInfo& movementInfo)
+void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo)
 {
     if (_me->GetMover()->GetTypeId() != TYPEID_PLAYER)
-        return true;
+        return;
 
     auto const mover = reinterpret_cast<const Player *>(_me->GetMover());
 
@@ -1038,14 +1235,7 @@ bool Movement::CheckTeleport(uint16 opcode, MovementInfo& movementInfo)
             if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_FORBIDDEN) && _me->GetSession()->GetSecurity() == SEC_PLAYER && destZoneId == 876 && destAreaId == 876)
                 _anticheat->RecordCheatInternal(CHEAT_TYPE_FORBIDDEN, "Player is on GM Island");
 
-            // save prevoius point
-            Player::SavePositionInDB(mover->GetObjectGuid(), mover->GetMapId(),
-                mover->m_movementInfo.pos.x,
-                mover->m_movementInfo.pos.y,
-                mover->m_movementInfo.pos.z,
-                mover->m_movementInfo.pos.o, mover->GetZoneId());
-
-            return false;
+            return;
         }
     }
 
@@ -1062,11 +1252,11 @@ bool Movement::CheckTeleport(uint16 opcode, MovementInfo& movementInfo)
             // XXX temporary debug logging
             sLog.outBasic("ANTICHEAT: Player %s sent bad movement flags (0x%x) with opcode %s (%u)",
                 mover->GetName(), moveFlags, LookupOpcodeName(opcode), opcode);
-            movementInfo.RemoveMovementFlag(MovementFlags(removeFlags));
+            // Observational policy: do not rewrite the client's movement flags.
         }
     }
 
-    return true;
+    return;
 }
 
 void Movement::SendOrderInfo(ChatHandler *handler) const
