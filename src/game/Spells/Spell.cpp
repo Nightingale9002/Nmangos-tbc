@@ -56,6 +56,7 @@
 
 #ifdef ENABLE_PLAYERBOTS
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/PartyControl.h"
 #endif
 
 extern pEffect SpellEffects[MAX_SPELL_EFFECTS];
@@ -4338,6 +4339,11 @@ void Spell::SendSpellStart() const
 {
     if (!IsNeedSendToClient())
         return;
+
+#ifdef ENABLE_PLAYERBOTS
+    if (!m_triggeredByAuraSpell && !m_hideInCombatLog)
+        ai::partycontrol::RecordLongControlStart(m_caster, m_spellInfo, m_targets.getUnitTarget());
+#endif
 
     // [副本数据采集 2026-10-18 站长口径] 战斗日志 SPELL_CAST_START（与客户端同口径：隐藏施法不记）
     if (!m_triggeredByAuraSpell && !m_hideInCombatLog)
