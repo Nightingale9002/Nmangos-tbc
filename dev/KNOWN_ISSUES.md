@@ -12317,6 +12317,112 @@ ERROR:AreaId 329 defined in `skill_fishing_base_level` does not exist
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
+### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
+
+> **性质：只读静态核查。** 本轮**没有改任何代码、没有编译、没有进游戏**。下文严格区分「源码里有实现」与「本构建是否编入」两层；凡写「行为」的地方都是从代码推出的**预期**，不是游戏内观测。审计覆盖 `src/modules/PlayerBots` 下 PvP 相关文件（战术主文件 `BattleGroundTactics.cpp` 5010 行，其中 1~2300 行是 waypoint 数据）。
+
+#### 一、版本前提（先定这一条，后面的结论才成立）
+
+- 本仓库 `project(CMaNGOS_TBC)`；`src/modules/PlayerBots/CMakeLists.txt` 的宏规则是：`CMAKE_PROJECT_NAME MATCHES "TBC"` ⇒ `-DMANGOSBOT_ONE`，"WoTLK" ⇒ `-DMANGOSBOT_TWO`，`MATCHES "CMaNGOS"` ⇒ `-DCMANGOS`（`MANGOS` 在 `else` 分支，**本构建不定义**）。`playerbot/playerbot.h` 里的 `MANGOSBOT_VERSION 2` 只是版本号常量，不参与条件编译。
+- ⇒ **实际编入二进制的只有 WSG / AB / AV / EotS 四个战场**。`BattleGroundTactics.cpp` 里 `#ifdef MANGOSBOT_TWO` 的 IotC（`vPaths_IC` 34 条、`vFlagsIC`、载具技能、Keep 传送门与 `bg siege` 攻城位）、SotA、随机战场（`BATTLEGROUND_RB`）**一行都不参与编译**；`AiFactory.cpp → AddDefaultCombatStrategies()` 里 `isle` 的挂载同样在上述宏内。
+- ⇒ `PvpTriggers.cpp` 中有三处实现体包在 `#ifdef MANGOS` 里的触发器 —— `PlayerHasNoFlag::IsActive()`、`TeamHasFlag::IsActive()`、`PlayerIsInBattlegroundWithoutFlag::IsActive()` —— 在本构建**退化为 `return false`**。它们当前没有被任何策略引用（战场策略只用到 `player has flag` 与 `enemy flagcarrier near`），所以没有现症；但将来若直接拿来写新触发器会**静默失效**。
+
+#### 二、策略挂载：谁把 PvP 行为给到 bot
+
+| 场景 | 挂载点 | 实际加入的策略 |
+|---|---|---|
+| 常态（任何 bot） | `AiFactory.cpp → AddDefaultCombatStrategies()` | 战斗引擎 `duel` + `pvp` |
+| 常态（自由 bot / 真人 bot） | `AiFactory.cpp → AddDefaultNonCombatStrategies()` | `duel`；25% 加 `start duel`；`randomBotJoinBG` 为真且「未组队或任队长」时加 `bg`（`bg` 才是排队入口） |
+| 战场内战斗 | 同上，`player->InBattleGround()` 分支 | `pvp` + 按 `bgType` 加 `warsong`/`arathi`/`alterac`/`eye`；同时移除 `custom::say`/`flee`/`threat`/`follow`/`wander`/`conserve mana`/`cast time` |
+| 战场内非战斗 | 同上 | `battleground` + 同名具体战场 |
+| 竞技场 | 同上 | `arena`（战斗与非战斗各一份） |
+| 兜底自愈 | `PlayerbotAI.cpp → UpdateAIInternal()` | 在 BG 却没有 `battleground`、或在 arena 却没有 `arena` ⇒ `ResetStrategies()` 重建 |
+
+- `pvp` 策略本体只有一条：`AttackEnemyPlayersStrategy.cpp → InitCombatTriggers()` 里 `enemy player near` → `attack enemy player`（`ACTION_EMERGENCY`）。**PvP 的复杂度不在这个策略，而在“谁算敌对玩家”的候选过滤链**（见第五节）。
+- 触发器在 `PvpTriggers.cpp`，值在 `PvpValues.cpp`（`bg type`/`arena type`/`bg role` 三个 `ManualSetValue` 由进出场动作写入；`bg masters`/`bg master` 给排队找战场军官；`flag carrier` 只覆盖 WSG 与 EotS）。
+
+#### 三、排队与进出场（本服实际形态）
+
+**配置现值**（`x64_Debug/aiplayerbot.conf`；与 `_agent_tmp/repro/aiplayerbot.conf.cloud` 一致）：`RandomBotJoinBG = 1`、**`RandomBotAutoJoinBG = 0`**、`RandomBotArenaTeamCount = 20`、`JumpInBg = 0`。
+
+**关键门控 = 必须先有真人排队**：`BattleGroundJoinAction.cpp → BGJoinAction::shouldJoinBg()` 里
+
+```
+hasPlayers = BgPlayers[q][bracket][A] + BgPlayers[q][bracket][H] > 0
+if (!RandomBotAutoJoinBG && !hasPlayers) return false
+```
+
+⇒ 本服 bot **不会自己开战场**；只有真人先排了某个战场/分组，`shouldJoinBg()` 才按 `BgCount` 与 `BracketSize`/`TeamSize` 的差额决定「缺哪边补哪边」。`bgType == BATTLEGROUND_RB`/`SA` 还有一条“无真人就不排”的前置。
+
+**其它必过条件**（`BGJoinAction::isUseful()` / `canJoinBg()`）：有真人 master 不排；战斗中、登录 30 秒内、10 级以下（DK 在 TBC 无此分支）、有逃亡者 debuff、队列已满、bracket 不符、已在同一队列 —— 任一命中即排除；治疗/坦克 `urand(0,100) > 20` 直接否（只为降低战场治疗密度）。`bgList` 生成后 `Execute()` 用 `urand` **等概率**随机挑一个，没有等级或权重。
+
+**入场**：`BattleGroundJoinAction.cpp → BGStatusAction::Execute()` 收到 `STATUS_WAIT_JOIN` 后卸马、清 `NeedBots` 标记、发 `CMSG_BATTLEFIELD_PORT(action=1)`；若 bot 已在别的 BG，先发 `CMSG_LEAVE_BATTLEFIELD` 下一 tick 重试（源码注释说明：不先离开会在 `SetBattleGroundId` 复位时崩）。进场后 `ResetStrategies(false)` 并把 **`bg role` 设为 `urand(0, 9)`** —— 这个 0~9 的随机数就是全部“战术分工”的来源。
+
+**离场与重排**：`BGLeaveAction::Execute()` 发包离开并清 `bg type`/`bg role`/`arena type`/`bg objective`；**没有专门的“打完再排”动作**，出本后默认策略重建会重新挂 `bg`，再由 `random` 触发器走 `bg join`（前提仍是 `randomBotJoinBG` 且能找到同地图 `battlemaster`）。`RandomPlayerbotMgr.cpp → CheckBgQueue()` 每轮重算 `BgPlayers`/`BgBots`/`ArenaBots`/`NeedBots` 并打 `BG:<类型> <分组>: Plr (A:H) Bot (A:H)` 与 `ARENA:` 明细日志 —— **这是本主题唯一现成的线下取证入口**。
+
+**已经死掉/半死的入口**：
+- `BattleGroundJoinAction.h → AcceptBgInvitationAction::Execute()` 是**空壳**（发包代码整段注释，直接 `return true`，帮助文本自己写 “currently disabled”），且 `WorldPacketActionContext.h` 里**没有注册**它；真正接受邀请的是上面 `BGStatusAction::Execute()`。
+- `AcceptBattleGroundInvitationAction.h` 只被 `WorldPacketActionContext.h` `#include`，从未注册为 action。
+
+#### 四、战场内战术（逐战场，附“是否编入”）
+
+战术入口 `BattleGroundTactics.cpp → BGTactics::Execute()`，按 `getName()` 分发七个名字：`move to start`、`select objective`、`protect fc`、`move to objective`、`use buff`、`check flag`、`check objective`；其它名字（含已注册的 `bg attack fc` 与裸 `bg tactics`）**没有分支、直接 false**。
+
+| 战场 | 编入 | 实现要点 |
+|---|---|---|
+| **WSG** | 是 | `vPaths_WS` 16 条；`wsgPaths()`（隧道/GY/斜坡，源码注释 “BUGGED”）+ `wsgRoofJump()`（屋顶/二楼/楼下三段硬编码坐标，按 `bg role` 与是否战斗中分支）；`selectObjective()` 按 `role < 4` 分“护旗/抢旗”，带旗时进 `WS_FLAG_HIDE_*` 5 个躲点（`resetObjective()` 里换躲点被作者注释禁用）；交旗用 `CMSG_AREATRIGGER`、拾旗用 `CMSG_GAMEOBJ_USE` |
+| **AB** | 是 | `vPaths_AB` 15 条；`selectObjective()` 遍历 `AB_AttackObjectives` 5 个节点，`defender = role < 5`，按 `BG_AB_NODE_STATUS_*` 收候选后随机；**粘性**：距上次选点 <50 码时 60 秒后才开始每秒 −1% 保留概率，>50 码则是 40 秒起算（`botSelectedObjectives`/`botObjectiveSelectionTime` 两个**文件级 `static std::map`**，按 bot GUID 记住选点）；开旗 cast `SPELL_CAPTURE_BANNER(21651)`，同队已在开旗则换点 |
+| **AV** | 是 | `vPaths_AV` **56 条**（Horde Cave→Tower Point、Iceblood 一系、Stonehearth 一系、Frostwolf 一系等），并额外用 `vPaths_NoReverseAllowed`/`vPaths_AllyMine`/`vPaths_HordeMine` 排除禁反向与己方矿道；`vFlagIds` **不设**（`check flag` 走 `CheckFlagAv()` 的 `FlagEntries`）。选点在 `BattleGroundTacticsAV.cpp → SelectAvObjectiveAlliance()/SelectAvObjectiveHorde()`：将军/首领 → 上尉（`getDefendersCount() < 5` 决定集合还是直接打）→ 防守点 → 矿洞 → 塔/碉堡，开局 10 分钟内 `supporter` 阈值放宽到 `role < 4` |
+| **EotS** | 是 | `vPaths_EY` 16 条；`eotsJump()` 岛间跳点（按 `role < 7` 分两条落点）；`selectObjective()` 的 role 语义最细：`1`/`2` = 骚扰左/右后点，`<8` = 攻防前/后点（前点优先，全部占完则重掷 role），`<10` = 拿旗/护旗手；中场旗 cast banner、掉落旗 GO use |
+| **IotC** | **否** | 源码齐全（基地旗、Docks/Workshop/Hangar/Quarry/Refinery/Keep、闸门与 `IsLockedInsideKeep()` 传送门、Boss、`ai->IsInVehicle(true)` 的攻城器械），但全部在 `MANGOSBOT_TWO` 内，本构建**不进二进制**；`startNewPathBegin/Free()` 对 IC 直接 false |
+| **SotA** | **否** | 零战术代码；`AiFactory` 的 `bgType <= BATTLEGROUND_EY || IC` 判断也把它排除在 `battleground` 策略之外 |
+
+通用动作：`moveToObjective()`（目标 >100 码放弃并重选；<5 码算到位并重选）、`selectObjectiveWp()`（在所有路径里挑“终点离目标最近 + 自己最近的 waypoint”，命中距离阈值 50 码、IC 80 码）、`resetObjective()`（25% 概率重掷 `bg role` 后重选点）、`getDefendersCount()`（统计 bg 内同队存活玩家，`combat=false` 时排除战斗中的）。
+
+**AV 的特殊性**：`BattlegroundStrategy.cpp → AlteracStrategy::InitNonCombatTriggers()` 是**空函数**，`InitCombatTriggers()` 只有 `bg banner`；而 WSG/AB/EotS 三个都在 `InitCombatTriggers()` 里复制了整套非战斗触发器。所以 AV 的移动与开旗完全依赖通用 `battleground` 策略的**非战斗**触发器，**一进战斗就没有任何目标点动作可用**（`moveToObjective()` 本身也会因为“战斗中且无旗”提前 return false）。
+
+#### 五、接战判据（野外 PvP 与战场同源）
+
+- 候选来源：`EnemyPlayerValue.cpp → EnemyPlayersValue::Calculate()` 取 `possible attack targets` 再 `ApplyFilter()` → `IsValid()`（友好、被控友军、可达性）。
+- 准入：`AttackersValue.cpp → AttackersValue::IsValid()` —— 必须已有 `pvp` 战斗策略、不在 `AiPlayerbot.PvpProhibitedZoneIds`、距离 ≤ `EnemyPlayerValue::GetMaxAttackDistance()`、`EnemyPlayersValue::IsReachable()`（只在 2D 高差 >10 码时才查路网）。
+- 最大接战距离 `EnemyPlayerValue.cpp → EnemyPlayerValue::GetMaxAttackDistance()`：野外 60；BG 40；**AV 开局 20 分钟内 40、之后 10**；IC 载具（仅 WoTLK）120。
+- 选目标 `EnemyPlayerValue.cpp → EnemyPlayerValue::Calculate()`：决斗对手最优先 → BG 旗手（光环 `23333`/`23335`）优先 → 近战选**最近**、远程选**血最少**。
+- 两个口径问题（属实现事实，不是配置）：
+  1. **战斗中没有等级差护栏**。唯一的等级规则在 `AttackersValue.cpp → IgnoreTarget()`：`target->GetLevel() > bot->GetLevel() + 5` 且**必须同时**处于非战斗状态、并且正在长距离旅行或远距离跟随 master 才生效。
+  2. **不看 `IsPvP()` 标记**，野外是否开打只由“区域黑名单 + 距离”决定；同时 `RandomPlayerbotMgr.cpp → RandomPlayerbotMgr::Refresh()` 里有 `bot->SetPvP(true)`（`InBattleGround()` 时提前 return，所以只在野外生效）⇒ **随机 bot 在野外长期挂 PvP 标记**。
+
+#### 六、决斗与竞技场
+
+- **决斗链**：`SMSG_DUEL_REQUESTED` → `duel requested` → `AcceptDuelAction.h → AcceptDuelAction::Execute()`；战斗态 `DuelStrategy.cpp → InitCombatTriggers()` 的 `no attackers` → `attack duel opponent`(70)；`DuelTargetValue.cpp` 直读 `bot->duel->opponent`。
+- 🐞 **真 bug**：`AcceptDuelAction.h → AcceptDuelAction::Execute()` 在“等级不足 `BotAcceptDuelMinimumLevel`（默认 10）”或“非主人发起且血量 <90%”时只发 `CMSG_DUEL_CANCELLED`，**没有 `return`**，紧接着**无条件**发 `CMSG_DUEL_ACCEPTED` 再 `ResetStrategies()` ⇒ 拒绝分支形同虚设。
+- **竞技场现状 = 几乎只有“往中间跑”**：`BattlegroundStrategy.cpp → ArenaStrategy::InitCombatTriggers()` 只挂 `no possible targets` → `arena tactics`；`BattleGroundTactics.cpp → ArenaTactics::Execute()` 要求 `STATUS_IN_PROGRESS`、移除 `collision`、在竞技场类型下 `ResetStrategies(false)` + `SetMaster(NULL)`，不战斗时 `moveToCenter()` —— 而 `moveToCenter()` 只覆盖 NA/BE/RL 三张小图的硬编码坐标。
+- 队伍侧：`ArenaTeamActions.cpp` 只有 `ArenaTeamAcceptAction`（已在队则 `CMSG_ARENA_TEAM_DECLINE`，否则 `CMSG_ARENA_TEAM_ACCEPT`），**无建队/邀请/排队**；队伍由 `RandomPlayerbotFactory.cpp` 预生成（`randomBotArenaTeamCount = 20`，2v2:3v3:5v5 按 4:3:3 分配），排队仍走 `BGJoinAction`（`arena type` 表示 rated）。
+- **没有集火/换目标/控制链**：“集火”只是所有远程都按“打血最少”自然收敛；玩家目标进不了骷髅/优先级通道（`PossibleAttackTargetsValue.cpp → IsOrderedFocus()`/`AllowsTarget()` 对非 `TYPEID_UNIT` 直接短路）；控制复用职业 `... pvp` 变体策略，由 `in pvp` → `update pvp strats` 动态挂载。
+
+#### 七、缺口清单（按影响排序）
+
+| # | 现象 | 证据位置 | 性质 |
+|---|---|---|---|
+| 1 | AV 进战斗后没有任何目标点动作（不占点、不守塔），只能靠通用战斗逻辑打人 | `BattlegroundStrategy.cpp → AlteracStrategy::InitNonCombatTriggers()`（空）/`InitCombatTriggers()`（仅 `bg banner`） | 实现缺口，**本服现症** |
+| 2 | 决斗“拒绝”分支无效，低等级/残血 bot 仍会接受决斗 | `AcceptDuelAction.h → AcceptDuelAction::Execute()` | 真 bug，**本服现症** |
+| 3 | 战斗中无等级差护栏，低级 bot 会追高级玩家 | `AttackersValue.cpp → IgnoreTarget()` 的前置条件 | 行为口径，**本服现症** |
+| 4 | 竞技场无战术层（无站位/换目标/控制链/分工） | `ArenaStrategy::InitCombatTriggers()` + `ArenaTactics::moveToCenter()` | 实现缺口，**本服现症**；`dev/037` 只关闭赛季事件与军需官刷出，不影响排队本身，但本服没有真人排竞技场时 bot 也不会自己开（同第三节门控） |
+| 5 | 三个旗子触发器在本构建恒 false | `PvpTriggers.cpp → PlayerHasNoFlag/TeamHasFlag/PlayerIsInBattlegroundWithoutFlag::IsActive()` + `CMakeLists.txt` 的 `CMANGOS`/`MANGOS` 分支 | **潜伏**（当前无引用者） |
+| 6 | 注册了却无人触发的死动作：`bg select objective`、`bg attack fc`、`bg protect fc`；`AcceptBgInvitationAction` 空壳且未注册 | `ActionContext.h`、`BattlegroundStrategy.cpp`（相关 TriggerNode 成段注释） | **潜伏** |
+| 7 | `BGTactics::Execute()` 的 `vPaths`/`vFlagIds` 声明未初始化，`switch(bgType)` 的 `default` 分支不赋值 | `BattleGroundTactics.cpp → BGTactics::Execute()` | **潜伏 UB**（当前仅 SotA/未知战场能触发，而它们不挂 `battleground` 策略，故走不到；手动 `do bg move to objective` 可触发） |
+| 8 | AB 的 `botSelectedObjectives`/`botObjectiveSelectionTime` 是文件级 `static std::map`，离场/登出都不清理 | `BattleGroundTactics.cpp`（文件级静态定义处） | 低危：按 GUID 有界、指针只在“命中当前存活 GO 集合”后才解引用 |
+| 9 | AV 的 `vPath_AV_TowerPoint_Bottom_to_Tower_Point_Flag` 被注释掉，Tower Point 旗点无直达路径 | `BattleGroundTactics.cpp → vPaths_AV` | 数据缺口 |
+| 10 | 作者显式关掉的分支：IotC 炮台 `role == 9` / `role > 10`、WSG 换躲点、AV 矿点 “need paths & script fix”、`BGStatusAction` 对 `STATUS_IN_PROGRESS` 的 “placeholder” | 同文件各处注释 | 已知限制，**改前别当漏写** |
+
+另记：`PlayerbotAIConfig.h` 里声明的 `minRandomBotPvpTime`/`maxRandomBotPvpTime` **全仓无读取点**（只有声明），属死配置。
+
+#### 八、验证状态与后续动作
+
+- **本轮证据等级**：仅“源码实现 + 编译宏事实”。**没有**编译产物核对（未比对二进制里是否有 `IsleStrategy` 符号）、**没有**离线测试、**没有**游戏内实测。因此“本构建不编入 IotC”这一点来自 CMake 规则推理，未做二进制验证。
+- **建议的第一手取证**（不改代码即可做）：本地起服，用真人排队 WSG/AB/EotS/AV 各一盘，看 `CheckBgQueue()` 的 `BG:`/`ARENA:` 日志确认补位比例与分组；再观察 `check flag` 是否真开旗、AV 战斗期是否原地站桩。若需要更细动作轨迹，`BGTactics` 里大量被注释的 `bot->Say` 可临时打开 —— 但那已是代码改动，按“一次改动一次测量”另立批次。
+- **改动优先级建议**（尚未动手，仅排序理由）：① 决斗 accept 补 `return`（3 行，风险最低）；② AV 补战斗侧触发器（复刻 WSG/AB/EotS 的 `InitCombatTriggers()` 写法）；③ 战斗态等级差护栏（需站长口径：打不打高级玩家）；④ 竞技场战术（成本最高，建议单独立项，且先解决 `dev/037` 的赛季开关问题）。
+- **不要做**：在没有实测证据前重写 `vPaths_*` 数据或 `bg role` 的 0~9 语义 —— 这两块是上游长期调过的经验值；以及不要把源码里 IotC 的完整性当作本服已支持。
+
 ### 2026-11-26 魔导师平台凯尔萨斯：凤凰输出、飞行避球与爆发窗口
 
 **2026-11-26后续按站长新口径替代本日早先“近战不躲凤凰火”的规则。** `HazardsValue.cpp → hazard::EffectiveDodgeRoles()` 对585/24674/44197的活跃凤凰Burn仅移除Tank位；近战、远程与治疗按原角色掩码避让。原生Burn是8码、每2秒基础1750～2250伤害；没有降低伤害，也不影响烈焰打击或奥术球。下文trial21～27仍是当时近战豁免候选的历史结果，不能当作新避让策略的验收。
@@ -12367,7 +12473,8 @@ P2落地窗有其他职业实际验收：法师1510在12:01:15/12:01:50、术士
 | **J** | 11-08 | 高危审计 11 条落地：治疗自救/急救先于驱散、找背只给近战输出、坦克不误拉 + 嘲讽失败切救援、**仇恨门收手用 `MeleeAttackStop` 而不是 `AttackStop`**、种子爆炸真实仇恨预算、术士牺牲与补宠互斥、核心单调承伤计数（本地编译通过，未安装未部署） | `ai::dpsfsm::SuspendOffense()`、`TankFocusTarget()`、`WarlockSeedThreatSafe()`、`WarlockSacrificeActive()`、`HealSampleRate()`、`Player::damageTakenTotal`、`Unit::DealDamage()` |
 
 > 想按主题跳，而不是按时间：**名单/轮换** → A；**副本跑位与寻路** → C + D（地面bot停步悬空、失败捷径与恢复下落见C末尾2026-11-14小节）；**DPS/治疗/坦克的数字** → G + H；**招募与专精切换** → I；
-> **仇恨门/保命/术士种子这类"机制正确性"** → J；**数字可信度（怎么测才算数）** → F §6 + G §五 + H §六。
+> **仇恨门/保命/术士种子这类"机制正确性"** → J；**数字可信度（怎么测才算数）** → F §6 + G §五 + H §六；
+> **PvP（战场/竞技场/决斗）现状** → 章首 2026-12-01 节（只读核查；AV 战斗期无动作、决斗拒绝无效、战斗态无等级差护栏在本服现症）。
 
 #### 〇-2 ⚠️ 过时 / 已被取代清单（2026-11-02 逐条复核，先看这张表再信任何旧文）
 
