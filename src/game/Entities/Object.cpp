@@ -2775,7 +2775,7 @@ void WorldObject::AddGCD(SpellEntry const& spellEntry, uint32 forcedDuration /*=
     if (!gcdRecTime)
         return;
 
-    m_GCDCatMap.emplace(spellEntry.StartRecoveryCategory, std::chrono::milliseconds(gcdRecTime) + GetMap()->GetCurrentClockTime());
+    m_GCDCatMap.emplace(spellEntry.StartRecoveryCategory, std::chrono::milliseconds(gcdRecTime) + std::chrono::steady_clock::now());
 }
 
 bool WorldObject::HasGCD(SpellEntry const* spellEntry) const
@@ -2783,9 +2783,13 @@ bool WorldObject::HasGCD(SpellEntry const* spellEntry) const
     if (spellEntry)
     {
         auto gcdItr = m_GCDCatMap.find(spellEntry->StartRecoveryCategory);
-        return gcdItr != m_GCDCatMap.end() && (*gcdItr).second > GetMap()->GetCurrentClockTime();
+        return gcdItr != m_GCDCatMap.end() && (*gcdItr).second > std::chrono::steady_clock::now();
     }
-    return !m_GCDCatMap.empty();
+    auto const now = std::chrono::steady_clock::now();
+    for (auto const& gcd : m_GCDCatMap)
+        if (gcd.second > now)
+            return true;
+    return false;
 }
 
 TimePoint WorldObject::GetGCD(SpellEntry const* spellEntry) const
@@ -2794,7 +2798,8 @@ TimePoint WorldObject::GetGCD(SpellEntry const* spellEntry) const
     {
         auto gcdItr = m_GCDCatMap.find(spellEntry->StartRecoveryCategory);
         if (gcdItr != m_GCDCatMap.end())
-        return (*gcdItr).second;
+            return GetMap()->GetCurrentClockTime() + std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::max(gcdItr->second - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()));
     }
 
     return GetMap()->GetCurrentClockTime();
@@ -2810,12 +2815,13 @@ void WorldObject::AddCooldown(SpellEntry const& spellEntry, ItemPrototype const*
 
 void WorldObject::UpdateCooldowns(TimePoint const& now)
 {
-    // handle GCD
+    // handle GCD independently of calendar time
+    auto const gcdNow = std::chrono::steady_clock::now();
     auto cdItr = m_GCDCatMap.begin();
     while (cdItr != m_GCDCatMap.end())
     {
         auto& cd = cdItr->second;
-        if (cd <= now)
+        if (cd <= gcdNow)
             cdItr = m_GCDCatMap.erase(cdItr);
         else
             ++cdItr;
@@ -2900,7 +2906,11 @@ void WorldObject::GetCooldownRemainingMs(SpellEntry const& spellEntry, uint32& s
     }
     auto gcdItr = m_GCDCatMap.find(spellEntry.StartRecoveryCategory);
     if (gcdItr != m_GCDCatMap.end())
-        gcdMs = remaining(gcdItr->second);
+    {
+        auto const gcdNow = std::chrono::steady_clock::now();
+        if (gcdItr->second > gcdNow)
+            gcdMs = uint32(std::min<int64>(std::chrono::duration_cast<std::chrono::milliseconds>(gcdItr->second - gcdNow).count(), UINT32_MAX));
+    }
 }
 
 bool WorldObject::IsSpellReady(SpellEntry const& spellEntry, ItemPrototype const* itemProto /*= nullptr*/) const
@@ -2978,7 +2988,7 @@ bool WorldObject::HasGCDOrCooldownWithinMargin(SpellEntry const& spellEntry, Ite
     uint64 diff = 0;
     auto gcdItr = m_GCDCatMap.find(spellEntry.StartRecoveryCategory);
     if (gcdItr != m_GCDCatMap.end())
-        diff = std::max(diff, uint64(((*gcdItr).second - GetMap()->GetCurrentClockTime()).count()));
+        diff = uint64(std::max<int64>(0, std::chrono::duration_cast<std::chrono::milliseconds>(gcdItr->second - std::chrono::steady_clock::now()).count()));
 
     uint32 spellCategory = spellEntry.Category;
     if (itemProto)
@@ -3088,14 +3098,15 @@ void WorldObject::PrintCooldownList(ChatHandler& chat) const
     uint32 cdCount = 0;
     uint32 permCDCount = 0;
 
+    auto const gcdNow = std::chrono::steady_clock::now();
     for (auto& cdItr : m_GCDCatMap)
     {
         auto& cdData = cdItr.second;
         std::stringstream cdLine;
         std::stringstream durationStr;
-        if (cdData > now)
+        if (cdData > gcdNow)
         {
-            auto cdDuration = cdData - now;
+            auto cdDuration = std::chrono::duration_cast<std::chrono::milliseconds>(cdData - gcdNow);
             ConvertMillisecondToStr(cdDuration, durationStr);
             ++cdCount;
         }

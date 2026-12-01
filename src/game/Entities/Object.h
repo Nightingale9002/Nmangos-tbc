@@ -200,7 +200,8 @@ class CooldownData
 };
 
 typedef std::unique_ptr<CooldownData> CooldownDataUPTR;
-typedef std::map<uint32, TimePoint> GCDMap;
+// GCD is an elapsed duration; wall-clock adjustments must not extend it.
+typedef std::map<uint32, std::chrono::steady_clock::time_point> GCDMap;
 typedef std::map<SpellSchools, TimePoint> LockoutMap;
 
 class CooldownContainer
