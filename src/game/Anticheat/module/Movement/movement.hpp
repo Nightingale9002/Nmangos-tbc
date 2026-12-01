@@ -52,6 +52,9 @@ class Movement
         // Match a late ACK once without keeping its movement order active.
         nam::cyclic<PendingOrder, 15> _expiredOrders;
 
+        // Exact server command consumed by the most recent ACK, for this packet only.
+        PendingOrder _acknowledgedOrder{};
+
         // keep track of the client clock in relation to our own.  some speed hacks function by accelerating the client clock.
         // if more time passes for the client than for us then it is probably a hack as this should not happen under normal circumstances.
         uint32 _serverInitTime;
@@ -72,6 +75,7 @@ class Movement
         UnitMoveType _speedAckMoveType = MOVE_RUN;
         float _speedAckNewSpeed = 0.f;
         bool HasFlightPermission() const;
+        bool IsFlightRemovalAck(WorldPacket const& packet, PendingOrder const& acknowledgedOrder) const;
         float GetAuthorizedSpeedUpperBound() const;
 
         struct PeriodicJump
@@ -164,7 +168,7 @@ class Movement
 
         // verify movement flags.  when strict is true, it will include considering pending orders.  this is optional because warden also
         // uses this function, but the results will be delayed
-        void VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict) const;
+        void VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict, bool flightRemovalAck = false) const;
 
         void OrderSent(uint16 opcode, uint32 counter);
         void OrderAck(uint16 opcode, uint32 counter);
@@ -176,7 +180,7 @@ class Movement
         void OnExplore(AreaTableEntry const* p);
         void OnTransport(Player* plMover, ObjectGuid transportGuid);
 
-        void CheckTeleport(uint16 opcode, MovementInfo const& movementInfo);
+        void CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bool flightRemovalAck = false);
 
         // commands
         void SendOrderInfo(ChatHandler *handler) const;

@@ -11163,6 +11163,10 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 ### 2026-12-01 反作弊误报清理与周期输入观测
 
+**2026-12-02 误报后续修复（本地验证）**：站长授权尝试修复本轮误报。`movement.cpp → HandleAnticheatTests()`对HeartbeatSkip只接受uint32正向半区间差并以`%u`输出，不再把小幅倒退下溢记作长断心跳，原TimeBack检测保留；`VerifyMovementFlags()`将LEVITATING并入服务器飞行授权判断，未授权及原有冲突flags继续报警。撤飞过渡只对精确匹配服务器速度命令的当前ACK生效：`OrderAck()`保留本次已消费命令，移动入口立即复制并清空；`IsFlightRemovalAck()`重验响应opcode、完整自身GUID/counter及后发、未消费的expired UNSET_CAN_FLY，使用uint32半区间序号比较，局部参数只传入本包flags校验。expired不增加`HasFlightPermission()`或速度/瞬移预算，普通自主移动、未知/重复/错counter/别GUID确认均不得借此持续飞行。原票据未保存发令目标GUID、expired无墙钟TTL及多次撤飞历史仍是既有边界，不宣称完整授权状态机或全部旧行已洗清。
+
+本地独立review无阻断；抽取24个真实Movement方法、真实SessionAnticheat::Update及3个辅助函数的离线夹具，57组新增输入和4组HEAD负对照全部通过，保留2,747地面片段、原51跳153包及真实地面/飞行超速检测。负对照复现倒退误记Heartbeat、授权LEVITATING及迟到RUN384撤飞386误报；修后本包不误报，后续越权飞行、伪确认、超速/瞬移仍命中。首次仅夹具namespace mock编译失败，修夹具后编译/运行均0，生产源码指纹稳定。WSL Ubuntu-20.04 `/root/nb-build`先同步全树、13项关键输入一致，再`make -j16 mangosd`退出0，确认目标最新；前一共享构建已实际编译本次movement/libanticheat，故本次独立make为0个重编译单元，不冒称重新全编。产物full MD5`1ccf4e689e2ef0c271ba034ef17d0fc7`，包含当时共享工作树其他改动，仅作本地验证，未部署或安装本轮产物、未游戏实测。证据保留`_agent_tmp/cloud_cheat_audit_20261201/fp_fix_20261202/`。本段修复结果替代下文审计时“仍未修”的实现状态；历史记录定案边界不变。
+
 **2026-12-02 实际发布验收及全量审计**：12月1日21:27:26已完成零真人发布，世界服PID59276，候选/磁盘/运行MD5均为`eb64810660e6967b416a19567cdab9b3`；反作弊配置与GM三个隐藏值均已随该次启动生效。停服后又备份核验并清理117条旧规则记录（id61839—61955），保留自增id；12月2日00:12独立复核服务健康、两配置匹配、watchdog恢复、原nightly/cron/runner不变，无游戏登录/搜索实测。此实际结果替代下文19:38“尚未上线”状态。
 
 合并旧备份61,805条、重启前117条及上线后153条，共62,075条/13类型、id34—62108连续且不重复；旧61,922条time全NULL，realm2另有184条，全部actionMask1不能当置信度或独立作弊次数。已出现类型总数：BadOrderAck57003、HeartbeatSkip1881、ClockDesync1597、FastJump1179、ExploreHigh148、FlyHack146、JumpSpeedChange60、NullClientTime23、TimeBack16、Explore10、TeleToTransport8、MultiJump3、RootMove1。旧历史55,740条ACK命中已知缺陷签名，不逐条冒称误报；23条负HeartbeatSkip中15条与相邻TimeBack精确反向对应，`HandleAnticheatTests()`的uint32减法下溢把1—57ms倒退误分类为长断心跳，当前仍未修该判据。ClockDesync多段固定偏移不支持持续加速结论；原51次定时原地跳仍高度疑似自动输入，但不能将静止速度误报或无时间原包强配到具体DB id。

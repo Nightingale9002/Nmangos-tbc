@@ -138,7 +138,7 @@ void Movement::KnockBack(float speedxy, float speedz, float cos, float sin)
     _inKnockBack = true;
 }
 
-void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict) const
+void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict, bool flightRemovalAck) const
 {
     removeFlags = 0;
 
@@ -152,6 +152,7 @@ void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool stric
 
     if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_FLY_HACK))
     {
+        bool const flightAllowed = HasFlightPermission() || flightRemovalAck;
         static constexpr uint32 flyHackFlags1 = (MOVEFLAG_WALK_MODE | MOVEFLAG_SWIMMING | MOVEFLAG_HOVER | MOVEFLAG_FALLINGFAR | MOVEFLAG_FLYING | MOVEFLAG_ONTRANSPORT);
         static constexpr uint32 flyHackFlags2 = (MOVEFLAG_SWIMMING | MOVEFLAG_FLYING);
 
@@ -170,16 +171,15 @@ void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool stric
             removeFlags |= flyHackFlags2;
         }
 
-        // no need to check pending orders.  players should never have this.
-        if (flags & MOVEFLAG_LEVITATING)
+        // Some clients retain this flag during authorized flight and its removal.
+        if ((flags & MOVEFLAG_LEVITATING) && !flightAllowed)
         {
-            _anticheat->RecordCheatInternal(CHEAT_TYPE_FLY_HACK, "MovementFlags hack: Player %s had MOVE_LEVITATING (only for creatures!) (flags: 0x%lx)",
+            _anticheat->RecordCheatInternal(CHEAT_TYPE_FLY_HACK, "MovementFlags hack: Player %s had MOVE_LEVITATING without server flight permission (flags: 0x%lx)",
                 _me->GetName(), flags);
             removeFlags |= MOVEFLAG_LEVITATING;
         }
 
-        // no need to check pending orders.  players should never have this.
-        if ((flags & (MOVEFLAG_CAN_FLY | MOVEFLAG_FLYING | MOVEFLAG_FLYING2)) && !HasFlightPermission())
+        if ((flags & (MOVEFLAG_CAN_FLY | MOVEFLAG_FLYING | MOVEFLAG_FLYING2)) && !flightAllowed)
         {
             _anticheat->RecordCheatInternal(CHEAT_TYPE_FLY_HACK, "MovementFlags hack: Player %s claimed flight without server permission (flags: 0x%lx)",
                 _me->GetName(), flags);
@@ -260,6 +260,7 @@ void Movement::OrderSent(uint16 opcode, uint32 counter)
 
 void Movement::OrderAck(uint16 opcode, uint32 counter)
 {
+    _acknowledgedOrder = {};
     _ackHistory.push_back({ opcode, WorldTimer::getMSTime() });
 
     sLog.outDebug("ORDER: %s (%u) ACK %s (counter = %u)", LookupOpcodeName(opcode), opcode, _me->GetName(), counter);
@@ -276,6 +277,7 @@ void Movement::OrderAck(uint16 opcode, uint32 counter)
         // found? remove from the queue and return
         if (response == opcode && counter == i->counter)
         {
+            _acknowledgedOrder = *i;
             _orders.erase(i);
             return;
         }
@@ -287,6 +289,7 @@ void Movement::OrderAck(uint16 opcode, uint32 counter)
     {
         if (order.opcode && GetOrderResponse(order.opcode) == opcode && order.counter == counter)
         {
+            _acknowledgedOrder = order;
             order.opcode = 0; // consume once; a repeated ACK is still unexpected
             sLog.outDebug("ORDER: late ACK %s (%u) from %s (counter = %u)",
                 LookupOpcodeName(opcode), opcode, _me->GetName(), counter);
@@ -525,6 +528,8 @@ void Movement::CheckHorizontalSpeed(MovementInfo const& movementInfo)
 // Movement processing anticheat main routine
 bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* session, const WorldPacket& packet)
 {
+    auto const acknowledgedOrder = _acknowledgedOrder;
+    _acknowledgedOrder = {};
     // A speed ACK describes travel before the change. Check that packet once with
     // the greater of the old and new server-authorized speeds, then commit the new one.
     struct SpeedAckScope
@@ -820,13 +825,14 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
         // if movement flags change, i.e. entering or exiting a transport)
         if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_SKIPPED_HEARTBEATS) &&
             dt > 1000 &&
+            dt <= 0x7fffffff && // A client-clock reversal is handled by TimeBack.
             GetLastMovementInfo().ctime &&
             GetLastMovementInfo().moveFlags & MOVEFLAG_MASK_MOVING)
-            _anticheat->RecordCheatInternal(CHEAT_TYPE_SKIPPED_HEARTBEATS, "Time since last movement: %d", dt);
+            _anticheat->RecordCheatInternal(CHEAT_TYPE_SKIPPED_HEARTBEATS, "Time since last movement: %u", dt);
     }
 
     CheckHorizontalSpeed(movementInfo);
-    CheckTeleport(opcode, movementInfo);
+    CheckTeleport(opcode, movementInfo, IsFlightRemovalAck(packet, acknowledgedOrder));
     if (movementInfo.HasMovementFlag(MOVEFLAG_ONTRANSPORT))
         OnTransport(_me, movementInfo.GetTransportGuid());
     _lastMovementCheckTime = WorldTimer::getMSTime();
@@ -1179,6 +1185,41 @@ bool Movement::HasFlightPermission() const
     return false;
 }
 
+bool Movement::IsFlightRemovalAck(WorldPacket const& packet, PendingOrder const& acknowledgedOrder) const
+{
+    // Only a matched speed ACK can describe the old flight flags after a delayed
+    // revocation. Expired orders never authorize flight speed or ordinary movement.
+    if (!_speedAckPending || !acknowledgedOrder.opcode ||
+        GetOrderResponse(acknowledgedOrder.opcode) != packet.GetOpcode() ||
+        packet.size() < sizeof(uint64) + sizeof(uint32) ||
+        packet.read<uint64>(0) != _me->GetObjectGuid().GetRawValue() ||
+        packet.read<uint32>(sizeof(uint64)) != acknowledgedOrder.counter)
+        return false;
+
+    switch (acknowledgedOrder.opcode)
+    {
+        case SMSG_FORCE_WALK_SPEED_CHANGE:
+        case SMSG_FORCE_RUN_SPEED_CHANGE:
+        case SMSG_FORCE_RUN_BACK_SPEED_CHANGE:
+        case SMSG_FORCE_SWIM_SPEED_CHANGE:
+        case SMSG_FORCE_SWIM_BACK_SPEED_CHANGE:
+        case SMSG_FORCE_TURN_RATE_CHANGE:
+        case SMSG_FORCE_FLIGHT_SPEED_CHANGE:
+        case SMSG_FORCE_FLIGHT_BACK_SPEED_CHANGE:
+            break;
+        default:
+            return false;
+    }
+
+    for (auto const& order : _expiredOrders)
+    {
+        uint32 const later = order.counter - acknowledgedOrder.counter;
+        if (order.opcode == SMSG_MOVE_UNSET_CAN_FLY && later && later < 0x80000000u)
+            return true;
+    }
+    return false;
+}
+
 float Movement::GetAuthorizedSpeedUpperBound() const
 {
     float speed = 0.f;
@@ -1263,7 +1304,7 @@ bool Movement::CheckFallReset(MovementInfo const& movementInfo) const
     return movementInfo.fallTime != 0 || movementInfo.jump.zspeed != 0.0f;
 }
 
-void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo)
+void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bool flightRemovalAck)
 {
     if (_me->GetMover()->GetTypeId() != TYPEID_PLAYER)
         return;
@@ -1328,7 +1369,7 @@ void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo)
         auto const moveFlags = movementInfo.GetMovementFlags();
         uint32 removeFlags;
 
-        VerifyMovementFlags(moveFlags, removeFlags, true);
+        VerifyMovementFlags(moveFlags, removeFlags, true, flightRemovalAck);
 
         if (!!removeFlags)
         {
