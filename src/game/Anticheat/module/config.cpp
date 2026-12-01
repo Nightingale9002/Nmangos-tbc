@@ -35,7 +35,8 @@ static const char *sCheatTypeNames[] =
     "Warden",
     "PeriodicJump",
     "PeriodicCast",
-    "PeriodicInteract"
+    "PeriodicInteract",
+    "SpeedHack"
 };
 
 static_assert(sizeof(sCheatTypeNames) / sizeof(sCheatTypeNames[0]) == NamreebAnticheat::CheatType::CHEATS_COUNT,
@@ -130,7 +131,8 @@ void AnticheatConfig::loadConfigSettings()
         }
 
         // Existing installations may not yet have the new observational rule in their config.
-        bool const observational = i == CHEAT_TYPE_PERIODIC_JUMP || i == CHEAT_TYPE_PERIODIC_CAST || i == CHEAT_TYPE_PERIODIC_INTERACT;
+        bool const observational = i == CHEAT_TYPE_PERIODIC_JUMP || i == CHEAT_TYPE_PERIODIC_CAST ||
+            i == CHEAT_TYPE_PERIODIC_INTERACT || i == CHEAT_TYPE_SPEED_HACK;
         uint32 const defaultCount = observational ? 1 : 0;
         uint32 const defaultAction = observational ? CHEAT_ACTION_INFO_LOG : 0;
         _responseRules[i] =

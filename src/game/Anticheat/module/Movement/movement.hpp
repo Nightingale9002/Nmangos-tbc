@@ -86,6 +86,14 @@ class Movement
         void CheckJumpSpeed(uint16 opcode, MovementInfo const& movementInfo, float dist2d);
         void CheckPeriodicJump(uint16 opcode, MovementInfo const& movementInfo);
 
+        struct HorizontalSpeed
+        {
+            uint32 count = 0;
+            float excess = 0.f;
+            bool reported = false;
+        } _horizontalSpeed;
+        void CheckHorizontalSpeed(MovementInfo const& movementInfo);
+
         struct Order
         {
             uint16 opcode;
@@ -161,6 +169,7 @@ class Movement
         void OrderSent(uint16 opcode, uint32 counter);
         void OrderAck(uint16 opcode, uint32 counter);
         void CheckExpiredOrders(uint32 latency);
+        void ResetSpeedHackWindow() { _horizontalSpeed = {}; }
 
         bool ExtrapolateMovement(MovementInfo const& mi, uint32 diffMs, Position &pos) const;
         bool GetMaxAllowedDist(MovementInfo const& mi, uint32 diffMs, float &dxy, float &dz) const;

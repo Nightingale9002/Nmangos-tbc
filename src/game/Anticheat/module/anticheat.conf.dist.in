@@ -121,6 +121,16 @@ Movement.UseExtrapolation = 1
 # Apply numerous heuristics and sanity checks on player movement to verify their movement speed.
 Movement.SpeedHack.Enable = 1
 
+# Sustained horizontal excess: at least 3 excessive updates and 5 yd beyond
+# the server-authorized speed/time budget in one 4-second anticheat window.
+# Includes timing/distance tolerance; skips jumps, falls, server movement and
+# active server speed-change/ACK transitions (expired orders grant no exemption).
+# Independent of UseExtrapolation. Observation only by default.
+Movement.SpeedHack.TickCount = 1
+Movement.SpeedHack.TickAction = 1
+Movement.SpeedHack.TotalCount = 0
+Movement.SpeedHack.TotalAction = 0
+
 # Check that a player is not traversing terrain which is too step
 # NOTE: This has not been implemented yet!
 Movement.WallClimb.TickCount = 0

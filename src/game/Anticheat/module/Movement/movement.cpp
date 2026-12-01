@@ -122,6 +122,7 @@ Movement::Movement(Player* me) :
 
 void Movement::KnockBack(float speedxy, float speedz, float cos, float sin)
 {
+    ResetSpeedHackWindow();
     _stationaryJumpPending = false;
     _periodicJump = {};
     GetLastMovementInfo().jump.startClientTime = WorldTimer::getMSTime() - GetLastMovementInfo().stime + GetLastMovementInfo().ctime;
@@ -263,14 +264,6 @@ void Movement::OrderAck(uint16 opcode, uint32 counter)
 
     sLog.outDebug("ORDER: %s (%u) ACK %s (counter = %u)", LookupOpcodeName(opcode), opcode, _me->GetName(), counter);
 
-    // if this detection method is disabled, just empty the results and stop
-    if (!sAnticheatConfig.IsEnabled(CHEAT_TYPE_BAD_ORDER_ACK))
-    {
-        _orders.clear();
-        _expiredOrders.clear();
-        return;
-    }
-
     // FIXME: there is currently a bug in the core whereby SMSG_FORCE_* opcodes are sent to a world session for
     // units other than the one they are controlling (i.e. a pet), prompting multiple consecutive ACKs, which
     // are not guaranteed to arrive in the same order they were sent.  once that bug is fixed, the below code
@@ -300,6 +293,11 @@ void Movement::OrderAck(uint16 opcode, uint32 counter)
             return;
         }
     }
+
+    // Matching is still required when ACK diagnostics are disabled: other movement
+    // checks use active orders as finite server-authorized transitions.
+    if (!sAnticheatConfig.IsEnabled(CHEAT_TYPE_BAD_ORDER_ACK))
+        return;
 
     if (_orders.empty())
     {
@@ -448,6 +446,82 @@ void Movement::CheckPeriodicJump(uint16 opcode, MovementInfo const& movementInfo
     }
 }
 
+void Movement::CheckHorizontalSpeed(MovementInfo const& movementInfo)
+{
+    auto const& previous = GetLastMovementInfo();
+    uint32 const flags = previous.moveFlags | movementInfo.moveFlags;
+    if (!sAnticheatConfig.EnableAntiSpeedHack() || !sAnticheatConfig.IsEnabled(CHEAT_TYPE_SPEED_HACK) ||
+        !_lastMovementCheckTime || !previous.ctime || !movementInfo.ctime || _justTeleported ||
+        _me->IsBeingTeleported() || _me->IsTaxiFlying() || _me->IsLaunched() || IsInKnockBack() ||
+        _me->GetTransport() || (flags & (MOVEFLAG_ONTRANSPORT | MOVEFLAG_JUMPING | MOVEFLAG_FALLING | MOVEFLAG_FALLINGFAR)))
+    {
+        ResetSpeedHackWindow();
+        return;
+    }
+
+    // A server speed change may still be in flight. Do not accuse the recipient
+    // while an active command is being reconciled.
+    // Expired orders never extend this transition.
+    bool speedTransition = false;
+    for (auto const& order : _orders)
+    {
+        switch (order.opcode)
+        {
+            case SMSG_FORCE_WALK_SPEED_CHANGE:
+            case SMSG_FORCE_RUN_SPEED_CHANGE:
+            case SMSG_FORCE_RUN_BACK_SPEED_CHANGE:
+            case SMSG_FORCE_SWIM_SPEED_CHANGE:
+            case SMSG_FORCE_SWIM_BACK_SPEED_CHANGE:
+            case SMSG_FORCE_FLIGHT_SPEED_CHANGE:
+            case SMSG_FORCE_FLIGHT_BACK_SPEED_CHANGE:
+                speedTransition = true;
+                break;
+            default:
+                break;
+        }
+    }
+    if (speedTransition)
+    {
+        ResetSpeedHackWindow();
+        return;
+    }
+
+    uint32 const clientElapsed = movementInfo.ctime - previous.ctime;
+    if (clientElapsed > 0x7fffffff)
+    {
+        ResetSpeedHackWindow(); // Clock reversal has its own detector.
+        return;
+    }
+    uint32 const serverElapsed = WorldTimer::getMSTime() - _lastMovementCheckTime;
+    float const seconds = std::max(clientElapsed, serverElapsed) / 1000.f;
+    float speed = std::max(_lastAllowedXYSpeed, GetAuthorizedSpeedUpperBound());
+    // Any client can send an ACK opcode, so it cannot grant an exemption. This
+    // packet may use the old server-derived speed; SpeedAckScope then commits
+    // the current server value, even for a forged ACK's claimed newSpeed.
+    if (_speedAckPending && _speedAckMoveType != MOVE_TURN_RATE &&
+        ((_speedAckMoveType != MOVE_FLIGHT && _speedAckMoveType != MOVE_FLIGHT_BACK) || HasFlightPermission()))
+        speed = std::max(speed, clientSpeeds[_speedAckMoveType]);
+    // Use only XY and server authority: prediction's Z error and packet jump speed
+    // must never become evidence of ordinary horizontal acceleration.
+    float const allowed = (speed * seconds + 0.5f) * sqrtf(1.1f);
+    float const distance = sqrtf(DistanceSquared(previous.pos, movementInfo.pos, false));
+    float const excess = distance - allowed;
+    auto& state = _horizontalSpeed;
+    if (excess <= extrapolationEpsilon || state.reported)
+        return;
+
+    ++state.count;
+    state.excess += excess;
+    if (state.count >= 3 && state.excess >= 5.f)
+    {
+        state.reported = true;
+        _anticheat->RecordCheatInternal(CHEAT_TYPE_SPEED_HACK,
+            "Sustained horizontal overspeed: %u updates, excess %.3f yd in anticheat window; last distance %.3f allowed %.3f, authorized speed %.3f, client/server dt %u/%u ms, map %u at %.3f %.3f %.3f",
+            state.count, state.excess, distance, allowed, speed, clientElapsed, serverElapsed,
+            _me->GetMapId(), movementInfo.pos.x, movementInfo.pos.y, movementInfo.pos.z);
+    }
+}
+
 // Movement processing anticheat main routine
 bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* session, const WorldPacket& packet)
 {
@@ -465,6 +539,7 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
 
     if (!sAnticheatConfig.EnableAnticheat())
     {
+        ResetSpeedHackWindow();
         _stationaryJumpPending = false;
         _periodicJump = {};
         return true;
@@ -473,6 +548,8 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
     // TODO: Currently anticheat is disabled with Mind Controlled players!
     if (!_me->IsSelfMover())
     {
+        ResetSpeedHackWindow();
+        _lastMovementCheckTime = 0;
         _wasMovingOther = true;
         _stationaryJumpPending = false;
         _periodicJump = {};
@@ -492,6 +569,7 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
     uint32 const splineId = _me->movespline->GetId();
     if (splineId != _jumpCheckSplineId)
     {
+        ResetSpeedHackWindow();
         _stationaryJumpPending = false;
         _periodicJump = {};
         _jumpCheckSplineId = splineId;
@@ -501,6 +579,8 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
     // Dont accept movement packets while movement is controlled by server (fear, charge, etc..)
     if (!_me->movespline->Finalized())
     {
+        ResetSpeedHackWindow();
+        _lastMovementCheckTime = 0;
         _stationaryJumpPending = false;
         _periodicJump = {};
         return false;
@@ -745,6 +825,7 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
             _anticheat->RecordCheatInternal(CHEAT_TYPE_SKIPPED_HEARTBEATS, "Time since last movement: %d", dt);
     }
 
+    CheckHorizontalSpeed(movementInfo);
     CheckTeleport(opcode, movementInfo);
     if (movementInfo.HasMovementFlag(MOVEFLAG_ONTRANSPORT))
         OnTransport(_me, movementInfo.GetTransportGuid());
@@ -839,6 +920,7 @@ void Movement::HandleEnterWorld()
 
 void Movement::HandleLeaveWorld()
 {
+    ResetSpeedHackWindow();
     _worldChangeHistory.push_back({ false, WorldTimer::getMSTime() });
 
     _serverInitTime = _clientInitTime = 0;
@@ -1067,6 +1149,7 @@ void Movement::OnExplore(AreaTableEntry const* /*area*/)
 
 void Movement::HandleTeleport(const Position &)
 {
+    ResetSpeedHackWindow();
     _lastMovementCheckTime = 0;
     _stationaryJumpPending = false;
     _periodicJump = {};

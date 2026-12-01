@@ -11163,6 +11163,10 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 ### 2026-12-01 反作弊误报清理与周期输入观测
 
+续核的GM调速保护只依据active服务器命令；ACK自身按服务器来源旧/新速度核算，随后RAII收回，不以客户端ACK或声明速度授予免检。关闭`BadOrderAck`诊断仍精确消费匹配命令，避免无关ACK清掉合法过渡。离线抽取23个真实Movement方法与`SessionAnticheat::Update()`：两预测开关、无方向超速、连续伪造ACK及ACK后继续超速均命中；单尖峰、Z变化、积压包、合法14→7降速延迟ACK不报。原包中2,747段已知服务器跑速并匹配ACK的地面段新告警为0，最大单段正误差约0.0044码；这不是全连接正常证明。仍为离线夹具，未替代命令handler端到端或游戏实测。
+
+**2026-12-01 续核更正**：普通水平超速原先只有超距诊断累计，没有自动告警，不能据上一轮“修复加速检查”推断已落表。新增`movement.cpp → CheckHorizontalSpeed()`独立纯XY证据，避免外推Z误差污染；以服务器前后授权速度及双端时间上界预算，保留0.5码和sqrt(1.1)距离容差。每个4秒反作弊窗口>=3个超距更新且累计超距>=5码时记录一次`SpeedHack`，默认Inform；跳跃/落体、运输、出租飞行、击退/服务器样条、传送及控制者切换跳过并清场。此规则针对持续普通水平超速，低于窗口阈值及伪造空中flags绕过此独立规则仍是覆盖限制，不宣称全姿态加速已拦截。
+
 专表历史61,548条均为Inform且time为空；不能据数量定罪或编造时间。`libanticheat.cpp → LogCheat()`补写NOW()，不回填历史。ACK补齐飞行速度/权限、传送、击退映射与发送登记；`movement.cpp → OrderAck()/CheckExpiredOrders()`将最多15条已过期命令按opcode/counter精确消费一次，不延长pending许可，未知/错误/重复ACK仍记。`OnExplore()`停用仅由探索次数/区域等级造成的告警，保留旧枚举和配置键。
 
 `SessionAnticheat::Movement()`旧正常返回路径跳过了瞬移、严格flags与transport检查，现纳入`HandleAnticheatTests()`正常分支，只记录，不新增拒包/剥flags/写characters。`Unit.cpp → SetCanFly()`保存独立服务器授权，配合飞行光环与active撤销过渡，普通玩家被GM授飞也合法；FLYING/FLYING2使用flight/back速度。`IsTeleportAllowed()`同时考虑距离、双端时间上界、前后服务器授权速度及落速，避免flat40误报长飞、落体、网络积压和降速在途段。速度ACK只检查一次，按旧/新授权上界处理确认段后提交新值，不信客户端声明速度。服务端传送、击退和样条ID变更使原地跳跃状态失效，不对目标永久白名单。

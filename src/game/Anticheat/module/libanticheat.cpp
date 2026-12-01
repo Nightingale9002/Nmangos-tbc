@@ -779,6 +779,7 @@ void SessionAnticheat::Update(uint32 diff)
         {
             _movementData->CheckExpiredOrders(_session->GetLatency());
             _movementData->overSpeedDistanceTick = 0.f;
+            _movementData->ResetSpeedHackWindow();
         }
 
         _tickTimer = AnticheatUpdateInterval;
@@ -820,6 +821,7 @@ void SessionAnticheat::LeaveWorld()
     {
         _inWorld = false;
         _movementData->overSpeedDistanceTick = _movementData->overSpeedDistanceTotal = 0.f;
+        _movementData->ResetSpeedHackWindow();
     }
 }
 
