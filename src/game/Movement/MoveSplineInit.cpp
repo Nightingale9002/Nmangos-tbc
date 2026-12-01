@@ -467,6 +467,17 @@ namespace Movement
             args.pathComplete = requestedComplete && complete;
         }
 
+        if (!pathEmpty && !args.flags.isSmooth() && !args.flags.falling
+            && unit.IsPlayer() && GroundBotMaySettle(unit)
+            && !unit.GetMotionMaster()->IsBotKnockback() && BotGroundRoutePlannerProvider())
+        {
+            if (!BotGroundRoutePlannerProvider()(unit, args) || !args.Validate(&unit))
+            {
+                trace("bot-ground-route");
+                return 0;
+            }
+        }
+
         // Non-ground direct routes retain their original collision semantics.
         char const* rejectedRoute = nullptr;
         if (!pathEmpty && args.pathOrigin == PathOrigin::Unverified &&

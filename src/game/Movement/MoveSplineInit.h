@@ -42,6 +42,12 @@ namespace Movement
              */
             int32 Launch();
 
+            // Modules may validate or detour a bot's complete voluntary ground
+            // route after native path generation, before the spline is sent.
+            using BotGroundRoutePlanner = bool (*)(Unit&, MoveSplineInitArgs&);
+            static BotGroundRoutePlanner& BotGroundRoutePlannerProvider()
+            { static BotGroundRoutePlanner provider = nullptr; return provider; }
+
             /* Stop any creature movement */
             void Stop(bool forceSend = false);
 
