@@ -12529,6 +12529,12 @@ WSL完整构建MAKE_RC0/errors0，六份受检源D盘/WSL一致，唯一测试�
 
 该轮清理首次等待原生退出超时；只读GDB附加抓栈后立即detach，观测世界线程停在libc read → VMAP::readChunk()/WorldModel::readFile()/TerrainInfo::LoadMapAndVMap()，没有改写内存或据此认定死锁。服务随后自行恢复，日志Max Diff127198毫秒，排队的归位、退组和退出完成；仅续做观察角色/账号删除，未重跑场景、重启或强杀。最终25人均在外域离线退组，online/组/观察角色/账号残留0，PID/运行MD5/原三份配置及8086复查一致。VMAP确切文件和慢读根因尚未定位，不混作开场路线拒绝原因。未碰云端/reload/push。证据 `_agent_tmp/maulgar_retry_20261203_0111/REPORT.md`、round_facts.json、source_manifest_check.json、preparation_analysis.json、cleanup_thread_stacks.log、cleanup.json、runtime_post_cleanup.json。下一步须先分解预站位续走安全拒绝，才能进入治疗实测。
 
+2026-12-03预站位路线修复与唯一一次25人实测：补充并替代上轮“尚无分项拒因”的待查状态。`MaulgarOpening.h → PlanStep()/Pulse()`、`MaulgarMovement.h → PreparationRoute()`原已产出完整安全原生导航路径，但经`MotionMaster → MovePath()`的固定路径生成器复制后丢失Navmesh来源，`MoveSplineInit → Launch()`按Unverified重新逐段寻路；上一轮3453首条样条终点距已选目标14.992码、续走终点仍偏1.588码，之后中途续走被拒。本次新增`MaulgarMovement.h → LaunchStagingRoute()`，两处预站位均以完整Navmesh路径直接启动现有样条并保留TrackedCone所有权；整条危险路线检查继续执行，未改接怪点配置、Boss脚本或普通手写路径准入。
+
+本地WSL完整构建6个翻译单元/2次链接/错误0，2760份源码漂移0、D盘/WSL同步差异0；运行MD5=d342ee79f530cf562dda2e33011708c3，正常更新本地服至PID81344，原三份配置不变。instance4先清12小怪（8蛮兵19389/4祭司21350），9个id=0随机组展开并核对实际对象，原生尸体/实例复活记录/起手前活怪0互证，保留6首领。原25人及法坦tab3、满资源两次确认后，01:40:16.700发唯一pull，6远程均完成预站位，仅6次staging-move、0次resume，协议终点对日志目标最大误差0.000686码；法师原生SPELL_GO后释放三猎。01:40:36.733首伤，01:44:36.689终局采样KILL，五议会全灭、25人实际参战且全员存活、死亡0，战斗约239.956秒。盲眼首伤后33.064秒死亡；三猎误导均remaining2→1并在到期前结束。法坦仅有33051大火球伤害、没有33061冲击波，收到85条治疗；主坦333条治疗中奶骑24、奶德262，包含周期与过量治疗，不当有效治疗量。法师/萨满Boss的近战或猎人宠物违规伤害/攻击启动均0。
+
+开怪阻塞在本轮已解除，不能外推为全部策略通过：6坦原生入战跨度1167毫秒，法师最先，仍超过1秒；截止点entered1/tanks6、最终timing-failed，未放宽标准。主坦仍吃19次旋风斩，路线日志start7/no-safe-route294/returned6；全员存活不能证明无安全路线或全程避斩已修好。本轮Boss请求1、离线测试0，无追加重测或子代理。25人已归位外域离线退组，观察角色/账号删除，online/组/观察残留0，运行PID/MD5/8086和配置复核一致。无云端/reload/push。证据 `_agent_tmp/maulgar_staging_path_fix_20261203/REPORT.md`、build_result.json、staging_routes_analysis.json、round_facts.json、combat_analysis.json、heal_gate_analysis.json、runtime_post_cleanup.json。
+
 ### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
 
 > **性质：只读静态核查。** 本轮**没有改任何代码、没有编译、没有进游戏**。下文严格区分「源码里有实现」与「本构建是否编入」两层；凡写「行为」的地方都是从代码推出的**预期**，不是游戏内观测。审计覆盖 `src/modules/PlayerBots` 下 PvP 相关文件（战术主文件 `BattleGroundTactics.cpp` 5010 行，其中 1~2300 行是 waypoint 数据）。
