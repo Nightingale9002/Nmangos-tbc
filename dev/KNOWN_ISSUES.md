@@ -12511,6 +12511,10 @@ WSL完整构建MAKE_RC0/errors0，六份受检源D盘/WSL一致，唯一测试�
 
 `MaulgarOpening.h → PlanStep()`前后版本内容相同，要求猎人固定射击点同时覆盖Boss原位和T接怪位置，以完成三发误导。运行DataDir的SpellRange114为35码，2928武器28504范围系数100%，未学同类射程修正且无对应生效光环；原生触及为猎人1.5/Boss3.5码，`PlayerbotAI.cpp → GetSpellRange()`最大中心距离40码，扣除ObjectDefines.h的CONTACT_DISTANCE=1，两个端点分别限39码，必要两端距离最多78码。旧点67.621码且已有实际开战/误导耗尽证据；新点86.333码超过必要界限，固定射击双端覆盖无解。此为源条件及原生数据支持的几何必要条件，不冒称逐候选navmesh拒绝回执。治疗应基于已验证T点选位，调整T点必须联合验证误导完整接近线及治疗覆盖；本轮仅核查，未改C++、未编译/重启/改库，Boss请求0、离线执行0，未使用子代理。证据 `_agent_tmp/maulgar_opening_regression_audit_20261202/REPORT.md`、facts.json；准备16次同点重算仍另有待查条件。
 
+2026-12-02站长要求“回到之前正常的点位”：`MaulgarMovement.h → Prepare()`撤掉独立治疗选位时新增的两处跳过治疗，恢复全组共同约束接怪锚点的原有警戒距离、候选点及完整路径验证；接怪锚点筛选循环去掉注释/空白后与已正常开场模块89851a70一致。只让非治疗实际前往接怪锚点，治疗仍在大团侧单独选位，病人覆盖/LOS/20码主坦间距/无add路径、战中治疗跟随和旋风避让回位保留。未硬写坐标、未修改数据库集合点、未撤销整个治疗修复。此前成功开场实际主坦点(95.331,144.816,-10.724)、大团点(98.874,194.980,-10.811)作为对照；本次恢复其筛选逻辑，实际新落点及能否开战尚待后续游戏实测。
+
+本轮Boss请求0、离线测试执行0；源码对比确认独立治疗目标块与e05ddfcb一致，MaulgarOpening.h与已开战版一致，diff检查通过。Ubuntu-20.04 /root/nb-build完整mangosd编译及链接MAKE_RC0/errors0，十份受检源码D盘/WSL归一化SHA256一致，完整MD5=6dc7ccc25a67821d0ca4e61a72780cb6，符号副本已保留。构建另含并行工作区MotionMaster.cpp/.h修改；同步后新增的BossStrategyHook.h/TravelMgr.cpp变动不在该构建内，单独留证，不纳入本次提交。未安装/重启/部署或使用子代理，现行PID57247仍为旧MD5=342717a28d12a95eed8880282ff61c8f。证据 `_agent_tmp/maulgar_restore_positions_20261202/REPORT.md`、source_audit.json、build_verification.json。
+
 ### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
 
 > **性质：只读静态核查。** 本轮**没有改任何代码、没有编译、没有进游戏**。下文严格区分「源码里有实现」与「本构建是否编入」两层；凡写「行为」的地方都是从代码推出的**预期**，不是游戏内观测。审计覆盖 `src/modules/PlayerBots` 下 PvP 相关文件（战术主文件 `BattleGroundTactics.cpp` 5010 行，其中 1~2300 行是 waypoint 数据）。
