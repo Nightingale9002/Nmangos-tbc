@@ -11161,6 +11161,14 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 地图包核查已得非敏感实证：2833文件/1,636,212,868字节，其中2761个mmtile的MMAP magic、Detour7、mmap8和payload大小与map参数一致；来源回溯到`dev/tools/bake_all.ps1`和完整生成日志，72图、2743地形tile＋18个刻意继承的transport/elevator GO tile，full/work/运行目录三套2833文件SHA256一致，无TILE-FAILED。**站长2026-11-12明确废弃off-mesh补连，零offMeshConCount是预期，不恢复旧自动补连/旧表，不因此重烘焙，也不能丢掉18个GO tile**。格式与来源核对不等于所有silent无输出格均已证明应有产物，更不等于游戏寻路或云端切换验收；原manifest、完整日志及历史包保留。
 
+### 2026-12-02 工作区整理与零真人候选发布
+
+站长授权“整理工作区、同步到云”。核心 `ee2052a5e`、模块 `5d6e875a` 的冻结候选已完成 WSL Ubuntu-20.04 构建：实际重编13个单元并链接，`make`退出0；2,975项受控构建输入与D盘源码及WSL副本逐项一致。最初清单还包含7份不参与mangosd构建的dev/contrib测试夹具，已依据生成的构建依赖排除，没有因清单修正重复构建。未strip产物MD5 `cef3e8cb3ce7f13adc81106c5b632f81`，完整符号副本已留档；保留原有OpenSSL 1.1/3链接警告，不宣称全树零告警。
+
+本次提交原有日志轮转修复：`Log.cpp → Log::openLogFile()`保留`.prev`轮换并以追加模式打开原截断日志；`PacketLog.cpp → PacketLog::LogPacket()`在每次写包前定位EOF，避免copytruncate后旧文件偏移产生NUL空洞。首次临时验证批次因漏链Boost及SQL提取误取注释而未完成，保留失败记录；站长明确允许额外补跑一次后，抽取实际生产方法的POSIX截断夹具14项通过，旧代码负对照复现空洞。只证明离线文件写入行为，未新增Boss战斗或客户端实测，也不宣称轮转PKT自动补回文件头。
+
+配套角色库数据只迁移玛尔加4条已知旧草案配额并补齐法师坦19槽，全部静态字面量、旧值守卫，保留集合坐标、名称及目标顺序；本地应用/复跑与云端应用/复跑的实际值一致。云端原行及结构已备份并生成定向回退件，不重放整份固定装备或其他历史SQL。候选上传两侧MD5一致、依赖与版本加载检查通过，14:32进入现有零真人队列，当时4位真人在线，**仍运行旧包、尚未切换上线**。原队列脚本、正常03:00提醒/04:06维护、cron及线上配置均未修改，不执行reload或git push。证据保留工作区`_agent_tmp/workspace_sync_20261202/`；后续实际切换以本候选`deployment-result.json`和独立运行映像/端口/日志验收为准，不将上传、SQL完成或排队当作二进制已生效。
+
 ### 2026-12-01 反作弊误报清理与周期输入观测
 
 **2026-12-02 11:30 击退误报与瞬移日志修复（本地验证）**：站长授权修复上次审计发现的原因。`movement.cpp → HandleAnticheatTests()`的HeartbeatSkip分支增加服务器已有`IsInKnockBack()`状态判断，避免`KnockBack()`提前置落体flags而保留旧ctime时把此前静止时间记作缺包；只发送客户端击退ACK不授予豁免，落地清除原状态后正常断心跳仍可报警，不改旧MovementInfo时间戳或物理轨迹。`CheckTeleport()`按`sWorld.GetDefaultDbcLocale()`读取地图和四个区域的本地化字符串槽，不再把整个指针数组当字符串。仅修已证实原因，不放宽SpeedHack/Teleport距离预算、不改FakeTransport规则或数据库编码。此段替代下文11:02“只定位、尚未修复”的本地实现状态；云端尚未部署，既有漏表记录没有补写。
