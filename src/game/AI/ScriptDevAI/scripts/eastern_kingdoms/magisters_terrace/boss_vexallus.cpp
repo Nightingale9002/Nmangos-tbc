@@ -72,7 +72,7 @@ enum VexallusActions
 
 struct boss_vexallusAI : public CombatAI
 {
-    boss_vexallusAI(Creature* creature) : CombatAI(creature, VEXALLUS_ACTION_MAX), m_instance(static_cast<ScriptedInstance*>(creature->GetInstanceData())),
+    boss_vexallusAI(Creature* creature) : CombatAI(creature, VEXALLUS_ACTION_MAX), m_instance(static_cast<instance_magisters_terrace*>(creature->GetInstanceData())),
         m_isRegularMode(creature->GetMap()->IsRegularDifficulty())
     {
         AddCombatAction(VEXALLUS_ACTION_CHAIN_LIGHTNING, 8000, 16000);
@@ -89,7 +89,7 @@ struct boss_vexallusAI : public CombatAI
         }
     }
 
-    ScriptedInstance* m_instance;
+    instance_magisters_terrace* m_instance;
 
     bool m_isRegularMode;
 
@@ -105,6 +105,7 @@ struct boss_vexallusAI : public CombatAI
         m_intervalHealthAmount = 85;
 
         DespawnGuids(m_sparks);
+        if (m_instance) m_instance->SetVexallusEnergies(m_sparks);
     }
 
     uint32 GetSubsequentActionTimer(uint32 id)
@@ -131,6 +132,7 @@ struct boss_vexallusAI : public CombatAI
             m_instance->SetData(TYPE_VEXALLUS, DONE);
 
         DespawnGuids(m_sparks);
+        if (m_instance) m_instance->SetVexallusEnergies(m_sparks);
     }
 
     void Aggro(Unit* /*who*/) override
@@ -152,6 +154,7 @@ struct boss_vexallusAI : public CombatAI
             summoned->AI()->AttackStart(target);
         }
         m_sparks.push_back(summoned->GetObjectGuid());
+        if (m_instance) m_instance->SetVexallusEnergies(m_sparks);
     }
 
     void ExecuteAction(uint32 action) override

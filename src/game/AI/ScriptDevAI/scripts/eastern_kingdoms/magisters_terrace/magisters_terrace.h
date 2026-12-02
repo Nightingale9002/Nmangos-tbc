@@ -70,6 +70,8 @@ class instance_magisters_terrace : public ScriptedInstance
         bool IsKalecgosOrbHandled() const { return m_kalecgosOrbHandled; }
         void SetKalecgosOrbHandled() { m_kalecgosOrbHandled = true; }
 
+        void SetVexallusEnergies(GuidVector const& energies) { m_npcEntryGuidCollection[24745] = energies; }
+
     private:
         uint32 m_auiEncounter[MAX_ENCOUNTER];
         std::string m_strInstData;
