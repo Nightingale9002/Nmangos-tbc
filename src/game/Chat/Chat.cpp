@@ -38,6 +38,7 @@
 #include "ahbot/AhBot.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/BotRecruitment.h"
 #endif
 
 #include <cstdarg>
@@ -1571,6 +1572,11 @@ bool ChatHandler::ParseCommands(const char* text)
     {
         if (m_session->GetSecurity() == SEC_PLAYER && !sWorld.getConfig(CONFIG_BOOL_PLAYER_COMMANDS))
             return false;
+
+#ifdef ENABLE_PLAYERBOTS
+        if (playerbot::HandleRaidFillCommand(m_session->GetPlayer(), text))
+            return true;
+#endif
 
         if (text[0] != '!' && text[0] != '.')
             return false;
