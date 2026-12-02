@@ -29,6 +29,9 @@
 #include "Social/SocialMgr.h"
 #include "Util/Util.h"
 #include "Anticheat/Anticheat.hpp"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/EncounterGroupRuntime.h"
+#endif
 
 /* differeces from off:
     -you can uninvite yourself - is is useful
@@ -601,6 +604,9 @@ void WorldSession::HandleRaidReadyCheckOpcode(WorldPacket& recv_data)
         data << ObjectGuid(GetPlayer()->GetObjectGuid());
         group->BroadcastPacket(data, true, -1);
 
+#ifdef ENABLE_PLAYERBOTS
+        ai::encountergroup::OnReadyCheck(GetPlayer());
+#endif
         group->OfflineReadyCheck();
     }
     else                                                    // answer
