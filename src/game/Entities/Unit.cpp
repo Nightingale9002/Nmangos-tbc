@@ -66,6 +66,7 @@
 #include <math.h>
 #include <limits>
 #include <array>
+#include <cstdlib>
 
 float baseMoveSpeed[MAX_MOVE_TYPE] =
 {
@@ -10841,12 +10842,27 @@ void Unit::SendPetDismiss(uint32 soundId) const
 
 ///----------End of Pet responses methods----------
 
+static void TraceRequestedSplineStop(Unit& unit, char const* site)
+{
+    static uint32 const guid = []
+    {
+        char const* value = std::getenv("BOT_STOP_TRACE_GUID");
+        return value ? uint32(std::strtoul(value, nullptr, 10)) : 0;
+    }();
+    if (!guid || !unit.IsPlayer() || unit.GetGUIDLow() != guid || !unit.IsInWorld()
+        || unit.movespline->Finalized()) return;
+    sLog.outError("[BOT-STOP-TRACE] guid=%u map=%u inst=%u ms=%u site=%s spline=%u pos=%.3f,%.3f,%.3f stack=%s",
+        guid, unit.GetMapId(), unit.GetInstanceId(), WorldTimer::getMSTime(), site, unit.movespline->GetId(),
+        unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(), MaNGOS::FormatBacktrace().c_str());
+}
+
 void Unit::StopMoving(bool forceSendStop /*=false*/)
 {
     if (!GetMotionMaster()->CanChangeMovement()) return;
     if (IsStopped() && !forceSendStop)
         return;
 
+    TraceRequestedSplineStop(*this, "StopMoving");
     clearUnitState(UNIT_STAT_MOVING);
 
     // not need send any packets if not in world
@@ -10864,6 +10880,7 @@ void Unit::InterruptMoving(bool forceSendStop /*=false*/)
 
     if (!movespline->Finalized())
     {
+        TraceRequestedSplineStop(*this, "InterruptMoving");
         UpdateSplinePosition(true);
 
         movespline->_Interrupt();
