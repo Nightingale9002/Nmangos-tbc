@@ -12535,6 +12535,10 @@ WSL完整构建MAKE_RC0/errors0，六份受检源D盘/WSL一致，唯一测试�
 
 开怪阻塞在本轮已解除，不能外推为全部策略通过：6坦原生入战跨度1167毫秒，法师最先，仍超过1秒；截止点entered1/tanks6、最终timing-failed，未放宽标准。主坦仍吃19次旋风斩，路线日志start7/no-safe-route294/returned6；全员存活不能证明无安全路线或全程避斩已修好。本轮Boss请求1、离线测试0，无追加重测或子代理。25人已归位外域离线退组，观察角色/账号删除，online/组/观察残留0，运行PID/MD5/8086和配置复核一致。无云端/reload/push。证据 `_agent_tmp/maulgar_staging_path_fix_20261203/REPORT.md`、build_result.json、staging_routes_analysis.json、round_facts.json、combat_analysis.json、heal_gate_analysis.json、runtime_post_cleanup.json。
 
+2026-12-03站长确认上述两个问题均可放宽：本轮1167毫秒入战和全员存活条件下的旋风斩受击，不再作为该轮打法未通过的依据；上一轮25人零死亡击杀可按实战通过记录。此为验收判断更新，尚未改动协调器现有1000毫秒诊断阈值，也不扩展成任意延迟/伤害均可接受。
+
+同日针对非标准阵容/真人混编只读核查（无编译、无测试）：`EncounterGroups.h → AssignByComposition()`严格满足配置的各组职业人数和治疗名额；`EncounterGroupPlan.h → Build()`拒绝配额不足或剩余成员，盲眼要求熊坦，奇克勒组要求恰好双术士；`MaulgarOpening.h → Start()`另外要求恰好3名猎人。同职业/职责bot替换不依赖固定姓名GUID，但人数、职业或治疗配额改变不会自动换方案。`MaulgarMovement.h → Prepare()`、`EncounterGroupRuntime.cpp → Eligible()/Update()/PlannedOwner()/PlannedTank()`只纳入非真人bot；24bot+1真人即使同职业替换仍只计24，准备计划无效，`DpsFsm.cpp → CanExecutePreparedPull()`议会分支仍拒绝普通起手，不会自动降级，可能持续等待。上一轮额外真人GM仅为观察者，不能作为25人混编验收。真人坦/法坦/治疗不会补足职责或配额，开场误导对象也仅解析bot。另有明确治疗兼容缺口：专属分组计划激活时，`EncounterGroupRuntime.cpp → AllowsHealing()`转入`EncounterGroupPlan.h → AllowsHealing()`，不在membership内的真人患者被拒绝；若计划无效则该分组治疗门放行，普通AI的其余准入仍照常。真人手动开怪不能据此保证专属分组、接怪和治疗协作正确。支持混编需要把全体团员纳入职责/患者模型、将自动移动施法限定为bot，并按实际可用职责生成开场；本轮仅记录现状，未实现或实测混编。
+
 ### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
 
 > **性质：只读静态核查。** 本轮**没有改任何代码、没有编译、没有进游戏**。下文严格区分「源码里有实现」与「本构建是否编入」两层；凡写「行为」的地方都是从代码推出的**预期**，不是游戏内观测。审计覆盖 `src/modules/PlayerBots` 下 PvP 相关文件（战术主文件 `BattleGroundTactics.cpp` 5010 行，其中 1~2300 行是 waypoint 数据）。
