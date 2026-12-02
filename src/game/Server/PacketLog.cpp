@@ -143,6 +143,10 @@ void PacketLog::LogPacket(WorldPacket const& packet, Direction direction, boost:
     header.Length = packet.size() + sizeof(header.Opcode);
     header.Opcode = packet.GetOpcode();
 
+    // [SPARSE-LOG 2026-12-01] copytruncate 截断后，流的偏移仍停在旧位置（packets.pkt 实测表观
+    // 229 MB、实际 1.7 MB），直接写会在文件前部留下 NUL 空洞。每次写前定位到真实 EOF，保持
+    // PKT 文件连续；这样做不影响启动时 "wb" 重建文件头的行为。
+    fseek(_file, 0, SEEK_END);
     fwrite(&header, sizeof(header), 1, _file);
     if (!packet.empty())
         fwrite(packet.contents(), 1, packet.size(), _file);

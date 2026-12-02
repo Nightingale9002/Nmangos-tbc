@@ -315,6 +315,13 @@ FILE* Log::openLogFile(char const* configFileName, char const* configTimeStampFl
         std::string const previous = path + ".prev";
         remove(previous.c_str());                           // drop the run before last
         rename(path.c_str(), previous.c_str());             // harmless failure when there is no previous file
+
+        // [SPARSE-LOG 2026-12-01] 每小时 logrotate 用 copytruncate 截断主日志，但以 "w" 打开的文件流
+        // 偏移仍停在旧位置：下一次写入会在文件前部留下与偏移等长的 NUL 空洞（实测 Server.log 表观
+        // 180 MB、实际内容约 950 KB、单行 179.9 MB）。任何按行读该文件的程序（审计脚本、awk）都会
+        // 一次性分配约 180 MB 字符串，在 1.87 GB 的云端机上把外部进程撑到 OOM。
+        // 保留 .prev 崩溃现场语义，但改用追加打开：截断后追加写落在 EOF(0)，不再产生空洞。
+        mode = "a";
     }
 
     return fopen(path.c_str(), mode);
