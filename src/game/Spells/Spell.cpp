@@ -4431,6 +4431,11 @@ void Spell::SendSpellGo()
         WriteAmmoToPacket(data);
 
     m_trueCaster->SendMessageToSet(data, true);
+
+    // Observe completed native casts, after SPELL_GO; a cast start is insufficient.
+    if (!m_IsTriggeredSpell && m_caster && m_caster->IsPlayer())
+        if (auto observer = BotSpellLaunchObserverProvider())
+            observer(m_caster, m_spellInfo, m_targets.getUnitTarget());
 }
 
 void Spell::WriteAmmoToPacket(WorldPacket& data) const

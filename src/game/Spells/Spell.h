@@ -505,6 +505,9 @@ class Spell
         using BotTargetGate = bool (*)(Unit*, SpellEntry const*, Unit*, uint8, bool, Unit*);
         static BotTargetGate& BotTargetGateProvider()
         { static BotTargetGate provider = nullptr; return provider; }
+        using BotSpellLaunchObserver = void (*)(Unit*, SpellEntry const*, Unit*);
+        static BotSpellLaunchObserver& BotSpellLaunchObserverProvider()
+        { static BotSpellLaunchObserver provider = nullptr; return provider; }
         bool m_botNewTriggeredAction = false;
         // Item-cheat casts retain their source without fabricating an inventory Item.
         uint32 m_botItemId = 0;
