@@ -13777,6 +13777,11 @@ WSL Ubuntu-20.04 `mangosd` 构建和 69 项离线检查通过。馆长本地 55.
   子模块 `81d2c35c`（playerbots 调优 + 诊断清理）。squash 前的中间提交已并入，不再单列。
 
 **(27) SQL 整合：24 张调优表收成一份数据快照（2026-10-27）**
+
+**2026-12-02云端ignore/prio保护，替代下文历史“相同业务键采用本地修正”的同步口径**：站长明确云端已有ignore和prio标记不能覆盖。`ai_playerbot_priority_target.priority`及`ignore_mode`以云端现值为准，普通同步不包含覆盖、清零、整表替换或按本地掩码合并改写的授权；旧SQL即使幂等也不能自动重放。首次空库建基线与已有生产表升级分开，新增缺失条目用`INSERT IGNORE`保留已有行；修改现有标记必须明确授权到条目和值。现有数据导入器的`replace`仍是整表替换，本轮只补充限制说明，未改导入器，已有云端库不得对该表使用其替换路径。详细操作约束并入现有`contrib/playerbot-data/README.md`，后续模块补丁仍须遵守此规则。
+
+本会话14:32应用的冻结SQL只涉及编组与装备两表，不含目标规则表；本轮只读核查当前队列另一候选的三条新增使用`INSERT IGNORE`，已有主键不更新。19:48留存云端当前263条目标规则的完整字段快照与SHA256，仅作为当前基线，不把没有发布前快照的历史改动冒称逐行已证明未变。本轮没有对这些标记写库、重启、reload或新增副本测试，敏感快照留工作区`_agent_tmp/workspace_sync_20261202/ignore-prio-audit.json`，不提交git。
+
 - 新文件 **`dev/230_机器人调优数据_20261027.sql`**（~120 KB）= 下列 24 张表的**最终状态**（结构 + REPLACE 数据）：
   `avoid_mob`、`avoid_spell`、`boss_ability`、`boss_arena`、`boss_position`、`boss_require`、`boss_spawn`、
   `boss_switch`、`boss_strategy`、`cc_creature`、`custom_strategy`、`decision_weight`、`dungeon_stage`、
