@@ -823,7 +823,10 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
 
         // Client should send heartbeats every 500ms at the most (it can send them sooner
         // if movement flags change, i.e. entering or exiting a transport)
+        // KnockBack sets falling flags before the first ACK without advancing the
+        // previous client timestamp; that gap can include legitimate stationary time.
         if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_SKIPPED_HEARTBEATS) &&
+            !IsInKnockBack() &&
             dt > 1000 &&
             dt <= 0x7fffffff && // A client-clock reversal is handled by TimeBack.
             GetLastMovementInfo().ctime &&
@@ -1333,11 +1336,12 @@ void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bo
             auto const destZoneEntry = GetAreaEntryByAreaID(destZoneId);
             auto const destAreaEntry = GetAreaEntryByAreaID(destAreaId);
 
-            const char *mapName = mapEntry ? reinterpret_cast<const char *>(mapEntry->name) : "<unknown>";
-            const char *srcZoneName = srcZoneEntry ? reinterpret_cast<const char *>(srcZoneEntry->area_name) : "<unknown>";
-            const char *srcAreaName = srcAreaEntry ? reinterpret_cast<const char *>(srcAreaEntry->area_name) : "<unknown>";
-            const char *destZoneName = destZoneEntry ? reinterpret_cast<const char *>(destZoneEntry->area_name) : "<unknown>";
-            const char *destAreaName = destAreaEntry ? reinterpret_cast<const char *>(destAreaEntry->area_name) : "<unknown>";
+            auto const locale = sWorld.GetDefaultDbcLocale();
+            const char *mapName = mapEntry ? mapEntry->name[locale] : "<unknown>";
+            const char *srcZoneName = srcZoneEntry ? srcZoneEntry->area_name[locale] : "<unknown>";
+            const char *srcAreaName = srcAreaEntry ? srcAreaEntry->area_name[locale] : "<unknown>";
+            const char *destZoneName = destZoneEntry ? destZoneEntry->area_name[locale] : "<unknown>";
+            const char *destAreaName = destAreaEntry ? destAreaEntry->area_name[locale] : "<unknown>";
             
             auto const cheatType = distance > 150.f ? CHEAT_TYPE_TELEPORT_FAR : CHEAT_TYPE_TELEPORT;
 
