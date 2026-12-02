@@ -1,0 +1,179 @@
+// The inserted production function makes all decisions. Stubs only count
+// terrain reads, logs and generator installation, and track submitted intent.
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+using uint32 = uint32_t;
+using uint64 = uint64_t;
+enum class MovementOwner { Native, Ordinary };
+enum ForcedMovement { FORCED_MOVEMENT_NONE, FORCED_MOVEMENT_RUN };
+constexpr int POINT_MOTION_TYPE = 11;
+constexpr float INVALID_HEIGHT = -100000.f;
+struct Position { float x, y, z, o; };
+struct ObjectGuid
+{
+    uint64 value = 0;
+    uint64 GetRawValue() const { return value; }
+    std::string GetString() const { return "target"; }
+};
+namespace WorldTimer { uint32 time = 0; uint32 getMSTime() { return time; } }
+struct Log
+{
+    unsigned errors = 0;
+    template<class... Args> void outError(char const*, Args...) { ++errors; }
+} sLog;
+#define PFDBG_MSG(...) do {} while (false)
+struct Map
+{
+    unsigned reads = 0;
+    float height = 29.68f;
+    float GetHeight(float, float, float) { ++reads; return height; }
+};
+struct Unit
+{
+    Map map;
+    uint32 mapId = 568, instanceId = 1;
+    bool inWorld = true;
+    bool IsInWorld() const { return inWorld; }
+    Map* GetMap() { return &map; }
+    uint32 GetMapId() const { return mapId; }
+    uint32 GetInstanceId() const { return instanceId; }
+    std::string GetGuidStr() const { return "bot"; }
+    uint32 GetEntry() const { return 0; }
+};
+struct PointMovementGenerator
+{
+    float z;
+    PointMovementGenerator(uint32, float, float, float z, float, bool, ForcedMovement,
+                           float, ObjectGuid, uint32) : z(z) { ++created; }
+    static unsigned created;
+};
+unsigned PointMovementGenerator::created = 0;
+struct MotionMaster
+{
+    Unit unit;
+    Unit* m_owner = &unit;
+    bool m_botMovementEnabled = true, allowed = true;
+    MovementOwner m_requestedOwner = MovementOwner::Ordinary;
+    std::vector<float> m_botRequest;
+    float m_rejectedPointX = 0.f, m_rejectedPointY = 0.f, m_rejectedPointZ = 0.f;
+    uint32 m_rejectedPointMap = 0, m_rejectedPointInstance = 0;
+    uint32 m_rejectedPointTime = 0, m_rejectedPointLogTime = 0;
+    bool m_hasRejectedPoint = false;
+    unsigned mutations = 0;
+    float destinationZ = 0.f;
+    bool CanChangeMovement() const { return allowed; }
+    bool ContinueBotRequest(std::vector<float> const& request) const
+    { return allowed && !m_botRequest.empty() && request == m_botRequest; }
+    void RecordBotRequest(std::vector<float> request) { m_botRequest = std::move(request); }
+    int GetCurrentMovementGeneratorType() const { return 0; }
+    void Mutate(PointMovementGenerator* generator)
+    {
+        ++mutations;
+        destinationZ = generator->z;
+        delete generator;
+    }
+    void MovePoint(uint32, Position const&, ForcedMovement = FORCED_MOVEMENT_RUN,
+                   float = 0.f, bool = true, ObjectGuid = {}, uint32 = 0);
+};
+@MOVE_POINT@
+unsigned checks = 0;
+void Check(bool condition, char const* message)
+{
+    if (!condition) throw std::runtime_error(message);
+    ++checks;
+}
+int main() try
+{
+    Position const bad{1.f, 2.f, 0.f, 0.f}, good{1.f, 2.f, 29.68f, 0.f};
+    MotionMaster bot;
+    // Four minutes at 10 Hz, including timestamp zero: no path/generator work.
+    for (uint32 tick = 0; tick < 2400; ++tick)
+    {
+        WorldTimer::time = tick * 100;
+        bot.MovePoint(1, bad);
+    }
+    Check(bot.mutations == 0 && PointMovementGenerator::created == 0,
+          "underground retries created a movement generator");
+    Check(bot.unit.map.reads == 240, "terrain retry budget is not one per second");
+    Check(sLog.errors == 24, "repeated rejection logs are not limited to ten seconds");
+    std::cout << "2400 invalid requests: heights=" << bot.unit.map.reads
+              << " errors=" << sLog.errors << " generators=" << bot.mutations << '\n';
+    bot.MovePoint(2, good);
+    Check(bot.mutations == 1 && bot.destinationZ == good.z, "valid replacement was delayed");
+    unsigned reads = bot.unit.map.reads;
+    for (unsigned i = 0; i < 100; ++i) bot.MovePoint(2, good);
+    Check(bot.unit.map.reads == reads && bot.mutations == 1, "live intent checked terrain again");
+    bot.MovePoint(3, bad);
+    Check(bot.mutations == 1, "rejected intent replaced a valid existing motion");
+    reads = bot.unit.map.reads;
+    bot.MovePoint(4, Position{2.f, 2.f, 0.f, 0.f});
+    Check(bot.unit.map.reads == reads + 1, "different destination inherited cached rejection");
+    ++bot.unit.instanceId;
+    bot.MovePoint(4, Position{2.f, 2.f, 0.f, 0.f});
+    Check(bot.unit.map.reads == reads + 2, "different instance inherited cached rejection");
+    ++bot.unit.mapId;
+    bot.MovePoint(4, Position{2.f, 2.f, 0.f, 0.f});
+    Check(bot.unit.map.reads == reads + 3, "different map inherited cached rejection");
+    WorldTimer::time += 1000;
+    bot.unit.map.height = 0.f;
+    bot.MovePoint(4, Position{2.f, 2.f, 0.f, 0.f});
+    Check(bot.mutations == 2 && bot.destinationZ == 0.f, "expired rejection did not recheck terrain");
+    MotionMaster locked;
+    locked.allowed = false;
+    locked.MovePoint(1, bad);
+    Check(locked.unit.map.reads == 0 && locked.mutations == 0, "locked motion did terrain work");
+    MotionMaster native;
+    native.m_botMovementEnabled = false;
+    native.m_requestedOwner = MovementOwner::Native;
+    native.MovePoint(1, bad);
+    Check(native.mutations == 1 && native.destinationZ == good.z, "native relay floor correction changed");
+    MotionMaster nativeBot;
+    nativeBot.m_requestedOwner = MovementOwner::Native;
+    nativeBot.MovePoint(1, bad);
+    nativeBot.MovePoint(1, bad);
+    Check(nativeBot.mutations == 0 && nativeBot.unit.map.reads == 1,
+          "bot movement outside an AI ownership scope bypassed rejection");
+    MotionMaster unowned;
+    unowned.m_botMovementEnabled = false;
+    unowned.MovePoint(1, bad);
+    Check(unowned.mutations == 1 && unowned.destinationZ == good.z, "non-bot floor correction changed");
+    MotionMaster boundary;
+    boundary.unit.map.height = 5.f;
+    boundary.MovePoint(1, bad);
+    Check(boundary.mutations == 1, "exact five yard boundary changed");
+    MotionMaster unknown;
+    unknown.unit.map.height = INVALID_HEIGHT;
+    unknown.MovePoint(1, bad);
+    Check(unknown.mutations == 1, "unknown floor was treated as an underground point");
+    MotionMaster wrap;
+    WorldTimer::time = UINT32_MAX - 50;
+    wrap.MovePoint(1, bad);
+    WorldTimer::time = 49;
+    wrap.MovePoint(1, bad);
+    Check(wrap.unit.map.reads == 1, "clock wrap invalidated short rejection cache");
+    WorldTimer::time = 949;
+    wrap.MovePoint(1, bad);
+    Check(wrap.unit.map.reads == 2, "clock wrap prevented cache expiry");
+    MotionMaster alternating;
+    unsigned errors = sLog.errors;
+    for (uint32 tick = 0; tick < 100; ++tick)
+    {
+        WorldTimer::time = 300000 + tick * 100;
+        alternating.MovePoint(1, bad);
+        alternating.MovePoint(2, Position{float(tick), 2.f, good.z, 0.f});
+    }
+    Check(alternating.mutations == 100, "valid alternating intents were suppressed");
+    Check(alternating.unit.map.reads == 110, "valid intents erased the rejected-point cache");
+    Check(sLog.errors == errors + 1, "valid intents reset the rejection log budget");
+    std::cout << "PASS " << checks << " checks (controlled API observations, no game test)\n";
+    return 0;
+}
+catch (std::exception const& error)
+{
+    std::cerr << error.what() << '\n';
+    return 1;
+}

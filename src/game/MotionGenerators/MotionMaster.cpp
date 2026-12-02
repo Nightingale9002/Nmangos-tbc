@@ -677,16 +677,58 @@ void MotionMaster::MoveStay(float x, float y, float z, float o, bool asMain)
 
 void MotionMaster::MovePoint(uint32 id, Position const& position, ForcedMovement forcedMovement/* = FORCED_MOVEMENT_NONE*/, float speed/* = 0.f*/, bool generatePath/* = true*/, ObjectGuid guid/* = ObjectGuid()*/, uint32 relayId/* = 0*/)
 {
-    // [MOVETO-FLOOR-GUARD] "点移动"是唯一一条绕过寻路、直接把怪送到指定坐标的方式。目的点若落在该处
-    //   真实地板(WMO/地形)以下超过 5 码 —— 例如 relay 脚本让它"移动到一只被 dynguid 池生成在 z=0 的
-    //   标记怪身边"（Netherstorm 法力熔炉那片，19421/19437）—— 怪就会一路走进地下。这里把 z 夹到地板：
-    //   x,y 照旧（标记怪的 x,y 是真实的），只把高度纠正回来。洞穴/水下取的是它们自己的地板，不受影响。
+    if (!CanChangeMovement()) return;
+    bool const botRequest = m_botMovementEnabled && m_requestedOwner != MovementOwner::Native;
+    uint32 const now = WorldTimer::getMSTime();
+    if (m_botMovementEnabled && m_hasRejectedPoint
+        && m_rejectedPointMap == m_owner->GetMapId() && m_rejectedPointInstance == m_owner->GetInstanceId()
+        && m_rejectedPointX == position.x && m_rejectedPointY == position.y && m_rejectedPointZ == position.z
+        && uint32(now - m_rejectedPointTime) < 1000)
+        return;
+
+    std::vector<float> request;
+    if (botRequest)
+    {
+        request = {float(POINT_MOTION_TYPE), float(id & 0xffff), float(id >> 16),
+            position.x, position.y, position.z, position.o, float(forcedMovement), speed, float(generatePath),
+            float(relayId & 0xffff), float(relayId >> 16),
+            float(guid.GetRawValue() & 0xffff), float((guid.GetRawValue() >> 16) & 0xffff),
+            float((guid.GetRawValue() >> 32) & 0xffff), float(guid.GetRawValue() >> 48)};
+        if (ContinueBotRequest(request)) return;
+    }
+
+    // [MOVETO-FLOOR-GUARD] Validate before allocating a generator or planning a path.
+    // Native creature relays retain their floor correction (e.g. marker entries
+    // 19421/19437 spawned at z=0); bots reject underground planner destinations.
     Position dest = position;
     if (m_owner->IsInWorld())
     {
         float const floorZ = m_owner->GetMap()->GetHeight(position.x, position.y, position.z);
         if (floorZ > INVALID_HEIGHT && position.z - floorZ < -5.0f)
         {
+            // Bot planners must supply a valid destination. Clamping hides the
+            // bad intent: the next AI tick resubmits it and replaces the path.
+            if (m_botMovementEnabled)
+            {
+                if (!m_hasRejectedPoint || m_rejectedPointMap != m_owner->GetMapId()
+                    || m_rejectedPointInstance != m_owner->GetInstanceId()
+                    || uint32(now - m_rejectedPointLogTime) >= 10000)
+                {
+                    sLog.outError("[MOVETO-BELOWFLOOR] %s entry=%u MovePoint id=%u dest(%.2f,%.2f,%.2f) floor=%.2f diff=%+.2f movegen=%u target=%s relay=%u -> rejected bot destination",
+                                  m_owner->GetGuidStr().c_str(), m_owner->GetEntry(), id,
+                                  position.x, position.y, position.z, floorZ, position.z - floorZ,
+                                  uint32(GetCurrentMovementGeneratorType()), guid.GetString().c_str(), relayId);
+                    m_rejectedPointLogTime = now;
+                }
+                m_hasRejectedPoint = true;
+                m_rejectedPointX = position.x;
+                m_rejectedPointY = position.y;
+                m_rejectedPointZ = position.z;
+                m_rejectedPointMap = m_owner->GetMapId();
+                m_rejectedPointInstance = m_owner->GetInstanceId();
+                m_rejectedPointTime = now;
+                return;
+            }
             sLog.outError("[MOVETO-BELOWFLOOR] %s entry=%u MovePoint id=%u dest(%.2f,%.2f,%.2f) floor=%.2f diff=%+.2f movegen=%u target=%s relay=%u -> z clamped to floor",
                           m_owner->GetGuidStr().c_str(), m_owner->GetEntry(), id,
                           position.x, position.y, position.z, floorZ, position.z - floorZ,
@@ -698,19 +740,13 @@ void MotionMaster::MovePoint(uint32 id, Position const& position, ForcedMovement
                   uint32(GetCurrentMovementGeneratorType()), guid.GetString().c_str(), relayId);
     }
 
-    if (!m_botMovementEnabled || m_requestedOwner == MovementOwner::Native)
+    if (!botRequest)
     {
         Mutate(new PointMovementGenerator(id, dest.x, dest.y, dest.z, dest.o, generatePath, forcedMovement, speed, guid, relayId));
         return;
     }
-    std::vector<float> const request = {float(POINT_MOTION_TYPE), float(id & 0xffff), float(id >> 16),
-        dest.x, dest.y, dest.z, dest.o, float(forcedMovement), speed, float(generatePath),
-        float(relayId & 0xffff), float(relayId >> 16),
-        float(guid.GetRawValue() & 0xffff), float((guid.GetRawValue() >> 16) & 0xffff),
-        float((guid.GetRawValue() >> 32) & 0xffff), float(guid.GetRawValue() >> 48)};
-    if (!CanChangeMovement() || ContinueBotRequest(request)) return;
     Mutate(new PointMovementGenerator(id, dest.x, dest.y, dest.z, dest.o, generatePath, forcedMovement, speed, guid, relayId));
-    RecordBotRequest(request);
+    RecordBotRequest(std::move(request));
 }
 
 void MotionMaster::MovePoint(uint32 id, float x, float y, float z, ForcedMovement forcedMovement/* = FORCED_MOVEMENT_NONE*/, bool generatePath/* = true*/)
