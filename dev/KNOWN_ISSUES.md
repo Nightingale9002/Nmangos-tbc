@@ -18099,6 +18099,16 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 
 **验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
 
+
+#### 2026-12-02：救急恐惧、长控准入与瞬发失败回传（本地完成，未上线）
+
+- 术士控制失败的线上取证见本会话临时报告：死亡缠绕79次起手全部以`SPELL_FAILED_NOT_READY`结束，没有`SPELL_GO`，同时反复抢断正常输出。不能把FSM软归因伤害或“请求已受理”当作技能实际发出。
+- `TargetCastAdmission.h → IsEmergencyFear()/Allows()` 区分死亡缠绕、恐惧嚎叫、心灵尖啸、破胆怒吼与排队长控：救急恐惧可以作用于已接战的当前击杀目标；普通恐惧、放逐等仍走原长控选人规则。已通过目标准入的纯长控不再落入输出仇恨门；禁打、禁打断、既有控制保护、首领职责和未接战怪保护仍保留，未修改任何ignore/prio。
+- `DpsFsm.cpp → EmergencySpellReady()/EmergencyFearSafe()/FsmCast()` 在取消原读条前检查完整主目标准入及打断技能预约；群恐逐个复核候选敌人的最终门禁，实际施放时继续保留原生复核。
+- `Spell.cpp → SpellStart()/Prepare()` 返回瞬发技能在`cast()`中的实际结果，避免最终拒绝仍记为成功行动；有读条、下一次近战及自动射击的排队语义保留。`UseItemAction.cpp → BotUseItemSpell::ForceSpellStart()` 同步传递该返回值。
+- 本地`Ubuntu-20.04`完整构建通过，未剥离产物MD5 `bcf32e59304cbca3c9bdc1d20c08dd96`。ASan/UBSan离线验证：控制策略225项、原生施法入口170项、物品入口3048项均通过，救急执行和原生控制执行状态回归通过；恢复旧代码/旧准入的三组负对照均被检出。夹具使用显式世界/DBC/实际施法结果接口，不是游戏内命中或导航验收。
+- 本轮副本测试0次，未部署、未重启云端。OT接怪圈与普通射程走位的协调缺口仍单列，不能用本次控制修复冒称移动问题已验收。完整构建、源文件校验及负对照证据保留在`_agent_tmp/control_fix_20261202/`，不提交原始日志或敏感交接。
+
 ---
 
 ### 16. 2026-11-25 拉怪回执/队列一致性与起手位接近（站长实测）

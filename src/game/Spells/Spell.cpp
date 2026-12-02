@@ -3295,12 +3295,11 @@ SpellCastResult Spell::SpellStart(SpellCastTargets const* targets, Aura* trigger
         finish(false);
         return result;
     }
-    Prepare();
-
-    return SPELL_CAST_OK;
+    // Instant spells resolve during Prepare; propagate their final rejection.
+    return Prepare();
 }
 
-void Spell::Prepare()
+SpellCastResult Spell::Prepare()
 {
     // [DEADHIT-DIAG] a creature casting while it should not be able to (dead / zero health /
     // still scheduled to respawn) - one line per (unit, site), see Map::ReportDeadAction.
@@ -3366,7 +3365,7 @@ void Spell::Prepare()
 
         // Execute instant spells immediate
         if (m_timer == 0 && !IsNextMeleeSwingSpell(m_spellInfo) && (!IsAutoRepeat() || m_triggerAutorepeat))
-            cast();
+            return cast();
     }
     // execute triggered without cast time explicitly in call point
     else
@@ -3376,11 +3375,12 @@ void Spell::Prepare()
             m_caster->SetCurrentCastedSpell(this);
 
         if (m_timer == 0)
-            cast(true);
+            return cast(true);
     }
     // else triggered with cast time will execute execute at next tick or later
     // without adding to cast type slot
     // will not show cast bar but will show effects at casting time etc
+    return SPELL_CAST_OK;
 }
 
 void Spell::cancel()

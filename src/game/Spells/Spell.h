@@ -865,7 +865,7 @@ class Spell
         void UpdateOriginalCasterPointer();
 
         SpellCastResult PreCastCheck(Aura* triggeredByAura = nullptr);
-        void Prepare();
+        SpellCastResult Prepare();
 
         // Spell_C_GetMinMaxRange client equivalent - do not change
         std::pair<float, float> GetMinMaxRange(bool strict);
