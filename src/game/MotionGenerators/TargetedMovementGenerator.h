@@ -149,7 +149,11 @@ class ChaseMovementGenerator : public TargetedMovementGeneratorMedium<Unit, Chas
 
         // Read-only distances for a tank steering the chased unit onto a point.
         float GetTargetDistance(Unit& owner, bool forRangeCheck) const
-        { return GetDynamicTargetDistance(owner, forRangeCheck); }
+        {
+            float const distance = GetDynamicTargetDistance(owner, forRangeCheck);
+            // RequiresNewPosition compares squared distance with a 10% band.
+            return forRangeCheck && m_moveFurther ? distance * std::sqrt(1.1f) : distance;
+        }
 
         void AddDelay();
 
