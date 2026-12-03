@@ -11179,6 +11179,14 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 ### 2026-12-01 反作弊误报清理与周期输入观测
 
+**2026-12-03 15:46 新观测基线只读审计**：主库点读固定截至`id62639`，本地从库`SOURCE_POS_WAIT`越过屏障后分析`id62603—62639`共37条（12月2日21:41:57至12月3日15:39:15）：RootMove8、FakeTransport13、TeleportFar11、Teleport1、HeartbeatSkip2、FastJump1、MultiJump1，全部Inform。数据库与小时归档/补采控制台告警首行多重集一致；18源3,075,834帧及补采344,448帧封包完整解析、零尾帧，232＋4个Unix校时锚点。5个极小源缺绝对时间锚点；10:17—10:46重启前活动封包缺口覆盖3条瞬移记录，不将其定案。主从线程Yes、错误号0，结束延迟2秒不影响已越过的固定屏障。涉及账号均普通权限；本次没有改规则、处罚、删除、发布、重启或reload。
+
+逐包分为23条误报/正常控制过渡、9条强未授权位移证据、5条待定。8条RootMove为ROOT空中过渡后49—201ms落地恢复ROOT、短STOP→LAND，或服务器UNROOT及同坐标ACK/LAND；12条FakeTransport对应真实MO飞艇164871/175080、正常本地偏移。`movement.cpp → OnTransport()`经`Map::GetGameObject()`查普通对象存储，而`Transports.cpp → Transport::LoadTransport()`只把MO飞艇登记`Map::m_transports`，`Map::GetTransport()`才覆盖该容器；此为正常飞艇误报根因，不能据此关闭全部载具检测。另1条真实地铁176082/map369告警的具体距离/注册失败点未厘清，暂列待定。
+
+FastJump误报补齐此前证据缺口：服务器先FORCE减速至3.5，后通过`SMSG_SPLINE_SET_RUN_SPEED`恢复7；检测器仍缓存3.5，把正常7速横跳判超速。MultiJump则在服务器KNOCK_BACK后24ms先收到普通JUMP，再收到匹配击退ACK；`movement.cpp → KnockBack()`提前置旧MovementInfo的JUMPING，而MultiJump分支未排除服务器击退。新增21.853秒HeartbeatSkip正好跨断线前STOP至重登后LAND，坐标仅约2码变化，属重登首包基线误报；另1条1174ms断心跳邻近spline控制，未证实移动获利，保留观察。这些原因仅定位，尚未在本轮修改或编译验证。
+
+同一普通权限角色12条瞬移中，9条具备完整前后移动、速度及传送控制证据：约8.083秒跨6,637码、5.725秒跨695码、5秒跨772码，补采新增15.700秒跨1,039码；均无对应目标的服务器授权传送。当时授权run7，长间隔60.334/77.128秒跨774码两条也已核对自建对象/后续速度命令及非FORCE消息，无幽灵或骑乘状态，仍超授权预算。合法祖阿曼入口NEW_WORLD已单独匹配，不能解释其后到另一目标的跳变。9条属于强异常证据，不能将缺封包的另外3条或同角色的击退MultiJump误报一并认定作弊。本批没有FlyHack、SpeedHack、BadOrderAck或周期输入类型，不等于证明没有相关行为。敏感逐条报告、原始快照、完整封包偏移及SHA256回执仅保留本地`_agent_tmp/cloud_cheat_audit_20261201/new_records_20261203_1526/`。
+
 **2026-12-02 17:07 修复上线后清理观测基线**：站长要求检查云端二进制并清理旧作弊记录。上章核实的运行候选已包含两轮反作弊误报及瞬移日志修复，替代下文各历史快照的“尚未部署”现状；不据此反推旧告警全部为误报。固定`id<=62602`共647行（12月1日21:32:12至12月2日16:49:36），SQL gzip、完整字段TSV及建表结构已在云端与本地双份留存并核对SHA256，SQL逐字段解码与TSV、主从数据一致。仅对`logs_anticheat`按固定字面量分两批删除500/147行，耗时0.075/0.082秒；旧范围清空，保留更大ID，自增仍62603。截至17:08表内0行，清理后binlog屏障已被本地从库执行，IO/SQL均Yes、延迟0、错误号0；运行进程与MD5未变，端口正常。本轮没有改规则、再发布、重启或处罚；19条旧FakeTransport随备份保全，不将删除记录当作真假定案。敏感备份、逐项回执与进度保留`_agent_tmp/cloud_cheat_audit_20261201/cleanup_20261202_1700/`。
 
 **2026-12-02 11:30 击退误报与瞬移日志修复（本地验证）**：站长授权修复上次审计发现的原因。`movement.cpp → HandleAnticheatTests()`的HeartbeatSkip分支增加服务器已有`IsInKnockBack()`状态判断，避免`KnockBack()`提前置落体flags而保留旧ctime时把此前静止时间记作缺包；只发送客户端击退ACK不授予豁免，落地清除原状态后正常断心跳仍可报警，不改旧MovementInfo时间戳或物理轨迹。`CheckTeleport()`按`sWorld.GetDefaultDbcLocale()`读取地图和四个区域的本地化字符串槽，不再把整个指针数组当字符串。仅修已证实原因，不放宽SpeedHack/Teleport距离预算、不改FakeTransport规则或数据库编码。此段替代下文11:02“只定位、尚未修复”的本地实现状态；云端尚未部署，既有漏表记录没有补写。
