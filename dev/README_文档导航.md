@@ -13,7 +13,7 @@
 ## 一、常用文件
 | 入口（相对本目录） | 用途 |
 |---|---|
-| `KNOWN_ISSUES.md` | 技术总账；32 个主题见下节。PlayerBots 合并总章含阶段 A～J 与章内导读表 |
+| `KNOWN_ISSUES.md` | 技术总账；32 个主题见下节。PlayerBots 合并总章含阶段 A～J、格鲁尔碎裂有限规划与持续补血及章内导读表 |
 | `SQL_索引.md`、编号 SQL | 核心补丁；bot SQL 见 [模块SQL索引](<../src/modules/PlayerBots/sql/characters/README.md>)，不参与核心marker队列 |
 | `功能更新手册_卡布魔兽.md` | 功能入口与使用说明；技术及验收以总账为准 |
 | `玩家指南_开门任务与徽章兑换.md` | 面向玩家的路线与兑换指南 |
