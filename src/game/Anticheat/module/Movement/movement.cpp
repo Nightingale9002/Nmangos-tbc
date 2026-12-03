@@ -17,6 +17,7 @@
 #include "Entities/Unit.h"
 #include "Entities/Player.h"
 #include "Entities/GameObject.h"
+#include "Entities/Transports.h"
 #include "Server/WorldSession.h"
 #include "Server/DBCStructure.h"
 #include "World/World.h"
@@ -138,7 +139,7 @@ void Movement::KnockBack(float speedxy, float speedz, float cos, float sin)
     _inKnockBack = true;
 }
 
-void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict, bool flightRemovalAck) const
+void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict, bool flightRemovalAck, bool rootTransition) const
 {
     removeFlags = 0;
 
@@ -217,6 +218,7 @@ void Movement::VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool stric
     // if the client is claiming to not be rooted, but the player actually is rooted, and there is
     // no pending root order (in case the order had not arrived yet), assume the order was ignored
     if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_ROOT_MOVE) &&
+        !rootTransition &&
         !(flags & MOVEFLAG_ROOT) &&
         _me->hasUnitState(UNIT_STAT_STUNNED | UNIT_STAT_ROOT) &&
         !pendingRoot)
@@ -591,6 +593,18 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
         return false;
     }
 
+    // A matched root/unroot ACK can still describe the preceding airborne state.
+    // A root ACK may also be followed by one falling STOP before LAND applies ROOT.
+    // Identical samples in other matched ACKs do not consume that falling STOP.
+    // A claimed ACK/falling flag alone must not exempt ongoing root movement.
+    bool const rootAck = opcode == CMSG_FORCE_MOVE_ROOT_ACK && acknowledgedOrder.opcode == SMSG_FORCE_MOVE_ROOT;
+    bool const unrootAck = opcode == CMSG_FORCE_MOVE_UNROOT_ACK && acknowledgedOrder.opcode == SMSG_FORCE_MOVE_UNROOT;
+    bool const rootTransition = rootAck || unrootAck ||
+        (_rootStopPending && opcode == MSG_MOVE_STOP && (movementInfo.moveFlags & MOVEFLAG_FALLING));
+    _rootStopPending = rootAck || (_rootStopPending && acknowledgedOrder.opcode &&
+        movementInfo.ctime == GetLastMovementInfo().ctime &&
+        DistanceSquared(movementInfo.pos, GetLastMovementInfo().pos, true) == 0.f);
+
     // two dimensional distance traveled
     auto const dist2d =
         (movementInfo.pos.x - GetLastMovementInfo().pos.x) * (movementInfo.pos.x - GetLastMovementInfo().pos.x) +
@@ -612,6 +626,7 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
         APPEND_CHEAT(CHEAT_TYPE_ROOT_MOVE);*/
 
     if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_MULTIJUMP) &&
+        !IsInKnockBack() &&
         opcode == MSG_MOVE_JUMP &&
         GetLastMovementInfo().moveFlags & MOVEFLAG_JUMPING)
     {
@@ -826,6 +841,7 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
         // KnockBack sets falling flags before the first ACK without advancing the
         // previous client timestamp; that gap can include legitimate stationary time.
         if (sAnticheatConfig.IsEnabled(CHEAT_TYPE_SKIPPED_HEARTBEATS) &&
+            _lastMovementCheckTime && // World entry and server splines require a fresh movement baseline.
             !IsInKnockBack() &&
             dt > 1000 &&
             dt <= 0x7fffffff && // A client-clock reversal is handled by TimeBack.
@@ -835,7 +851,7 @@ bool Movement::HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* se
     }
 
     CheckHorizontalSpeed(movementInfo);
-    CheckTeleport(opcode, movementInfo, IsFlightRemovalAck(packet, acknowledgedOrder));
+    CheckTeleport(opcode, movementInfo, IsFlightRemovalAck(packet, acknowledgedOrder), rootTransition);
     if (movementInfo.HasMovementFlag(MOVEFLAG_ONTRANSPORT))
         OnTransport(_me, movementInfo.GetTransportGuid());
     _lastMovementCheckTime = WorldTimer::getMSTime();
@@ -919,9 +935,19 @@ bool Movement::HandleSpeedChangeAck(MovementInfo& /*movementInfo*/, WorldSession
     return true;
 }
 
+void Movement::HandleServerSpeedChange(uint32 moveType, float speed)
+{
+    MANGOS_ASSERT(moveType < MAX_MOVE_TYPE);
+    // Non-forced spline speed messages have no ACK, but still change the client's speed.
+    // Only the server's send path calls this; client speed fields never authorize it.
+    clientSpeeds[moveType] = speed;
+}
+
 void Movement::HandleEnterWorld()
 {
     _worldChangeHistory.push_back({ true, WorldTimer::getMSTime() });
+    _lastMovementCheckTime = 0;
+    _rootStopPending = false;
 
     for (int i = 0; i < MAX_MOVE_TYPE; ++i)
         clientSpeeds[i] = _me->GetSpeed(static_cast<UnitMoveType>(i));
@@ -930,6 +956,7 @@ void Movement::HandleEnterWorld()
 void Movement::HandleLeaveWorld()
 {
     ResetSpeedHackWindow();
+    _rootStopPending = false;
     _worldChangeHistory.push_back({ false, WorldTimer::getMSTime() });
 
     _serverInitTime = _clientInitTime = 0;
@@ -1168,7 +1195,7 @@ void Movement::HandleTeleport(const Position &)
 void Movement::OnTransport(Player* plMover, ObjectGuid transportGuid)
 {
     // The anticheat is disabled on transports, so we need to be sure that the player is indeed on a transport.
-    GameObject* transportGobj = plMover->GetMap()->GetGameObject(transportGuid);
+    GameObject* transportGobj = plMover->GetMap()->GetTransport(transportGuid);
 
     auto const maxDist2d = plMover->GetMapId() == 369 ? 3000.f : 70.f; // Transports usually dont go far away (exception is deeprun tram)
 
@@ -1307,7 +1334,7 @@ bool Movement::CheckFallReset(MovementInfo const& movementInfo) const
     return movementInfo.fallTime != 0 || movementInfo.jump.zspeed != 0.0f;
 }
 
-void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bool flightRemovalAck)
+void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bool flightRemovalAck, bool rootTransition)
 {
     if (_me->GetMover()->GetTypeId() != TYPEID_PLAYER)
         return;
@@ -1373,7 +1400,10 @@ void Movement::CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bo
         auto const moveFlags = movementInfo.GetMovementFlags();
         uint32 removeFlags;
 
-        VerifyMovementFlags(moveFlags, removeFlags, true, flightRemovalAck);
+        // Missing ROOT on a stationary facing/control sample is not movement
+        // through a root. Vertical settling alone is also normal while rooted.
+        bool const rootStationary = DistanceSquared(movementInfo.pos, GetLastMovementInfo().pos, false) == 0.f;
+        VerifyMovementFlags(moveFlags, removeFlags, true, flightRemovalAck, rootTransition || rootStationary);
 
         if (!!removeFlags)
         {

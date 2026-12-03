@@ -9417,6 +9417,8 @@ void Unit::SetSpeedRate(UnitMoveType mtype, float rate, bool forced)
             data << GetPackGUID();
             data << float(GetSpeed(mtype));
             SendMessageToSet(data, true);
+            if (GetTypeId() == TYPEID_PLAYER)
+                static_cast<Player*>(this)->GetSession()->GetAnticheat()->ServerSpeedChange(mtype, GetSpeed(mtype));
         }
     }
 

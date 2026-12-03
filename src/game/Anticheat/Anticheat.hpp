@@ -91,6 +91,7 @@ class SessionAnticheatInterface
         virtual void TimeSkipped(const ObjectGuid &mover, uint32 ms) = 0;
         virtual bool ExtrapolateMovement(MovementInfo const& mi, uint32 diffMs, Position &pos) = 0;
         virtual bool SpeedChangeAck(MovementInfo &mi, const WorldPacket &packet, float newSpeed) = 0;
+        virtual void ServerSpeedChange(uint32 /*moveType*/, float /*speed*/) {}
         virtual bool IsInKnockBack() const = 0;
         virtual void KnockBack(float speedxy, float speedz, float cos, float sin) = 0;
         virtual void OnExplore(const AreaTableEntry *p) = 0;

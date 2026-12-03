@@ -11179,6 +11179,10 @@ void EnsureGridLoadedForPath(Cell const& cell) { EnsureGridLoaded(cell); }
 
 ### 2026-12-01 反作弊误报清理与周期输入观测
 
+**2026-12-03 16:08 新记录误报本地修复（未部署）**：承接下文15:46只读审计，修复23条已确认误报所指向的五类原因。①`movement.cpp → OnTransport()`改用`Map::GetTransport()`，覆盖登记在`m_transports`的真实MO飞艇；保留载具类型、距离和地图校验，假GUID及远距离真实载具仍报警。②`HandleAnticheatTests()`仅对匹配服务器命令的ROOT/UNROOT ACK及ROOT ACK后一次下落STOP识别状态过渡；同时间、同坐标的其他匹配ACK不消耗该STOP机会。`CheckTeleport()`不把XY坐标未变的转向/控制包、垂直落地当成穿定身；伪造ACK、持续位移和重复STOP仍受检查。③`Unit.cpp → SetSpeedRate()`在服务器实际发送非FORCE速度消息后，经`SessionAnticheat::ServerSpeedChange()`更新反作弊速度缓存，修复已恢复run7却仍按3.5判断FastJump；FORCE速度仍须匹配ACK，客户端字段不授予速度。④MultiJump排除既有服务器击退状态，覆盖先收到普通JUMP、后收到击退ACK的合法顺序；落地后真实二段跳及伪造击退ACK仍报警。⑤`HandleEnterWorld()`重建心跳基线，首个移动包不跨重登使用旧ctime；建立基线后的异常间隔仍检查。未改Teleport/Fly/Speed阈值及处罚策略；地铁176082/map369的具体失败条件、1174ms心跳间隔仍待查，不能据此关闭整类检测。
+
+离线合并验证共133项通过（60项本轮检查，含修改前对照；57项既有反作弊回归；16项既有击退/地图本地化/真实超速回归），8条RootMove原始封包回放全部通过，UBSan无输出。夹具抽取25个真实Movement函数及实际`Unit::SetSpeedRate()`、Session速度通知/命令发送、`Map::GetTransport()`函数；运行环境、地图对象和封包发送等仍为mock，不等同真实客户端/数据库端到端验证。初次同步6个源码文件后WSL编译通过；最终修订仅重编movement.cpp并重新链接，`make -j16 mangosd`退出0、同步复核无差异、15个关键输入构建前后稳定，二进制MD5为`0a6bf93722ad5af74d0357ef2dadcdc8`。未进行游戏实测、副本测试、数据库写入、云端部署/重启或处罚。实现、修改前后对照、失败探索和最终构建证据保存在`_agent_tmp/cloud_cheat_audit_20261201/fp_fix_20261203/`，后续云端新记录仍须按实际上线版本判断。
+
 **2026-12-03 15:46 新观测基线只读审计**：主库点读固定截至`id62639`，本地从库`SOURCE_POS_WAIT`越过屏障后分析`id62603—62639`共37条（12月2日21:41:57至12月3日15:39:15）：RootMove8、FakeTransport13、TeleportFar11、Teleport1、HeartbeatSkip2、FastJump1、MultiJump1，全部Inform。数据库与小时归档/补采控制台告警首行多重集一致；18源3,075,834帧及补采344,448帧封包完整解析、零尾帧，232＋4个Unix校时锚点。5个极小源缺绝对时间锚点；10:17—10:46重启前活动封包缺口覆盖3条瞬移记录，不将其定案。主从线程Yes、错误号0，结束延迟2秒不影响已越过的固定屏障。涉及账号均普通权限；本次没有改规则、处罚、删除、发布、重启或reload。
 
 逐包分为23条误报/正常控制过渡、9条强未授权位移证据、5条待定。8条RootMove为ROOT空中过渡后49—201ms落地恢复ROOT、短STOP→LAND，或服务器UNROOT及同坐标ACK/LAND；12条FakeTransport对应真实MO飞艇164871/175080、正常本地偏移。`movement.cpp → OnTransport()`经`Map::GetGameObject()`查普通对象存储，而`Transports.cpp → Transport::LoadTransport()`只把MO飞艇登记`Map::m_transports`，`Map::GetTransport()`才覆盖该容器；此为正常飞艇误报根因，不能据此关闭全部载具检测。另1条真实地铁176082/map369告警的具体距离/注册失败点未厘清，暂列待定。

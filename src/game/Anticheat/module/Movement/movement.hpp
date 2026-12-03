@@ -54,6 +54,7 @@ class Movement
 
         // Exact server command consumed by the most recent ACK, for this packet only.
         PendingOrder _acknowledgedOrder{};
+        bool _rootStopPending = false;
 
         // keep track of the client clock in relation to our own.  some speed hacks function by accelerating the client clock.
         // if more time passes for the client than for us then it is probably a hack as this should not happen under normal circumstances.
@@ -161,6 +162,7 @@ class Movement
 
         bool HandleAnticheatTests(MovementInfo& movementInfo, WorldSession* session, const WorldPacket& packet);
         bool HandleSpeedChangeAck(MovementInfo& movementInfo, WorldSession* session, const WorldPacket& packet, float newSpeed);
+        void HandleServerSpeedChange(uint32 moveType, float speed);
         void HandleEnterWorld();
         void HandleLeaveWorld();
         void TimeSkipped(const ObjectGuid &mover, uint32 ms);
@@ -168,7 +170,7 @@ class Movement
 
         // verify movement flags.  when strict is true, it will include considering pending orders.  this is optional because warden also
         // uses this function, but the results will be delayed
-        void VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict, bool flightRemovalAck = false) const;
+        void VerifyMovementFlags(uint32 flags, uint32 &removeFlags, bool strict, bool flightRemovalAck = false, bool rootTransition = false) const;
 
         void OrderSent(uint16 opcode, uint32 counter);
         void OrderAck(uint16 opcode, uint32 counter);
@@ -180,7 +182,7 @@ class Movement
         void OnExplore(AreaTableEntry const* p);
         void OnTransport(Player* plMover, ObjectGuid transportGuid);
 
-        void CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bool flightRemovalAck = false);
+        void CheckTeleport(uint16 opcode, MovementInfo const& movementInfo, bool flightRemovalAck = false, bool rootTransition = false);
 
         // commands
         void SendOrderInfo(ChatHandler *handler) const;
