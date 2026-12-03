@@ -79,7 +79,8 @@ namespace Movement
         }();
         auto trace = [&](char const* stage)
         {
-            if (!traceEnabled || unit.GetMapId() != 568 || !unit.IsPlayer() || !IsServerDrivenMover(unit)) return;
+            if (!traceEnabled || (unit.GetMapId() != 568 && unit.GetMapId() != 565)
+                || !unit.IsPlayer() || !IsServerDrivenMover(unit)) return;
             Vector3 const end = args.path.empty()
                 ? Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ()) : args.path.back();
             sLog.outString("[BOT-SPLINE] tick=%u map=%u inst=%u guid=%u stage=%s points=%zu final=%u pos=%.3f,%.3f,%.3f end=%.3f,%.3f,%.3f velocity=%.3f flags=%u",

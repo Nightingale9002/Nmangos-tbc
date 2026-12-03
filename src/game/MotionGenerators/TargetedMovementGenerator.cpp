@@ -34,6 +34,7 @@
 #include "Entities/Transports.h"
 #include "Maps/SpawnGroup.h"
 #include "Grids/CellImpl.h"
+#include <cstdlib>
 
 #define IGNORE_M2 true // simple define for avoiding bugs due to different setting across movechase
 
@@ -709,6 +710,19 @@ namespace
 
 bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, float y, float z, bool walk, bool cutPath, bool target, bool checkReachable)
 {
+    static bool const traceOpening = [] {
+        char const* value = std::getenv("PB_PULL_ADMISSION_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    auto rejected = [&](char const* reason) {
+        if (traceOpening && owner.IsPlayer() && !m_combat && owner.GetMapId() == 565)
+            sLog.outString("[OPENING-CHASE] bot=%u reason=%s type=%u points=%zu executable=%u complete=%u pos=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f offset=%.3f",
+                owner.GetGUIDLow(), reason, this->i_path ? uint32(this->i_path->getPathType()) : 0u,
+                this->i_path ? this->i_path->getPath().size() : size_t(0),
+                this->i_path && this->i_path->IsPathExecutable(), this->i_path && this->i_path->IsPathComplete(),
+                owner.GetPositionX(), owner.GetPositionY(), owner.GetPositionZ(), x, y, z, this->i_offset);
+        return false;
+    };
     if (owner.IsDebuggingMovement())
     {
         for (ObjectGuid guid : m_spawns)
@@ -885,7 +899,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
             // [PFDBG] chase gave up here (the unit will evade): is its own footing a
             // navmesh polygon the current filter accepts?
             PfProbe::PfProbeAt(&owner, owner.GetPositionX(), owner.GetPositionY(), owner.GetPositionZ(), "chase-nopath-owner");
-            return false;
+            return rejected("no-path");
         }
     }
 
@@ -894,7 +908,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     if (path.size() < 2)
     {
         m_reachable = false;
-        return false;
+        return rejected("empty-path");
     }
 
     if (cutPath)
@@ -903,7 +917,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     if (path.size() < 2)
     {
         m_reachable = false;
-        return false;
+        return rejected("empty-cut-path");
     }
 
     if (checkReachable && this->i_path->IsPathComplete())
@@ -912,7 +926,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
         if (!IsReachablePositionToTarget(owner, lastPoint.x, lastPoint.y, lastPoint.z, *this->i_target.getTarget()))
         {
             m_reachable = false;
-            return false;
+            return rejected("unreachable-endpoint");
         }
     }
 
@@ -946,7 +960,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     {
         _clearUnitStateMove(owner);
         m_reachable = false;
-        return false;
+        return rejected("spline-rejected");
     }
 
     this->i_target->GetPosition(i_lastTargetPos.x, i_lastTargetPos.y, i_lastTargetPos.z, owner.GetTransport());
