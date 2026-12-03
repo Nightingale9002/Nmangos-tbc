@@ -739,7 +739,15 @@ void CreatureGroup::ClearRespawnTimes()
 {
     time_t now = time(nullptr);
     for (auto& data : m_entry.DbGuids)
+    {
         m_map.GetPersistentState()->SaveObjectRespawnTime(GetObjectTypeId(), data.DbGuid, now);
+        // Spawn() cannot materialize a slot while its old corpse still occupies it.
+        // Group members use the spawn manager's timer, not the corpse's (max) timer;
+        // remove the corpse so the next group update can actually revive the slot.
+        if (Creature* creature = m_map.GetCreature(data.DbGuid))
+            if (creature->IsCorpse())
+                creature->RemoveCorpse();
+    }
 }
 
 GameObjectGroup::GameObjectGroup(SpawnGroupEntry const& entry, Map& map) : SpawnGroup(entry, map, uint32(TYPEID_GAMEOBJECT))
