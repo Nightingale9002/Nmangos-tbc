@@ -180,18 +180,24 @@ class Attempt:
         began=time.time()
         self.chat(command)
         def complete():
+            rows=self.group()
+            self.roster=rows
+            self.bot_roster=[r for r in rows if r["guid"]!=self.observer]
+            self.extra_owned.update(r["guid"] for r in self.bot_roster)
             fresh=[text for at,text in self.chats if at>=began]
             rejection=next((text for text in fresh if classify_fill(text)=="rejected"),None)
             if rejection:
                 self.pool_diagnostic()
-                write_json(self.base/"recruit_failure_members.json",self.group())
+                write_json(self.base/"recruit_failure_members.json",rows)
                 raise GateError(rejection)
-            rows=self.group()
             require(len(rows)<=expected,"Recruitment exceeded configured actual group size")
             return rows if len(rows)==expected and any(classify_fill(t)=="complete" for t in fresh) else None
         self.roster=self.wait(complete,"actual members + fresh recruitment completion receipt",240)
         self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
-        require(len({r["account"] for r in self.roster})==len(self.roster),"Accounts overlap")
+        # The native preset permits socketless bots on the same account. Full25
+        # still replaces its melee seats before validating the final test roster.
+        if self.mode=="fill25":
+            require(len({r["account"] for r in self.roster})==len(self.roster),"Accounts overlap")
         require(all(r["level"]==70 and r["online"] for r in self.roster),"Recruitment left offline/non70 members")
         require(all(r["account"] in self.runtime["accounts"] for r in self.bot_roster),"Non-public actor")
         write_json(self.base/"roster.json",self.roster)
@@ -220,6 +226,42 @@ class Attempt:
         write_json(self.base/"spawn_manifest.json",dict(spawns=spawns,alternatives=alternatives,trash=trash))
         return spawns,trash
 
+    def replace_member(self, old, class_id, profile):
+        """Use native login/invite and an account absent from the current group."""
+        self.roster=self.group()
+        require(any(r["guid"]==old["guid"] for r in self.roster),"Replacement seat is no longer in owned group")
+        accounts=self.runtime["accounts"]
+        candidates=self.db.read("tbccharacters",
+            "SELECT c.guid,c.name,c.account,c.class,c.race,c.level FROM characters c WHERE c.class=%s AND c.level=70 "
+            "AND c.race IN (2,5,6,8,10) AND c.online=0 AND c.account IN ("+",".join(["%s"]*len(accounts))+") "
+            "AND NOT EXISTS (SELECT 1 FROM group_member g WHERE g.memberGuid=c.guid) "
+            "AND NOT EXISTS (SELECT 1 FROM characters active WHERE active.account=c.account AND active.online=1) "
+            "AND NOT EXISTS (SELECT 1 FROM ai_playerbot_random_bots a WHERE a.bot=c.guid AND "
+            "((a.owner=0 AND a.event='add') OR (a.event='specQuarantine' AND a.value<>0))) ORDER BY c.guid",
+            [class_id,*accounts])
+        used={r["account"] for r in self.roster}
+        candidate=next((r for r in candidates if r["account"] not in used),None)
+        require(candidate is not None,"No unused public70 Horde account for replacement profile: "+profile)
+        self.extra_owned.update((old["guid"],candidate["guid"]))
+        self.note("replacement",old=old,new=candidate,profile=profile)
+        self.client.send("CMSG_GROUP_UNINVITE",old["name"].encode()+b"\0")
+        self.chat(".bot remove "+old["name"])
+        self.wait(lambda:not any(r["guid"]==old["guid"] for r in self.group()),"old member leaves owned group")
+        self.wait(lambda:self.db.read("tbccharacters","SELECT guid FROM characters WHERE guid=%s AND online=0",
+                                     (old["guid"],)),"replaced member logout",30)
+        self.chat(".bot add "+candidate["name"])
+        self.wait(lambda:self.db.read("tbccharacters","SELECT guid FROM characters WHERE guid=%s AND online=1",
+                                     (candidate["guid"],)),"single replacement bot login",60)
+        self.client.send("CMSG_GROUP_INVITE",candidate["name"].encode()+b"\0"+struct.pack("<I",0))
+        self.wait(lambda:any(r["guid"]==candidate["guid"] for r in self.group()),"replacement native invite")
+        self.client.send("CMSG_GROUP_CHANGE_SUB_GROUP",candidate["name"].encode()+b"\0"+bytes([old["subgroup"]]))
+        self.wait(lambda:any(r["guid"]==candidate["guid"] and r["subgroup"]==old["subgroup"] for r in self.group()),
+                  "replacement subgroup acknowledgement")
+        self.roster=self.group()
+        self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
+        require(len(self.roster)==26 and len(self.bot_roster)==25,"Replacement changed actor count")
+        return next(r for r in self.bot_roster if r["guid"]==candidate["guid"])
+
     def ranged_profiles(self):
         """Reuse the previous Gruul preparation: three melee -> fire, enhance -> elemental.
 
@@ -228,38 +270,34 @@ class Attempt:
         """
         self.set_phase("ranged_profiles")
         names={}
+        profiles={}
         for _,text in self.chats:
             match=re.search(r"招募成功：([^（]+)（([^）]+)）已入队",text)
             if match:
                 names[match[2]]=match[1]
+                profiles[match[1]]=match[2]
         changes=[]
         for profile in ("武器战","狂暴战","战斗贼"):
             require(profile in names,"Missing actual preset recruitment receipt: "+profile)
             old=next(r for r in self.bot_roster if r["name"]==names[profile])
-            accounts=self.runtime["accounts"]
-            candidates=self.db.read("tbccharacters",
-                "SELECT c.guid,c.name,c.account,c.level FROM characters c WHERE c.class=8 AND c.level=70 "
-                "AND c.race IN (2,5,6,8,10) AND c.online=0 AND c.account IN ("+",".join(["%s"]*len(accounts))+") "
-                "AND NOT EXISTS (SELECT 1 FROM group_member g WHERE g.memberGuid=c.guid) "
-                "AND NOT EXISTS (SELECT 1 FROM ai_playerbot_random_bots a WHERE a.bot=c.guid AND "
-                "((a.owner=0 AND a.event='add') OR (a.event='specQuarantine' AND a.value<>0))) ORDER BY c.guid",
-                accounts)
-            used={r["account"] for r in self.roster}
-            candidate=next((r for r in candidates if r["account"] not in used),None)
-            require(candidate is not None,"No unused public70 Horde mage for established ranged roster")
-            self.extra_owned.add(candidate["guid"])
-            self.client.send("CMSG_GROUP_UNINVITE",old["name"].encode()+b"\0")
-            self.chat(".bot remove "+old["name"])
-            self.wait(lambda:not any(r["guid"]==old["guid"] for r in self.group()),"old melee leaves owned group")
-            self.chat(".bot add "+candidate["name"])
-            self.wait(lambda:self.db.read("tbccharacters","SELECT guid FROM characters WHERE guid=%s AND online=1",
-                                         (candidate["guid"],)),"single replacement mage login",60)
-            self.client.send("CMSG_GROUP_INVITE",candidate["name"].encode()+b"\0"+struct.pack("<I",0))
-            self.wait(lambda:any(r["guid"]==candidate["guid"] for r in self.group()),"replacement native invite")
-            self.client.send("CMSG_GROUP_CHANGE_SUB_GROUP",candidate["name"].encode()+b"\0"+bytes([old["subgroup"]]))
+            candidate=self.replace_member(old,8,"火法")
+            profiles[candidate["name"]]="火法"
             changes.append(dict(old=old,new=candidate,profile="火法"))
         require("增强萨" in names,"Missing actual enhancement shaman recruitment receipt")
         changes.append(dict(new=next(r for r in self.bot_roster if r["name"]==names["增强萨"]),profile="元素萨"))
+        profiles[names["增强萨"]]="元素萨"
+        # Keep the observer and first remaining bot per account. Replace only
+        # surplus seats, preserving their actual recruited class/profile.
+        used={next(r["account"] for r in self.roster if r["guid"]==self.observer)}
+        for old in list(self.bot_roster):
+            if old["account"] not in used:
+                used.add(old["account"])
+                continue
+            require(old["name"] in profiles,"Missing actual profile receipt for duplicate account member: "+old["name"])
+            candidate=self.replace_member(old,old["class"],profiles[old["name"]])
+            used.add(candidate["account"])
+            changes=[c for c in changes if c["new"]["guid"]!=old["guid"]]
+            changes.append(dict(old=old,new=candidate,profile=profiles[old["name"]]))
         # Normal summon is needed for selection/respecialization; no scenario or SQL writes.
         for change in changes:
             actor=change["new"]
@@ -273,6 +311,8 @@ class Attempt:
         self.roster=self.group()
         self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
         require(len(self.roster)==26 and len(self.bot_roster)==25,"Ranged preparation changed actor count")
+        require(len({r["account"] for r in self.roster})==26,"Final accounts overlap after native replacements")
+        require(all(r["level"]==70 and r["online"] for r in self.roster),"Final roster left offline/non70 members")
         write_json(self.base/"roster.json",self.roster)
         write_json(self.base/"ranged_profile_receipts.json",changes)
 
