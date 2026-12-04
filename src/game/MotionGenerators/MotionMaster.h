@@ -128,6 +128,7 @@ class MotionMaster : private std::stack<MovementGenerator*>
         bool IsBotMovementLocked() const
         { return m_botMovementEnabled && BotMovementLockProvider() && BotMovementLockProvider()(m_owner); }
         bool IsNativeMovementRequest() const { return m_requestedOwner == MovementOwner::Native; }
+        MovementOwner RequestedBotMovementOwner() const { return m_requestedOwner; }
         void BeginBotMovementUpdate();
         void ResetBotMovement();
         bool CanChangeMovement();
