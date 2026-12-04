@@ -137,6 +137,12 @@ python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\
 
 本次结果 `PREPARATION_FAILED/recruit`，实际招募0bot、`pull_issued=false`、`combat_observed=false`；未进入清场、前置、就位或Boss战斗阶段，不在同轮重测。观察者GUID14792退出后只读确认online=0、无队伍；原始工具报告的暂时cleanup_pending已在后续收尾记录中解除。该次结束时现行本地服保持运行，没有修改其他bot的队伍或轮换记录。完整结果与原始证据见工作区 `_agent_tmp/gruul_agent_20261205_run1/FINAL_REPORT.md`；凭据、配置备份及原始日志不提交。其后已按站长指示将旧bot队伍清理纳入run前置，实际效果留待下一轮准备验收。
 
+2026-12-05 接入队伍清理后的第二次实际调用：本轮真实回合 `01a24237-19c1-7162-9258-5ad1dc6ee350`，仅执行一次full25 run。自动清理实际移除590条公共bot成员关系，处理186支旧队伍、解散99支，事务提交后公共bot成员关系为0；备份留在本轮目录。通过原生控制台正常停止旧PID984，以相同MD5 `9d9e0f1cceefbca7e8d0602d6b7510d5`、现行配置及8086恢复为PID1189，46秒完成初始化。没有编译、强杀或访问云端。
+
+清理后同阵营70级德鲁伊11名均不再组队，排除轮换记录后有8名数据库候选；观察者原生字段确认70级。`.添加 25p` 一次招满25名bot并收到“25p 阵容已就绪”公告，实际团队含GM共26人。随后工具按既定账号互斥标准停止：26个角色只有24个账号，账号881对应Hdgieligj（GUID2968）与Xoldu（GUID2969），账号2569对应Kalzo（GUID4204）与Knassauw（GUID4205）。`BotRecruitment.cpp → StartRecruitment()` 当前排除队长账号、已在线/组队角色和角色级占用，未排除本团其他成员所属账号；该次公开招募完成，但未通过测试规格的账号互斥验收，不能继续清场或开战。
+
+结果 `PREPARATION_FAILED/recruit`，错误 `Accounts overlap`，`pull_issued=false`、`combat_observed=false`，无pull预留文件，协议解码错误0；未进入清场、前置或Boss机制验收。工具最初收尾回执中观察者仍有延迟退出标记，后续只读按失败快照的26个真实GUID核验：全部online=0、无队伍关系，解除本轮cleanup_pending。本地服保持运行。本轮未修改招募代码、未追加重测；完整结果见 `_agent_tmp/gruul_agent_20261205_run2/FINAL_REPORT.md`，清理备份、前后回读及原始协议证据留在其 `attempt/`，不提交敏感运行材料。
+
 ## 3. 固定全轮输入与名单
 
 2026-11-21 起，所有十人测试使用同一套机器人专精。第 1 小队为熊 T、战斗贼、兽王猎、奶萨、奶骑。第 2 小队为冰法、毁灭术、元素萨、戒律牧、防骑。自动测试的每队十名角色均为机器人。手动测试由真人 GM 队长输入 `.添加 10p`，真人留在第 3 小队，两组机器人仍各五人。
