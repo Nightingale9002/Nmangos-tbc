@@ -12413,7 +12413,9 @@ ERROR:AreaId 329 defined in `skill_fishing_base_level` does not exist
 
 `DpsFsm.cpp → SelectSingleDamageTarget()/TickTankFsm()` 接专属目标，禁普通PRIO5改写；`PossibleAttackTargetsValue.cpp → AllowsTargetWithoutControl()`、`TargetCastAdmission.h → Allows()` 覆盖普通攻击、宠物和法术次级伤害/治疗。`ThreatValues.cpp → GetTankThreat()` 与 `AttackAction.cpp → ShouldControlThreat()/WaitingForTankThreat()` 使用本目标指定承伤者的真实仇恨，法坦/猎坦只对自己负责的目标豁免，承伤者失效返回0而不改取其他组真坦。`HealCollectTargets()/HealDutyFor()` 按组采集病人并识别远程承伤者；原生群疗、HoT和吸收盾按命中门约束。配置不足记录REJECT；实际取得职责才记录ACTIVE，mode=combat明确只接战中职责。
 
-角色库迁移在模块 `sql/characters/ai_playerbot_encounter_group_maulgar25.sql`，只定向替换旧四行的职业/治疗配额，保留坐标和其它人工改动；基础种子改为INSERT IGNORE。高耐/法术命中法师坦装备另存 `ai_playerbot_fixed_gear_mage_tank.sql`，class8/tab3仅为装备角色，保留法师原天赋。`BotSpecialization.cpp → FixedEquipmentTab()` 仅在原生克罗斯仍存活时，脱战使用同一完整编组选择18832的法师owner；克罗斯已死或未解析时返回原输出套，避免格鲁尔战继续穿法坦装。
+角色库迁移在模块 `sql/characters/ai_playerbot_encounter_group_maulgar25.sql`，只定向替换旧四行的职业/治疗配额，保留坐标和其它人工改动；基础种子改为INSERT IGNORE。高耐/法术命中法师坦装备另存 `ai_playerbot_fixed_gear_mage_tank.sql`，class8/tab3仅为装备角色，保留法师原天赋。`BotSpecialization.cpp → FixedEquipmentTab()` 仅在原生克罗斯仍存活时选用法坦装备；克罗斯已死或未解析时返回原输出套，避免格鲁尔战继续穿法坦装。
+
+**2026-12-04 法坦换装修正（替代原来的纯bot编组重算）：** 就位确认已锁定真人与bot共同参与的职责，换装入口却仍按旧纯bot四组名单调用 `Build()`，真人入团或阵容变化后可能得不到有效计划，导致指定法坦保持输出装。现在直接使用 `EncounterGroupRuntime.cpp → ReadyPlan()` 发布的18832承伤者；没有有效锁定职责、非指定法师、克罗斯不存活或锁定格鲁尔时均保留/恢复原输出套，法师天赋不变。实际换装仍走已有脱战装备事务和最长30秒维护检查。本地实际选择函数19项离线检查及3个负向对照通过；这只证明装备角色选择，不代表云端已上线或游戏内已完成穿装验收。证据留工作区 `_agent_tmp/workspace_cloud_20261204/equipment/`。
 
 法坦19槽装备单件装等≤115，582耐、150法术命中等级、227智；装备常驻法伤530，虚空布两件再加23，合计553通用法伤，未计附魔/增益/触发。全套无插槽；自动头附魔3002加14命中，手2937与主手附魔不加命中，故装备命中164。当前25人编组指定火法具有3/3元素精准（火球+3%）、3/5奥术集中（法术偷取+6%）；本地 `gtCombatRatings.dbc` 的70级换算与 `Player.cpp → GetRatingMultiplier()` float精度核算164恰为13%，火球合计16%。`spell_affect` 掩码证明奥术集中覆盖30449、元素精准不覆盖，不能把火系3%抵扣偷取需求。此套按当前火法模板设计，自定义或奥法天赋不自动重算装备。
 
