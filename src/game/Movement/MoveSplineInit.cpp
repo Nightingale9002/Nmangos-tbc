@@ -93,6 +93,14 @@ namespace Movement
         // A facing-only request has no displacement for a movement policy to
         // forbid. Requests with a path remain subject to the movement lock.
         bool const facingOnly = args.path.empty() && args.flags.isFacing();
+        // Direct bot splines can run under Idle without UNIT_STAT_MOVING.
+        // A cosmetic turn must not replace their route (or a forced trajectory).
+        if (facingOnly && unit.IsPlayer() && IsServerDrivenMover(unit)
+            && !unit.movespline->Finalized())
+        {
+            trace("active-movement-facing");
+            return 0;
+        }
         if (!facingOnly && !unit.GetMotionMaster()->IsNativeMovementRequest()
             && unit.GetMotionMaster()->IsBotMovementLocked())
         {
