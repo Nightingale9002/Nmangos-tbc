@@ -1,0 +1,517 @@
+"""One agent-owned attempt through existing server command paths."""
+import collections
+import json
+import math
+from pathlib import Path
+import re
+import struct
+import time
+
+from .runtime import Database, GateError, require
+from .state import State, entry
+from .transport import ACCOUNT, NAME, Client
+
+
+def write_json(path, value):
+    Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+
+
+def member_problems(row, native, resources=False):
+    problems = []
+    if not row["online"]:
+        problems.append("database_offline")
+    if row["level"] != 70:
+        problems.append("database_level=" + str(row["level"]))
+    if not native["visible"]:
+        problems.append("not_visible")
+    if native["level"] != 70:
+        problems.append("native_level=" + str(native["level"]))
+    if native["dead"] or native["maxhp"] <= 0:
+        problems.append("dead_or_unknown_health")
+    if native["combat"]:
+        problems.append("in_combat")
+    if resources and (native["hp"] != native["maxhp"] or native["mana"] != native["maxmana"]):
+        problems.append("resources_not_full")
+    return problems
+
+
+def classify_fill(text):
+    if any(part in text for part in ("没有空闲", "补位暂停", "招募已停止", "无法全部安排",
+                                     "账号池为空", "等级过低", "专精人数超额", "核心拒绝", "招募失败")):
+        return "rejected"
+    if "正在" in text or "等待" in text or "3秒后自动" in text:
+        return "pending"
+    if "已补齐25人" in text or "25p 阵容已就绪" in text:
+        return "complete"
+    return "other"
+
+
+class Attempt:
+    def __init__(self, cfg, runtime, directory, mode, prerequisite_clear=False):
+        self.cfg, self.runtime, self.base, self.mode = cfg, runtime, Path(directory), mode
+        self.db, self.state, self.client = Database(cfg), State(), None
+        self.phase, self.chats, self.events = "created", [], []
+        self.roster, self.bot_roster = [], []
+        self.extra_owned = set()
+        self.prerequisite_clear = prerequisite_clear
+        self.last_ping, self.sequence, self.last_progress = 0, 0, 0
+        self.boss, self.observer = None, None
+        self.result = dict(mode=mode, started=time.time(), pull_issued=False,
+                           combat_observed=False, phase=self.phase, result="RUNNING")
+        write_json(self.base/"runtime.json",runtime)
+
+    def note(self, kind, **values):
+        row = dict(time=time.time(), phase=self.phase, kind=kind)
+        row.update(values)
+        with (self.base/"agent_events.jsonl").open("a",encoding="utf-8") as out:
+            out.write(json.dumps(row,ensure_ascii=False,default=str)+"\n")
+        if kind in ("phase", "progress", "result"):
+            print(json.dumps(row,ensure_ascii=True,default=str),flush=True)
+
+    def set_phase(self, name):
+        self.phase = self.result["phase"] = name
+        write_json(self.base/"status.json",self.result)
+        self.note("phase")
+
+    def packet(self, name, payload):
+        self.state.feed(name,payload)
+        if name == "SMSG_MESSAGECHAT":
+            fragments = re.findall(rb"[^\x00-\x1f]{5,}",payload)
+            for fragment in fragments:
+                self.chats.append((time.time(),fragment.decode("utf-8",errors="replace")))
+        if name == "MSG_RAID_READY_CHECK":
+            # Ordinary human session acknowledges its own ready state.
+            self.ready_requested = True
+
+    def pump(self, seconds=.2):
+        until = time.monotonic()+seconds
+        while time.monotonic() < until:
+            self.client.pump(min(.1,max(.001,until-time.monotonic())))
+            if getattr(self,"ready_requested",False):
+                self.ready_requested=False
+                self.client.send("MSG_RAID_READY_CHECK",b"\x01")
+            if time.monotonic()-self.last_ping >= 20:
+                self.sequence += 1
+                self.client.send("CMSG_PING",struct.pack("<II",self.sequence,20))
+                self.last_ping=time.monotonic()
+        require(not self.state.errors, "Packet decode errors: " + str(dict(self.state.errors)))
+
+    def wait(self, predicate, label, seconds=30):
+        until = time.monotonic()+seconds
+        while time.monotonic() < until:
+            self.pump()
+            value=predicate()
+            if value:
+                return value
+            if time.monotonic()-self.last_progress >= 10:
+                self.note("progress",waiting=label)
+                self.last_progress=time.monotonic()
+        raise GateError("Timeout: " + label)
+
+    def chat(self, text):
+        self.note("command",text=text)
+        self.client.action({"chat":text})
+
+    def teleport(self, x,y,z,map_id=565):
+        require(not (self.base/"pull_once.json").exists(), "No teleport after pull reservation")
+        self.chat(".go xyz %.3f %.3f %.3f %d" % (x,y,z,map_id))
+        def arrived():
+            p=self.client.position
+            return p and p[0]==map_id and math.dist(p[1:4],(x,y,z))<2
+        self.wait(arrived,"observer teleport acknowledgement")
+        self.pump(1)
+
+    def group(self):
+        return self.db.read("tbccharacters",
+            "SELECT c.guid,c.name,c.account,c.class,c.race,c.level,c.online,c.map,g.groupId,g.subgroup "
+            "FROM group_member g JOIN characters c ON c.guid=g.memberGuid "
+            "WHERE g.groupId=(SELECT groupId FROM group_member WHERE memberGuid=%s) ORDER BY c.guid",
+            (self.observer,))
+
+    def instance(self):
+        rows=self.db.read("tbccharacters",
+            "SELECT i.* FROM instance i JOIN group_instance gi ON gi.instance=i.id "
+            "JOIN `groups` g ON g.leaderGuid=gi.leaderGuid JOIN group_member m ON m.groupId=g.groupId "
+            "WHERE m.memberGuid=%s AND i.map=565",(self.observer,))
+        require(len(rows)==1,"Current group must bind exactly one native map565 instance")
+        return rows[0]
+
+    def login(self):
+        self.set_phase("login")
+        # Retain object even on constructor failure so every initialized resource closes.
+        self.client=Client.__new__(Client)
+        self.client.__init__(self.base,self.runtime["host"],self.db,self.packet)
+        self.observer=self.client.guid
+        require(not self.group(),"Dedicated observer has a stale/existing group; inspect before a new attempt")
+        self.wait(lambda:self.state.row(self.observer)["level"],"native observer fields")
+        level=self.state.row(self.observer)["level"]
+        self.client.action({"select":self.observer})
+        if level != 70:
+            self.chat(".levelup " + str(70-level))
+        self.wait(lambda:self.state.row(self.observer)["level"]==70,"observer actual level70")
+        self.chat(".gm on")
+        self.teleport(-1863.7,5430,-9.7,530)
+        write_json(self.base/"observer.json",dict(guid=self.observer,name=NAME,account=ACCOUNT,
+                   native=self.state.row(self.observer)))
+
+    def pool_diagnostic(self):
+        ids=self.runtime["accounts"]
+        sql=("SELECT c.guid,c.race,c.level,c.online,c.account,"
+             "EXISTS(SELECT 1 FROM group_member g WHERE g.memberGuid=c.guid) AS grouped,"
+             "EXISTS(SELECT 1 FROM ai_playerbot_random_bots a WHERE a.bot=c.guid AND a.owner=0 AND a.event='add') AS rotation "
+             "FROM characters c WHERE c.class=11 AND c.account IN ("+",".join(["%s"]*len(ids))+")")
+        rows=self.db.read("tbccharacters",sql,ids)
+        stages=dict(all_druids=len(rows))
+        for label, condition in (("level70",lambda r:r["level"]==70),
+                                 ("horde",lambda r:r["race"]==6),
+                                 ("offline",lambda r:not r["online"]),
+                                 ("ungrouped",lambda r:not r["grouped"]),
+                                 ("not_rotation",lambda r:not r["rotation"])):
+            rows=[r for r in rows if condition(r)]
+            stages[label]=len(rows)
+        write_json(self.base/"pool_diagnostic.json",dict(stages=stages,remaining=rows,
+                   limitation="Database filters only; runtime reservation/quarantine still decided by server"))
+
+    def recruit(self):
+        self.set_phase("recruit")
+        self.pool_diagnostic()
+        command=".补位25" if self.mode=="fill25" else ".添加 25p"
+        expected=25 if self.mode=="fill25" else 26
+        began=time.time()
+        self.chat(command)
+        def complete():
+            fresh=[text for at,text in self.chats if at>=began]
+            rejection=next((text for text in fresh if classify_fill(text)=="rejected"),None)
+            if rejection:
+                self.pool_diagnostic()
+                write_json(self.base/"recruit_failure_members.json",self.group())
+                raise GateError(rejection)
+            rows=self.group()
+            require(len(rows)<=expected,"Recruitment exceeded configured actual group size")
+            return rows if len(rows)==expected and any(classify_fill(t)=="complete" for t in fresh) else None
+        self.roster=self.wait(complete,"actual members + fresh recruitment completion receipt",240)
+        self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
+        require(len({r["account"] for r in self.roster})==len(self.roster),"Accounts overlap")
+        require(all(r["level"]==70 and r["online"] for r in self.roster),"Recruitment left offline/non70 members")
+        require(all(r["account"] in self.runtime["accounts"] for r in self.bot_roster),"Non-public actor")
+        write_json(self.base/"roster.json",self.roster)
+        self.note("progress",actual_group=len(self.roster),bots=len(self.bot_roster),observer=1)
+
+    def manifest(self):
+        spawns=self.db.read("tbcmangos","SELECT c.guid,c.id,c.position_x,c.position_y,c.position_z,"
+            "c.spawntimesecsmin,c.spawntimesecsmax FROM creature c LEFT JOIN creature_template t ON t.Entry=c.id "
+            "WHERE c.map=565 ORDER BY c.guid")
+        alternatives=self.db.read("tbcmangos","SELECT s.Guid,e.Entry FROM spawn_group_spawn s "
+            "JOIN creature c ON c.guid=s.Guid JOIN spawn_group_entry e ON e.Id=s.Id WHERE c.map=565")
+        groups=collections.defaultdict(set)
+        for row in alternatives:
+            groups[row["Guid"]].add(row["Entry"])
+        bosses={18831,18832,18834,18835,18836,19044}
+        trash=[]
+        for row in spawns:
+            if row["id"] in bosses:
+                continue
+            possible=groups[row["guid"]] if row["id"]==0 else {row["id"]}
+            require(possible and possible<={19389,21350},"Unknown spawn; preserve and stop: "+str(row["guid"]))
+            require(row["spawntimesecsmin"]>=3600,"Trash respawn too short for this attempt")
+            row["possible_entries"]=sorted(possible)
+            trash.append(row)
+        require(len(trash)==12 and sum(r["id"]==0 for r in trash)==9,"Native trash manifest changed")
+        write_json(self.base/"spawn_manifest.json",dict(spawns=spawns,alternatives=alternatives,trash=trash))
+        return spawns,trash
+
+    def ranged_profiles(self):
+        """Reuse the previous Gruul preparation: three melee -> fire, enhance -> elemental.
+
+        The existing25p preset has seven inner-circle actors, exceeding Gruul's
+        five slots. Keep the established3T/7H/15ranged test specification.
+        """
+        self.set_phase("ranged_profiles")
+        names={}
+        for _,text in self.chats:
+            match=re.search(r"招募成功：([^（]+)（([^）]+)）已入队",text)
+            if match:
+                names[match[2]]=match[1]
+        changes=[]
+        for profile in ("武器战","狂暴战","战斗贼"):
+            require(profile in names,"Missing actual preset recruitment receipt: "+profile)
+            old=next(r for r in self.bot_roster if r["name"]==names[profile])
+            accounts=self.runtime["accounts"]
+            candidates=self.db.read("tbccharacters",
+                "SELECT c.guid,c.name,c.account,c.level FROM characters c WHERE c.class=8 AND c.level=70 "
+                "AND c.race IN (2,5,6,8,10) AND c.online=0 AND c.account IN ("+",".join(["%s"]*len(accounts))+") "
+                "AND NOT EXISTS (SELECT 1 FROM group_member g WHERE g.memberGuid=c.guid) "
+                "AND NOT EXISTS (SELECT 1 FROM ai_playerbot_random_bots a WHERE a.bot=c.guid AND "
+                "((a.owner=0 AND a.event='add') OR (a.event='specQuarantine' AND a.value<>0))) ORDER BY c.guid",
+                accounts)
+            used={r["account"] for r in self.roster}
+            candidate=next((r for r in candidates if r["account"] not in used),None)
+            require(candidate is not None,"No unused public70 Horde mage for established ranged roster")
+            self.extra_owned.add(candidate["guid"])
+            self.client.send("CMSG_GROUP_UNINVITE",old["name"].encode()+b"\0")
+            self.chat(".bot remove "+old["name"])
+            self.wait(lambda:not any(r["guid"]==old["guid"] for r in self.group()),"old melee leaves owned group")
+            self.chat(".bot add "+candidate["name"])
+            self.wait(lambda:self.db.read("tbccharacters","SELECT guid FROM characters WHERE guid=%s AND online=1",
+                                         (candidate["guid"],)),"single replacement mage login",60)
+            self.client.send("CMSG_GROUP_INVITE",candidate["name"].encode()+b"\0"+struct.pack("<I",0))
+            self.wait(lambda:any(r["guid"]==candidate["guid"] for r in self.group()),"replacement native invite")
+            self.client.send("CMSG_GROUP_CHANGE_SUB_GROUP",candidate["name"].encode()+b"\0"+bytes([old["subgroup"]]))
+            changes.append(dict(old=old,new=candidate,profile="火法"))
+        require("增强萨" in names,"Missing actual enhancement shaman recruitment receipt")
+        changes.append(dict(new=next(r for r in self.bot_roster if r["name"]==names["增强萨"]),profile="元素萨"))
+        # Normal summon is needed for selection/respecialization; no scenario or SQL writes.
+        for change in changes:
+            actor=change["new"]
+            self.chat(".summon "+actor["name"])
+            self.wait(lambda:self.state.row(actor["guid"])["visible"],"replacement visible",30)
+            self.client.action({"select":actor["guid"]})
+            requested=time.time()
+            self.chat(".切天赋 "+change["profile"])
+            self.wait(lambda:any(at>=requested and actor["name"]+"已完整切换为"+change["profile"] in text
+                                 for at,text in self.chats),"native complete profile receipt: "+actor["name"],60)
+        self.roster=self.group()
+        self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
+        require(len(self.roster)==26 and len(self.bot_roster)==25,"Ranged preparation changed actor count")
+        write_json(self.base/"roster.json",self.roster)
+        write_json(self.base/"ranged_profile_receipts.json",changes)
+
+    def clear(self):
+        self.set_phase("clearance")
+        spawns,trash=self.manifest()
+        self.chat(".bot cmd * stay")
+        self.pump(2)
+        # Recruited actors stay at their native login locations during GM clearance.
+        require(all(self.state.row(r["guid"])["combat"] is False for r in self.roster),"Member already fighting")
+        self.teleport(95,192,-10)
+        self.current_instance=self.instance()["id"]
+        cleared={}
+        for spawn in trash:
+            self.teleport(*(float(spawn[k]) for k in ("position_x","position_y","position_z")))
+            for guid in list(self.state.visible):
+                if entry(guid) not in {19389,21350}:
+                    continue
+                row=self.state.row(guid)
+                require(row["maxhp"]>0,"Unknown trash health")
+                if row["hp"]>0:
+                    self.client.action({"select":guid})
+                    self.chat(".die")
+                    self.wait(lambda:self.state.row(guid)["hp"]==0,"native trash death",8)
+                cleared[guid]=dict(guid=guid,entry=entry(guid),hp=0)
+        require(len(cleared)==12,"Did not observe all12 native trash corpses")
+        self.clear_spawn_guids=[r["guid"] for r in trash]
+        self.verify_respawns()
+        write_json(self.base/"clearance.json",dict(instance=self.current_instance,cleared=list(cleared.values()),
+                   db_spawn_guids=self.clear_spawn_guids,id0_count=9,time=time.time()))
+        self.set_phase("native_prerequisite")
+        progress=self.instance()
+        if (progress.get("data") or "").split()[:1] != ["3"]:
+            require(self.prerequisite_clear,"Maulgar not DONE; use an existing completed native instance or explicitly select --gm-clear-prerequisite")
+            receipt=[]
+            for target in (18832,18834,18835,18836,18831):
+                spawn=next(s for s in spawns if s["id"]==target)
+                self.teleport(*(float(spawn[k]) for k in ("position_x","position_y","position_z")))
+                actors=self.wait(lambda:self.state.actors(target),"native prerequisite actor")
+                require(len(actors)==1,"Ambiguous prerequisite actor")
+                guid=actors[0]
+                self.client.action({"select":guid})
+                if self.state.row(guid)["hp"]>0:
+                    self.chat(".die")
+                    self.wait(lambda:self.state.row(guid)["hp"]==0,"native prerequisite death",8)
+                receipt.append(dict(entry=target,guid=guid))
+            write_json(self.base/"prerequisite_clear.json",dict(method="Native GM kills, not a Maulgar strategy test",
+                       kills=receipt,progress_sql_written=False))
+        self.wait(lambda:(self.instance().get("data") or "").split()==["3","0"],"native Maulgar DONE / Gruul not started")
+        # Cleared native patrol point previously used by this exact local fixture.
+        point=next(s for s in trash if abs(float(s["position_x"])-178.031)<.01
+                   and abs(float(s["position_y"])-373.566)<.01)
+        self.teleport(*(float(point[k]) for k in ("position_x","position_y","position_z")))
+        self.boss=self.wait(lambda:self.state.actors(19044),"Gruul visible")[0]
+        self.require_boss_idle()
+        # Verify both native gates in the same session, not just saved encounter text.
+        for gate in (183817,184662):
+            values=[obj for guid,obj in self.state.objects.items() if entry(guid)==gate and obj.get("type")==5]
+            require(len(values)==1 and values[0]["fields"].get(14,0)==0,"Native gate not observed open: "+str(gate))
+
+    def verify_respawns(self):
+        rows=self.db.read("tbccharacters","SELECT guid,respawntime FROM creature_respawn WHERE instance=%s "
+            "AND guid IN ("+",".join(["%s"]*len(self.clear_spawn_guids))+")",
+            [self.current_instance,*self.clear_spawn_guids])
+        require({r["guid"] for r in rows}==set(self.clear_spawn_guids)
+                and all(r["respawntime"]>time.time()+660 for r in rows),"Trash respawn ledger incomplete/too soon")
+
+    def require_boss_idle(self):
+        row=self.state.row(self.boss)
+        require(row["visible"] and row["hp"]==row["maxhp"] and row["maxhp"]>0
+                and not row["combat"] and not row["dead"],"Gruul is not full, visible and idle")
+        require(not any(src==self.boss or dst==self.boss for _,src,dst,_,amount in self.state.damage if amount>0),
+                "Preparation already engaged Gruul; attempt consumed, no pull allowed")
+
+    def stage(self):
+        self.set_phase("stage")
+        for row in self.bot_roster:
+            self.chat(".summon " + row["name"])
+            self.pump(.15)
+        self.wait(lambda:all(self.state.row(r["guid"])["visible"] for r in self.roster),"all26 actual members visible",90)
+        self.chat(".bot cmd * follow")
+        self.chat(".bot prepare *")
+        self.resources()
+        write_json(self.base/"stage.json",dict(instance=self.current_instance,members=self.roster,
+                   states=[self.state.row(r["guid"]) for r in self.roster]))
+
+    def resources(self):
+        def good():
+            pending={r["name"]:member_problems(r,self.state.row(r["guid"]),True) for r in self.roster}
+            pending={name:errors for name,errors in pending.items() if errors}
+            self.pending=pending
+            return not pending
+        try:
+            self.wait(good,"full resources/alive/out-of-combat/current visibility",180)
+        except GateError:
+            write_json(self.base/"pending_members.json",self.pending)
+            raise
+        self.require_boss_idle()
+
+    def ready(self):
+        self.set_phase("ready_check")
+        self.verify_respawns()
+        self.require_boss_idle()
+        self.state.ready.clear()
+        began=time.time()
+        self.client.action({"select":self.boss})
+        self.client.send("MSG_RAID_READY_CHECK")
+        def locked():
+            fresh=[text for at,text in self.chats if at>=began]
+            error=next((t for t in fresh if "职责未锁定" in t or "换装未完成" in t),None)
+            require(error is None,error or "")
+            return any("职责已锁定" in t and "共25人" in t for t in fresh)
+        self.wait(locked,"fresh25-combatant ready duties",90)
+        actors={r["guid"] for r in self.bot_roster}
+        self.wait(lambda:all(self.state.ready.get(g,(False,0))[0]
+                            and self.state.ready[g][1]>=began for g in actors),"all25bot ready responses",90)
+        lines=[t for at,t in self.chats if at>=began]
+        tanks=[r for r in self.bot_roster if any(r["name"]+"（bot）：主坦" in t for t in lines)]
+        require(len(tanks)==1,"Cannot identify one actual bot main tank from this ready announcement")
+        self.tank=tanks[0]
+        self.resources()
+        self.verify_respawns()
+        require(self.instance()["id"]==self.current_instance,"Instance changed during preparation")
+        write_json(self.base/"ready.json",dict(time=time.time(),tank=self.tank,instance=self.current_instance,
+                   bot_ready=sorted(actors),fresh_announcements=lines))
+
+    def fight(self):
+        self.set_phase("pull_once")
+        self.require_boss_idle()
+        frozen={r["guid"] for r in self.roster}
+        require({r["guid"] for r in self.group()}==frozen,"Roster changed before pull")
+        with (self.base/"pull_once.json").open("x",encoding="utf-8") as guard:
+            json.dump(dict(time=time.time(),tank=self.tank,boss=self.boss,allowed=1),guard)
+        self.result["pull_issued"]=True
+        write_json(self.base/"status.json",self.result)
+        self.client.action({"select":self.boss})
+        requested=time.time()
+        self.chat(".bot cmd " + self.tank["name"] + " pull")
+        first,last_sample,reset=None,0,None
+        while True:
+            self.pump(1)
+            now=time.time()
+            boss=self.state.row(self.boss)
+            actors=[self.state.row(r["guid"]) for r in self.bot_roster]
+            require(boss["visible"],"Boss lost from current visibility; result unknown")
+            require(all(r["visible"] for r in actors),"A combatant left current visibility; result unknown")
+            if boss["combat"] or any((src==self.boss or dst==self.boss) and amount>0
+                                      for at,src,dst,spell,amount in self.state.damage if at>=requested):
+                first=first or now
+                self.result["combat_observed"]=True
+            if now-last_sample>=5:
+                with (self.base/"fight_samples.jsonl").open("a",encoding="utf-8") as out:
+                    out.write(json.dumps(dict(time=now,boss=boss,members=actors))+"\n")
+                require({r["guid"] for r in self.group()}==frozen,"Roster changed during combat")
+                last_sample=now
+                self.note("progress",boss_hp=boss["hp"],alive=sum(not r["dead"] for r in actors),combat=bool(first))
+            if first and boss["hp"]==0 and boss["maxhp"]>0:
+                return "KILL"
+            if first and all(r["dead"] for r in actors):
+                return "WIPE"
+            if first and not boss["combat"] and not any(r["combat"] for r in actors) and boss["hp"]==boss["maxhp"]:
+                reset=reset or now
+                if now-reset>=5:
+                    return "RESET"
+            else:
+                reset=None
+            if not first and now-requested>=90:
+                return "NOT_STARTED"
+            if first and now-first>=480:
+                return "TIMEOUT"
+
+    def cleanup(self):
+        if self.client and getattr(self.client,"sock",None) and self.observer:
+            try:
+                self.chat(".添加 取消")
+                self.pump(1)
+                # Never force-reset an ongoing fight or edit database online/group rows.
+                if not any(self.state.row(r["guid"])["combat"] for r in self.roster):
+                    self.chat(".bot remove *")
+                    self.pump(2)
+                    rows=self.group()
+                    for row in rows:
+                        if row["guid"]!=self.observer:
+                            self.client.send("CMSG_GROUP_UNINVITE",row["name"].encode()+b"\0")
+                            self.pump(.1)
+                    self.client.send("CMSG_GROUP_DISBAND")
+                    self.pump(1)
+                else:
+                    self.result["cleanup_pending"]="Actors still in combat; no forced reset/disband"
+            except Exception as error:
+                self.result["cleanup_pending"]=type(error).__name__+": "+str(error)
+        if self.client:
+            self.client.close()
+
+    def execute(self, prepare_only=False):
+        try:
+            self.login()
+            self.recruit()
+            if self.mode=="fill25":
+                self.result["result"]="PREPARED_FILL25"
+                self.result["limitation"]="24bots+human; GM observer excluded by Gruul duties. Full25 uses existing .添加25p."
+            else:
+                self.ranged_profiles()
+                self.clear()
+                self.stage()
+                self.ready()
+                self.result["result"]="PREPARED_FULL25" if prepare_only else self.fight()
+        except (Exception, KeyboardInterrupt) as error:
+            self.result["result"]="INTERRUPTED" if self.result["pull_issued"] else "PREPARATION_FAILED"
+            self.result["error"]=type(error).__name__+": "+str(error)
+            self.result["failed_phase"]=self.phase
+            write_json(self.base/"failure_snapshot.json",dict(decode_errors=dict(self.state.errors),
+                       members=[dict(**r,native=self.state.row(r["guid"])) for r in self.roster]))
+        finally:
+            self.cleanup()
+            if self.observer:
+                try:
+                    owned={self.observer,*self.extra_owned,*[r["guid"] for r in self.roster]}
+                    deadline=time.monotonic()+10
+                    while True:
+                        remaining=self.db.read("tbccharacters","SELECT c.guid,c.name,c.online,g.groupId "
+                            "FROM characters c LEFT JOIN group_member g ON g.memberGuid=c.guid WHERE c.guid IN ("+
+                            ",".join(["%s"]*len(owned))+")",list(owned))
+                        if not any(r["online"] or r.get("groupId") for r in remaining) or time.monotonic()>=deadline:
+                            break
+                        time.sleep(.25)
+                    write_json(self.base/"cleanup_receipt.json",remaining)
+                    if any(r["online"] or r.get("groupId") for r in remaining):
+                        self.result["cleanup_pending"]=self.result.get("cleanup_pending","Logout/group cleanup not yet acknowledged; inspect owned rows")
+                except Exception as error:
+                    self.result["cleanup_pending"]=type(error).__name__+": "+str(error)
+            self.result["ended"]=time.time()
+            self.result["phase"]=self.phase
+            write_json(self.base/"result.json",self.result)
+            write_json(self.base/"status.json",self.result)
+            self.note("result",**self.result)
+            summary=["# Agent raid test report", "", "```json",json.dumps(self.result,ensure_ascii=False,indent=2),
+                     "```", "", "Evidence: runtime.json, observer.json, roster.json, agent_events.jsonl, events.jsonl, packets.jsonl.",
+                     "Full25 additionally: spawn_manifest.json, clearance.json, ready.json, fight_samples.jsonl.",
+                     "A prepared result or kill is not proof of the specific AI mechanism under test."]
+            (self.base/"REPORT.md").write_text("\n".join(summary),encoding="utf-8")
+        return self.result

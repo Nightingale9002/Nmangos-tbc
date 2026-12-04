@@ -1,0 +1,269 @@
+"""Offline gate/decoder/one-pull tests. No WSL, database or game connection."""
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+TOOLS=Path(__file__).resolve().parents[1]/"agent_tools"
+sys.path.insert(0,str(TOOLS))
+from kabu_raidlib import runtime
+from kabu_raidlib.runner import Attempt, classify_fill, member_problems
+from kabu_raidlib.runtime import GateError, load_config
+from kabu_raidlib.state import State, entry
+from kabu_raidlib.transport import Client
+
+spec=importlib.util.spec_from_file_location("kabu_raid_cli",TOOLS/"kabu_raid.py")
+cli=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+
+
+def packed(guid):
+    mask=0
+    body=bytearray()
+    for i in range(8):
+        byte=(guid>>(8*i))&255
+        if byte:
+            mask|=1<<i
+            body.append(byte)
+    return bytes([mask])+body
+
+
+def update(guid,fields,create=False):
+    n=max(fields)//32+1 if fields else 1
+    mask=bytearray(n*4)
+    for i in fields:
+        mask[i//8]|=1<<(i%8)
+    values=b"".join(struct.pack("<I",fields[i]) for i in sorted(fields))
+    header=bytes([2 if create else 0])+packed(guid)
+    if create:
+        header+=b"\x03\x40"+struct.pack("<ffff",0,0,0,0)
+    return struct.pack("<IB",1,0)+header+bytes([n])+mask+values
+
+
+def test_create_resets_omitted_zero_health():
+    s=State()
+    s.feed("SMSG_UPDATE_OBJECT",update(12,{22:100,28:100,34:70},True),1)
+    assert s.row(12)["hp"]==100
+    s.feed("SMSG_UPDATE_OBJECT",update(12,{28:100,34:70},True),2)
+    assert not s.errors
+    assert s.row(12)["hp"]==0
+    assert s.row(12)["dead"]
+
+
+def test_out_of_range_and_teleport_clear_visibility():
+    s=State()
+    s.feed("SMSG_UPDATE_OBJECT",update(12,{22:100,28:100},True))
+    packet=struct.pack("<IBBI",1,0,4,1)+packed(12)
+    s.feed("SMSG_UPDATE_OBJECT",packet)
+    assert not s.row(12)["visible"]
+    s.visible.add(12)
+    s.feed("SMSG_NEW_WORLD",struct.pack("<Iffff",565,1,2,3,0))
+    assert not s.visible
+    assert 12 in s.objects
+
+
+def test_decode_failure_is_explicit():
+    s=State()
+    s.feed("SMSG_UPDATE_OBJECT",b"\x01")
+    assert s.errors
+
+
+def test_ready_ack_has_identity_and_timestamp():
+    s=State()
+    s.feed("MSG_RAID_READY_CHECK_CONFIRM",struct.pack("<QB",123,1),50)
+    assert s.ready[123]==(True,50)
+
+
+def test_entry_decode_matches_native_guid():
+    assert entry(0xF130004A64000001)==19044
+
+
+@pytest.mark.parametrize("text,expected",[
+    ("补位25（当前6人），缺熊德：没有空闲、同阵营、同等级的该职业离线机器人。","rejected"),
+    ("补位暂停：现有团员须全部在线、存活、脱战且未传送；保留现有成员。","rejected"),
+    ("25p 阵容已就绪。前5个小队各有5个机器人。","complete"),
+    ("已补齐25人，分队及常规职责已在团队频道公布。","complete"),
+    ("已有招募等待中，请使用 .添加 状态","pending"),
+])
+def test_fill_receipt_classification(text,expected):
+    assert classify_fill(text)==expected
+
+
+def test_member_check_requires_native_level_not_roster_level():
+    row=dict(online=1,level=70)
+    native=dict(visible=True,level=1,dead=False,maxhp=100,hp=100,mana=100,maxmana=100,combat=False)
+    assert "native_level=1" in member_problems(row,native)
+    native["level"]=70
+    assert not member_problems(row,native,True)
+
+
+@pytest.mark.parametrize("host,port",[("203.0.113.10",3306),("127.0.0.1",3307),("localhost",16306)])
+def test_config_rejects_nonlocal_development_database(tmp_path,host,port):
+    p=tmp_path/"config.json"
+    p.write_text(json.dumps(dict(mysql=dict(host=host,port=port))),encoding="utf-8")
+    with pytest.raises(GateError):
+        load_config(p)
+
+
+def test_turn_guard_blocks_same_turn_across_output_directories(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli,"WORKSPACE",tmp_path)
+    first=cli.reserve("chat_turn_1")
+    assert (first/"attempt.json").exists()
+    with pytest.raises(GateError,match="already reserved"):
+        cli.reserve("chat_turn_1",tmp_path/"_agent_tmp"/"another")
+
+
+def test_output_must_stay_in_agent_tmp(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli,"WORKSPACE",tmp_path)
+    with pytest.raises(GateError,match="fresh child"):
+        cli.reserve("chat_turn",tmp_path/"other")
+
+
+class FakeDB:
+    def __init__(self,rows):
+        self.rows=rows
+    def read(self,*args):
+        return self.rows
+
+
+def attempt(tmp_path,mode="full25"):
+    a=Attempt(dict(mysql={}),dict(accounts=list(range(1,40))),tmp_path,mode)
+    a.observer=1
+    a.roster=[dict(guid=i,name="Actor"+str(i),account=i,level=70,online=1,map=565,subgroup=(i-2)//5)
+              for i in range(1,27)]
+    a.bot_roster=a.roster[1:]
+    a.db=FakeDB(a.roster)
+    a.client=SimpleNamespace(action=lambda _:None,send=lambda *args:None,close=lambda:None)
+    a.boss=0xF130004A64000001
+    a.tank=a.bot_roster[0]
+    for row in a.roster:
+        a.state.feed("SMSG_UPDATE_OBJECT",update(row["guid"],{22:100,28:100,34:70},True))
+    a.state.feed("SMSG_UPDATE_OBJECT",update(a.boss,{22:10000,28:10000,34:73},True))
+    a.pump=lambda *_:None
+    return a
+
+
+def test_recruit_accepts25_including_human(tmp_path):
+    a=attempt(tmp_path,"fill25")
+    rows=a.roster[:25]
+    a.db=FakeDB(rows)
+    a.pool_diagnostic=lambda:None
+    a.wait=lambda fn,*args:fn()
+    def chat(text):
+        a.chats.append((1e20,"已补齐25人，分队及常规职责已在团队频道公布。"))
+    a.chat=chat
+    a.recruit()
+    assert len(a.roster)==25 and len(a.bot_roster)==24
+
+
+def test_recruit_full_requires26_total_and25bots(tmp_path):
+    a=attempt(tmp_path)
+    a.pool_diagnostic=lambda:None
+    a.wait=lambda fn,*args:fn()
+    a.chat=lambda text:a.chats.append((1e20,"25p 阵容已就绪。"))
+    a.recruit()
+    assert len(a.roster)==26 and len(a.bot_roster)==25
+
+
+def test_prepare_aggro_consumes_attempt_before_pull(tmp_path):
+    a=attempt(tmp_path)
+    a.state.damage.append((1,2,a.boss,1,10))
+    with pytest.raises(GateError,match="Preparation already engaged"):
+        a.require_boss_idle()
+
+
+def test_send_failure_reserves_pull_before_command(tmp_path):
+    a=attempt(tmp_path)
+    a.chat=lambda _:(_ for _ in ()).throw(OSError("simulated socket failure"))
+    with pytest.raises(OSError):
+        a.fight()
+    assert (tmp_path/"pull_once.json").exists()
+    assert a.result["pull_issued"]
+    with pytest.raises(FileExistsError):
+        a.fight()
+
+
+def test_no_combat_not_started_instead_of_success(tmp_path,monkeypatch):
+    a=attempt(tmp_path)
+    clock=[1000]
+    monkeypatch.setattr("kabu_raidlib.runner.time.time",lambda:clock[0])
+    def pump(*args):
+        clock[0]+=31
+    a.pump=pump
+    a.chat=lambda _:None
+    assert a.fight()=="NOT_STARTED"
+    assert not a.result["combat_observed"]
+
+
+def test_dead_boss_after_combat_is_kill(tmp_path):
+    a=attempt(tmp_path)
+    a.chat=lambda _:None
+    def pump(*args):
+        a.state.objects[a.boss]["fields"].update({22:0,46:0x80000})
+    a.pump=pump
+    assert a.fight()=="KILL"
+
+
+def test_target_loss_is_explicit_failure(tmp_path):
+    a=attempt(tmp_path)
+    a.chat=lambda _:None
+    a.pump=lambda *_:a.state.visible.discard(a.boss)
+    with pytest.raises(GateError,match="Boss lost"):
+        a.fight()
+
+
+def test_constructor_failure_cleanup_closes_initialized_resources():
+    closed=[]
+    c=Client.__new__(Client)
+    c.db=SimpleNamespace(close=lambda:closed.append("db"))
+    c.close()
+    c.close()
+    assert closed==["db"]
+
+
+def test_preflight_failure_writes_report_and_reserves_turn(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli,"WORKSPACE",tmp_path)
+    cfg=tmp_path/"cfg.json"
+    cfg.write_text(json.dumps(dict(mysql=dict(host="127.0.0.1",port=3306))),encoding="utf-8")
+    monkeypatch.setattr(cli,"preflight",lambda *args:(_ for _ in ()).throw(GateError("server offline")))
+    output=tmp_path/"_agent_tmp"/"failed"
+    assert cli.main(["run","--config",str(cfg),"--turn-id","one","--output",str(output)])==2
+    result=json.loads((output/"result.json").read_text())
+    assert result["phase"]=="preflight" and not result["pull_issued"]
+    assert (output/"REPORT.md").exists()
+
+
+def test_partial_login_failure_always_yields_preparation_report(tmp_path):
+    a=attempt(tmp_path)
+    a.observer=None
+    a.login=lambda:(_ for _ in ()).throw(GateError("auth rejected"))
+    result=a.execute()
+    assert result["result"]=="PREPARATION_FAILED"
+    assert not result["pull_issued"]
+    assert (tmp_path/"REPORT.md").exists()
+
+
+def test_keyboard_interrupt_closes_session_and_writes_report(tmp_path):
+    a=attempt(tmp_path)
+    a.observer=None
+    closed=[]
+    a.client.close=lambda:closed.append(True)
+    a.login=lambda:(_ for _ in ()).throw(KeyboardInterrupt())
+    result=a.execute()
+    assert closed==[True]
+    assert result["result"]=="PREPARATION_FAILED"
+    assert "KeyboardInterrupt" in result["error"]
+    assert (tmp_path/"REPORT.md").exists()
+
+
+def test_log_collection_failure_is_recorded_without_claiming_evidence(tmp_path,monkeypatch):
+    monkeypatch.setattr(runtime,"wsl",lambda *args:(_ for _ in ()).throw(GateError("log inaccessible")))
+    cursor=runtime.begin_logs(dict(log_paths=["/root/local.log"]),tmp_path)
+    runtime.finish_logs(cursor,tmp_path)
+    receipt=json.loads((tmp_path/"server_log_receipt.json").read_text())
+    assert receipt["files"]==[]
+    assert "log inaccessible" in receipt["limitation"]

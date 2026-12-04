@@ -1,0 +1,9 @@
+{
+  "distro": "Ubuntu-20.04",
+  "mysql": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "root",
+    "password_env": "KABU_LOCAL_DB_PASSWORD"
+  }
+}

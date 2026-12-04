@@ -1,0 +1,37 @@
+# Agent 本地格鲁尔测试入口
+
+`kabu_raid.py` 供 Codex 等 agent 从 PowerShell 调用。复用已有原生 TBC 协议客户端、公开招募、ready check 和生产 `pull`，通过 JSON/JSONL 与退出码交接。当前适配**本地格鲁尔 map565 / entry19044、单实例、单次尝试**。
+
+在现有源码仓库内就地运行；若使用压缩包，从 `D:\Game\cmangos\Nmangos-tbc` 根目录展开并保持 `dev/agent_tools/` 结构。操作码从该仓库当前 `src/game/Server/Opcodes.h` 读取，不能单独把脚本拷到其他目录运行。
+
+唯一完整流程见 [`../单Boss并发测试流程.md` 的 2.2 节](../单Boss并发测试流程.md#22-agent-命令行工具与执行流程2026-12-05)。其他 Boss 或并发场景须先适配，不能照抄坐标和刷点。
+
+运行环境：Windows Python 3.10+、PyMySQL、WSL Ubuntu-20.04 内 python3，以及运维文档规定的既有本地服与数据库。安装 Python 依赖：
+
+```powershell
+python -m pip install -r D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\requirements.txt
+```
+
+将 `kabu_raid.local.example.json` 复制为工作区 `_agent_tmp/kabu_raid.local.json`，从本地敏感运维交接获取开发库凭据；环境变量名为 `KABU_LOCAL_DB_PASSWORD`。也可将密码填入私有配置的 `mysql.password`。凭据不写入正文、报告或 Git。
+
+```powershell
+python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py preflight --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json
+```
+
+完整战斗调用示例，`--turn-id` 必须换成本轮真实会话/回合标识。`--gm-clear-prerequisite` 表示允许原生 GM 击杀莫加尔议会作为格鲁尔前置准备，报告会单独标明，此过程不验收议会打法；前置未完成且没有该参数时停止。
+
+```powershell
+python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json --turn-id CHAT_TURN_ID --mode full25 --gm-clear-prerequisite --pull
+```
+
+不加 `--pull` 只检查准备能力，结束后仍收尾并占用本轮尝试；不能同轮再发一条命令补战斗。`--mode fill25` 单独验证公开补位到含观察者共25人，禁止搭配 `--pull`。两种模式人数规则详见流程。
+
+执行时首先输出本轮目录，然后逐阶段输出 JSON 进度。查看报告：
+
+```powershell
+python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py report D:\Game\cmangos\_agent_tmp\本轮输出目录
+```
+
+退出码 `0` 为准备通过或击杀；`2` 为准备失败、未开战、团灭、重置、超时或中断。必须读取 `result.json`，不能仅凭退出码宣称战斗通过。`cleanup_pending` 有值时须处理本轮遗留，不得直接再开测试。
+
+工具不会编译、起停服或部署；环境不符就报告。仅创建/更新专用本地 `KBAGENT/Kabagent` 账号角色；其他数据库操作为只读，场地清理、邀请、天赋切换和退出使用原生命令。不得在 `python -O` 下运行，因为复用协议客户端包含断言检查。

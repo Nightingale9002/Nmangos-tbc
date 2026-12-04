@@ -1,6 +1,0 @@
-## Interface: 20400
-## Title: KabuTest
-## Notes: Local 25-player Gruul test preparation, one pull and evidence capture.
-## Version: 1.0.0
-## SavedVariables: KabuTestDB
-KabuTest.lua
