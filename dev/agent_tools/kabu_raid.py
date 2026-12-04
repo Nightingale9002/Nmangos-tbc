@@ -8,6 +8,7 @@ import sys
 
 from kabu_raidlib.runtime import GateError, begin_logs, finish_logs, load_config, preflight, require
 from kabu_raidlib.runner import Attempt, write_json
+from kabu_raidlib.group_cleanup import prepare_bot_groups
 
 ROOT=Path(__file__).resolve().parents[2]
 WORKSPACE=ROOT.parent
@@ -64,10 +65,13 @@ def main(argv=None):
         require(not (args.mode=="fill25" and args.pull),"fill25 prepares24bot+human; full25 required for25bot combat")
         directory=reserve(args.turn_id,args.output)
         print(json.dumps(dict(output=str(directory),turn_id=args.turn_id)),flush=True)
+        phase="preflight"
         try:
             runtime=preflight(cfg,args.expected_md5)
-        except Exception as error:
-            result=dict(result="PREPARATION_FAILED",phase="preflight",pull_issued=False,
+            phase="group_cleanup"
+            runtime=prepare_bot_groups(cfg,runtime,directory,lambda message:print(message,flush=True))
+        except (Exception, KeyboardInterrupt) as error:
+            result=dict(result="PREPARATION_FAILED",phase=phase,pull_issued=False,
                         combat_observed=False,error=type(error).__name__+": "+str(error))
             write_json(directory/"result.json",result)
             (directory/"REPORT.md").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
@@ -79,7 +83,7 @@ def main(argv=None):
         finally:
             finish_logs(cursor,directory)
         return 0 if result["result"] in {"PREPARED_FILL25","PREPARED_FULL25","KILL"} else 2
-    except Exception as error:
+    except (Exception, KeyboardInterrupt) as error:
         print(json.dumps(dict(error=type(error).__name__+": "+str(error)),ensure_ascii=True),file=sys.stderr)
         return 2
 

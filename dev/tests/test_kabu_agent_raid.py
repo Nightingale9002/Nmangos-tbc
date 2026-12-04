@@ -267,3 +267,16 @@ def test_log_collection_failure_is_recorded_without_claiming_evidence(tmp_path,m
     receipt=json.loads((tmp_path/"server_log_receipt.json").read_text())
     assert receipt["files"]==[]
     assert "log inaccessible" in receipt["limitation"]
+
+
+def test_group_cleanup_failure_prevents_observer_login_and_records_phase(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli,"WORKSPACE",tmp_path)
+    cfg=tmp_path/"cfg.json"
+    cfg.write_text(json.dumps(dict(mysql={})),encoding="utf-8")
+    monkeypatch.setattr(cli,"preflight",lambda *args:dict(accounts=[10]))
+    monkeypatch.setattr(cli,"prepare_bot_groups",lambda *args:(_ for _ in ()).throw(GateError("occupied local world")))
+    monkeypatch.setattr(cli,"Attempt",lambda *args:pytest.fail("No login before group cleanup succeeds"))
+    output=tmp_path/"_agent_tmp"/"cleanup_failed"
+    assert cli.main(["run","--config",str(cfg),"--turn-id","one","--output",str(output)])==2
+    result=json.loads((output/"result.json").read_text())
+    assert result["phase"]=="group_cleanup" and not result["pull_issued"]
