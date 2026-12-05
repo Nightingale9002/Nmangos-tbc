@@ -1,0 +1,1159 @@
+# 14) DPS 状态机：专精状态图与各职业口径（DPS/治疗/坦克）— 2026-10-31 ~ 2026-11-02
+
+> 合并自 dev/DESIGN_dps_fsm_graphs.md（2026-11-02 并入；按"同一主题只保留一章"的纪律，原文件已删除）。
+
+# DPS 每专精状态图（2026-10-31）
+
+> ⚠️ **2026-11-02 复核**：首段「17 张显式状态图」是 10-31 的口径；本文后面已扩到
+> §10（剩余专精）/ §11（治疗）/ §12（本服核心行为）/ §13（萨满）/ §14（坦克）⇒ **以文内章节为准**。
+> 落地与实测见 `KNOWN_ISSUES.md` → `[PlayerBots]` 章 **阶段 G / H**。
+
+> 配套 `dev/DESIGN_dps_fsm.md`（分层 / 参数 schema / Optuna）。本文只干一件事：
+> **把 9 个手写处理器里的 if 链，画成 17 张显式状态图**，好让 S2/S3 照着实现、让 Optuna 只调阈值。
+> 素材来源：`DpsFsm.cpp` 的 `TickMage/TickWarrior/TickRogue/TickHunter/TickWarlock/TickShaman/TickDruid/TickPaladin/TickPriest`
+> 逐块抽取（2026-10-31 只读核查），不是凭印象写的循环。
+
+---
+
+### 0. 统一骨架：7 个状态 + 固定转移优先级
+
+现有 9 个处理器的转移链顺序高度一致（资源 → 群 → 斩杀/爆发 → 距离 → 常规），
+差别只在**谁先判**和**动作表内容**。所以先定一张骨架图，专精只填三样东西：
+**① 哪些状态存在 ② 转移阈值 ③ 每个状态的动作表**。
+
+| # | 状态 | 含义 | 进入（按优先级从上到下，命中即停） |
+|---|---|---|---|
+| 1 | `Off` | 本专精不接管，整 tick 交回经典引擎 | 专精 ∈ {防护战, 神圣骑, 戒律/神圣牧, 恢复德} |
+| 2 | `Idle` | 无目标 | `target == null` |
+| 3 | `Prep` | **开怪前准备**（原 3/4/5 合并）：补团队 buff、个人 buff、护甲、形态/姿态、宝石/召唤物，把资源养满 | 脱战 且 任一准备项未满足 |
+| 4 | `Flee` | **逃跑/风筝**：血太低或扛不住，后撤拉开距离 | `selfHp < flee_hp` 或 `包夹数 > flee_max && 距离 < flee_range` |
+| 5 | `Recover` | 恢复：回蓝/回血（唤醒、分流、绷带、喝水） | `power < recover_enter` 或 `selfHp < recover_hp`（滞回：`> *_exit` 才回） |
+| 6 | `Aoe` | 多目标 | `pack(aoe_span) >= aoe_pack` |
+| 7 | `Burst` | **爆发**：仇恨稳定后立刻开，早用早 CD（**不再看目标血量**） | `仇恨稳定 && 主要 CD 可用` |
+| 8 | `Execute` | 斩杀窗口（可选，多数职业作为 `Maintain` 内的技能替换即可） | `targetHp <= execute_hp` |
+| 9 | `Approach` | 够不到 | `dist > range`（近战 6.5 / 远程 30~35） |
+| 10 | `Weave` | 猎人专用：等自动射击窗口 | `!canSteady && autoRemain > 0`（见 §3.1） |
+| 11 | `Maintain` | 平稳输出期 | 兜底 |
+
+> **2026-10-31 站长口径修订**：原来的 `Form` 与 `Buff` 并进 `Prep`（"补齐 buff 和资源、切好预备的姿态，
+> 都是开怪前要做的事，可以放到一起"）；新增 `Flee`（逃跑/风筝）；
+> **`Burst` 的进入条件改成"仇恨稳定 + CD 好"，不看目标血量**——理由是"早用早 CD，爆发当资源而不是当斩杀"；
+> 血量窗口另立 `Execute`（也可只在 `Maintain` 动作表里换技能，不占状态）。
+
+**固定连招 = 独立的有向图循环（Plan）**：像奥法 3+3（奥冲×3 → 寒冰箭×3 → 卡 0.5 秒读下一发奥冲）这种
+"一串有先后、有计数的动作"，不进状态图，而是状态内的一个**子循环**（`planId + planStep`），
+本身是一张独立的小有向图。状态负责"走哪条路"，Plan 负责"这条路走到第几步"。
+
+**硬规矩**（从现有代码提炼，必须保留，否则调参没有意义）：
+
+1. **滞回**：`Recover`/`Burst` 进和出用**两个参数**（`recover_enter` / `recover_exit`、`burst_hp` / `burst_exit`），
+   单阈值会让状态每 tick 抖动。现在代码里 `lowMana` → `lowMana+20` 就是这个，只是硬编码。
+2. **状态只决定"用哪张动作表"，不决定"这一手放哪个技能"**：技能选择留在动作表里按顺序/打分，
+   这样 Optuna 调权重时不会牵动状态图。
+3. **转移条件只能引用快照字段 + 参数**，不许调用施法、不许查 CD 之外的副作用。
+4. **优先级固定为 `Off → Idle → Prep → Flee → Recover → Aoe → Burst → Execute → Approach → Weave → Maintain`**。
+5. **"等待"必须是一等公民（2026-10-31 猎人模型逼出来的）**：最优解常常是"这一手什么都不放"。
+   但现在的接口是 `Tick*()` 返回 `bool`：`true`=我出手了、`false`=交回引擎——而"交回引擎"会让引擎**立刻放它自己的技能**，
+   恰好破坏刚算好的窗口（例如平射锁定期间被塞一发稳固）。
+   ⇒ 接口要改成三态：**`Acted`（我放了技能）/ `Hold`（这一 tick 有意空着，引擎也不许动）/ `Decline`（我不处理，交回引擎）**。
+   `Hold` 在 sim 里等价于"本 tick 让位"，在线上等价于"抢到这一 GCD 但什么都不做"（依赖 `Ownership` 令牌）。
+
+   现有代码里所有"顺序不一致"都是历史遗留（例如猎人把 `Recover` 放在 `Aoe` 之后），
+   统一到这条链，行为差异用阈值表达（`aoe_pack` 调大就等价于"先打单体"）。
+
+---
+
+### 1. 快照字段（现有 `BuildSnapshot` + 需补的 4 个）
+
+已有的：`selfHp` `power` `rage` `energy` `combo` `targetHp` `dist` `moving` `casting` `silenced` `pack10` `pack30`。
+
+需要补（都是现有硬编码逻辑需要、但没进快照的）：
+
+| 字段 | 用途 | 现状 |
+|---|---|---|
+| `autoRemainMs` | 猎人自动射击剩余时间 | 代码里 `GetAttackTimer(RANGED_ATTACK)` 现算 |
+| `formId` | 德/牧形态（猫、熊、旅行、暗影…） | 各处理器各自 `GetShapeshiftForm()` |
+| `sealAuraRemain` | 骑：圣印剩余 | 圣印块里 `AuraRemain(<2s)` 现算 |
+| `totemSlotEmpty[4]` | 萨：四槽图腾 | `TickShaman` 里 `GetTotemGuid` 现算 |
+
+---
+
+### 2. 17 张状态图
+
+记号：`S={...}` 状态集；转移只写**非默认**边（默认边 = 上一条都不命中时去 `Maintain`）；
+参数名列在 §4。**同一行的专精共用一张图，动作表按技能可得性分叉**。
+
+### 2.1 法师（Fire / Frost / Arcane）— 同一张图
+
+```
+S = {Idle, Recover, Aoe, Burst, Approach, Maintain}
+转移: Idle: 无目标
+      Recover: power < recover_enter        (exit: power > recover_exit)
+      Aoe:     pack30 >= aoe_pack
+      Burst:   targetHp <= burst_hp
+      Approach: dist > 30
+      Maintain: 兜底
+```
+| 状态 | 动作表（顺序，截断即停） |
+|---|---|
+| Recover | 唤醒 → 法力药水(power≤`potion_mana`) → 魔杖/普通攻击 |
+| Aoe | 烈焰风暴/暴风雪(地面) → 奥爆/近身 ≤10 |
+| Burst | 饰品 → 燃烧/冰冷血脉/奥术强化 → 气定神闲 → 炎爆 → 火冲；寒冰箭/奥冲填充 |
+| Maintain | 饰品 → 循环技能（火球/寒冰箭/奥冲）；`clearcasting` 触发时插一发（**不是状态**，是 Maintain 内的最高优先动作） |
+
+> 注意：代码里 `clearcasting` 是**每条转移之前**的前置判断，画图后它就是 Maintain（及各状态）
+> 动作表的第一行，不再单独占一个状态。
+
+### 2.2 战士（Arms / Fury）— 同一张图（Protection 是 `Off`）
+
+```
+S = {Off, Idle, Recover, Aoe, Burst, Approach, Maintain}
+Off: spec == Protection
+Recover: rage < core_cost（这是推测项，见 §5 待确认）
+Aoe: pack10 >= aoe_pack && dist <= 6.5
+Burst: targetHp <= burst_hp
+Approach: dist > 6.5
+```
+| 状态 | 动作表 |
+|---|---|
+| Aoe | 横扫 → 旋风斩 → 顺劈(怒气≥`cleave_rage`) |
+| Burst | 饰品 → 鲁莽/死亡之愿(fury) → 处决(execute 窗口) → 血怒/致死 |
+| Maintain | 饰品 → 处决窗口→处决 → 死亡之愿 → 战斗姿态 → 核心技 → 旋风 → 压制 → 猛击 → 英勇打击(`rage_reserve`) |
+
+### 2.3 盗贼（Assassination / Combat / Subtlety）— 一张图（后两者完全等价）
+
+```
+S = {Idle, Aoe, Burst, Approach, Maintain}
+Aoe: pack10 >= aoe_pack && dist<=6.5
+Burst: targetHp <= burst_hp
+Approach: dist > 6.5
+```
+| 状态 | 动作表 |
+|---|---|
+| Aoe | 饰品 → 冲动/剑刃乱舞 → 落回 Maintain 表 |
+| Burst | 饰品 → 冷血(mutilate)/冲动 → 剑刃乱舞 |
+| Maintain | 饰品 → 冲动/剑刃乱舞/冷血 → 切割(剩余<`snd_refresh`) → 满星(`fin_cp`)+能量(`fin_energy`)→毒伤/剔骨 → 毁伤/邪恶攻击 |
+
+> 有一条**硬性"停手"边**：`combo >= fin_cp` 且能量不足以放终结技时，代码直接 `break`（等能量，不攒星）。
+> 画图后它是 Maintain 内的一个**守卫**（`if combo>=fin_cp && energy<fin_energy: return`），不是状态。
+
+### 2.4 猎人（BM / Survival 等价，MM 多一个瞄准）— 唯一需要 `Weave` 状态
+
+```
+S = {Idle, Recover, Aoe, Burst, Approach, Weave, Maintain}
+Recover: power < 10 (exit > 30)
+Aoe: pack30 >= aoe_pack
+Burst: targetHp <= burst_hp
+Approach: dist > 35
+Weave: autoRemainMs > 0 && !canSteady
+```
+| 状态 | 动作表 |
+|---|---|
+| Recover | 蝰蛇守护(self) → 普通射击 |
+| Aoe | 乱射(地面) → 多重 → 稳固 |
+| Burst | 饰品 → 狂野怒火 → 杀戮命令 → [MM]瞄准 → 稳固 |
+| Maintain | 饰品 → 狂野怒火 → 杀戮命令 → 印记 → 毒蛇钉刺 → [MM]瞄准 → 多重 → 稳固 → 奥射（**2026-12-05**：多重提到稳固之前、按 10 秒 CD 在安全区也要放，旧表单体战多重 0~1 发） |
+| Weave | 奥射 → 多重（等自动射击窗口） |
+
+**2026-12-05 单一目标循环补上多重（站长口径）**：`DpsFsm.cpp → TickHunterMaintain()` 里**第 2/3/4 档都先试 `multi-shot`**（第 2 档 = 平射 ≤ `autoshot_land` 的瞬发窗口，第 3 档 = 瞬发黄金窗口，第 4 档 = 稳固安全区），之后才是 `arcane shot` / `steady shot`。站长口径：多重的 DPS 高于稳固与奥射，即使 1:1 循环也照样打多重，所以不把它压到"低收益空档"才放。瞬发施法不挂起平射：`Unit::_UpdateSpells()` 先调 `Unit::_UpdateAutoRepeatSpell()`，此时瞬发法术已是 `SPELL_STATE_FINISHED`，`IsNonMeleeSpellCasted()` 为假 ⇒ 不会置 `m_AutoRepeatFirstCast`、不产生 500ms 装填。相关核心机制（上一版此处写成“平射剩余被钳到 500ms 并重置回整段武器速度”，2026-12-05 复核后更正）：`_UpdateAutoRepeatSpell()` 在**施法/移动期间**不发射平射并置 `m_AutoRepeatFirstCast`；这段时间 `Unit::GetAutoRepeatRemainingMs()` **直接返回 500**（不是真实剩余），施法结束后只保证“装填 ≥500ms”，平射冷却本身在施法期间照常走。云端 2026-12-05 23:00–23:10 的 `[DPSFSM-DMG]`：同为兽王的 Gwahwyzyn 多重 0 发、Thornogdes 1 发，而 Aalsia/Boacuh 的二十多发多数来自群架层（`TryRotationAoe` 的 `volley → multi-shot`）——Aalsia 同期也有零星单体多重，说明第 3 档不是完全不可达，只是频率远低于 10 秒 CD。本轮只做了编译验证，还没有单体战实测。
+
+**2026-12-05 链式伤害的控场保护改按“会不会破控”（站长口径）**：`ChainCrowdControl.h → Controlled()` 原来用 `IsCrowdControlled()`（含 `UNIT_FLAG_STUNNED`）+ partycontrol 长控记账 + 定身 aura，把这些都当成“要保护、打了会破”的控场。站长口径：**被控目标只有当打到会破控时才禁止，昏迷不算**。现在改成复用 `PossibleAttackTargetsValue::HasBreakableCC()`（变形/冰冻/闷棍/凿击/束缚亡灵），并保留定身（根须类，伤害有几率打破）这一项；昏迷、恐惧、长控记账不再拦链式伤害。影响所有走 `chaincc::Allows()` 的链式/群伤技能（多重射击、闪电链、剑刃乱舞/横扫的攻击复制等）。触发这次修改的实测：2026-12-05 假人 DPS 里多重射击 0 发，`[MIDBG]` 定位到 `BossBurstControl.h → AllowCast()` 的 `chaincc::Allows()` 全拦——因为训练假人用 `UNIT_FLAG_STUNNED` 实现“不转身”，旧口径把它算成被控。新版离线 `tests/ChainCrowdControlTest` 156 项 / 0 失败（昏迷+恐惧+长控不拦、变形/冰冻/定身/闷棍/凿击/束缚仍拦）；未做游戏内实测。
+
+**自动射击**不是状态：`!moving && 无 CURRENT_AUTOREPEAT_SPELL` 时**先挂自动射击再进任何状态**，
+是一条 L0/L6 级不变量（任何施法都会打断它，所以每个动作后都要重挂）。
+
+### 2.5 术士（Affliction / Destruction / Demonology）
+
+```
+S = {Idle, Recover, Aoe, Burst, Approach, Maintain}
+Recover: power < 12 && selfHp > 55     (exit: power > 40)
+Aoe: pack30 >= aoe_pack
+Burst: targetHp <= burst_hp
+Approach: dist > 30
+```
+| 状态 | 动作表 |
+|---|---|
+| Recover | 生命分流（唯一动作） |
+| Aoe | 种子(无种子时) → 火雨(地面) → 暗影箭 |
+| Burst | 饰品 → 暗影灼烧 → 暗影箭 |
+| Maintain | 饰品 → 诅咒位(元素/痛苦) → 腐蚀 → 虹吸/无常(aff) → 献祭/燃烧(dest) → 暗影箭 |
+
+> 现有代码的 DoT 判断是"**有没有**"而不是"**还剩多久**"。进图后应改成 `AuraRemain < refresh_*`，
+> 这是把隐式状态显式化最直接的收益（补 DoT 的时机变成参数）。
+
+### 2.6 萨满（Enhancement / Elemental，Restoration 等同 Elemental）
+
+```
+S = {Idle, Recover, Aoe, Burst, Approach, Maintain}
+Recover: power < 10 (exit > 30)
+Aoe: pack10 >= aoe_pack && spec==Enhancement
+Burst: targetHp <= burst_hp
+Approach: dist > (enhance ? 5 : 25)
+```
+| 状态 | 动作表 |
+|---|---|
+| Recover | 法力药水 → 普通攻击 |
+| Aoe | 闪电链 → 岩浆图腾 → 水之护盾(self) |
+| Burst | 饰品 → 图腾补齐(4 槽) → 嗜血/英勇 → 萨满之怒 → 风暴打击 / 元素掌握 → 闪电链 |
+| Maintain | 饰品 → 图腾补齐 → 嗜血 → 萨满之怒 → 风暴打击 → 火震(无) → 大地震击（enh）；元素掌握 → 火震 → 闪电链 → 闪电箭 |
+
+**图腾补齐**是 `Form` 类的**前置守卫**：四槽任一为空且技能可用 → 放一个 → 本 tick 结束。
+画图后建议单独列成 `Totems` 状态（优先于所有战斗状态），而不是塞在 Burst/Maintain 里各写一遍。
+
+### 2.7 德鲁伊（Feral / Balance）— 两条几乎无关的子图，建议拆成两个 spec
+
+```
+Feral:   S = {Idle, Form, Burst, Approach, Maintain}
+         Form: shape != CAT          (动作: 猫形态; 已有 aura 但形态错 ⇒ 保持不动，防刷)
+         Burst: targetHp <= burst_hp
+         Approach: dist > 6.5
+Balance: S = {Idle, Form, Recover, Aoe, Burst, Approach, Maintain}
+         Form: !moonkin（推测，见 §5）
+         Recover: power < 10 (exit > 30)
+         Aoe: pack30 >= aoe_pack
+```
+| 状态 | Feral 动作表 | Balance 动作表 |
+|---|---|---|
+| Recover | — | 法力药水 → 普通攻击 |
+| Aoe | — | 飓风(地面) → 星火 |
+| Burst | 饰品 → 猛虎之怒(能量≥80) → 割裂/凶猛撕咬(满星) → 裂伤 → 撕碎 | 饰品 → 自然之力 → 星火 |
+| Maintain | 饰品 → 猛虎之怒 → 割裂(无) → 满星→凶猛撕咬/撕裂 → 裂伤 → 斜掠 → 撕碎 | 饰品 → 自然之力 → 月火(无) → 虫群(无) → 月火/星火 |
+
+### 2.8 圣骑士（Retribution；Holy / Protection 是 `Off`）
+
+```
+S = {Off, Idle, Seal, Approach, Burst, Maintain}
+Off: spec != Retribution
+Seal: sealAuraRemain < 2s 或 无圣印     (动作: 挂圣印 → 本 tick 结束)
+Approach: !CanReachWithMeleeAttack
+Burst: targetHp <= burst_hp
+```
+| 状态 | 动作表 |
+|---|---|
+| Seal | 挂当前阵营/天赋可用的圣印 |
+| Burst | 饰品 → 复仇之怒 → 愤怒之锤 → 审判 → 十字军打击 |
+| Maintain | 饰品 → 复仇之怒 → 审判 → 十字军打击 → 奉献(power>`consecration_mana`) |
+
+> 圣印从"状态机之外的抢占前置"变成**最高优先状态**，是这次重构对圣骑最大的简化：
+> 原来它在转移链之前 `return true`，把一整维从状态图里挖掉了。
+
+### 2.9 牧师（Shadow；Discipline / Holy 是 `Off`）
+
+```
+S = {Off, Idle, Form, Recover, Burst, Approach, Maintain}
+Off: spec != Shadow
+Form: !shadowform
+Recover: power < 10
+Burst: targetHp <= burst_hp
+Approach: dist > 30
+```
+| 状态 | 动作表 |
+|---|---|
+| Recover | 普通攻击 |
+| Burst | 饰品 → 暗言术：灭 → 心灵震爆 |
+| Maintain | 饰品 → 暗影形态 → 痛 → 吸血鬼之触 → 心灵震爆 → 灭 → 精神鞭笞 |
+
+---
+
+### 3. 三个硬骨头：怎么塞进图里
+
+### 3.1 猎人的自动射击时间轴（最难）
+
+它不是状态，是**三个叠加的时钟约束**：
+`autoRemain`（本次自动射击还剩多久）+ `weave_margin`（稳固能塞几发）+ 每次施法都会打断自动射击、放完必须重挂。
+
+进图方案：
+- 快照加 `autoRemainMs`；
+- `Weave` 是一个**短驻留状态**（只做瞬发：奥射/多重），转移条件 `autoRemainMs > 0`；
+- **重挂自动射击**降级为 L6 不变量：任何施法成功后立刻重挂（不进图）；
+- 硬编码的 1500 / 3000 / 700 全部变成参数：`weave_margin`（已有）、`aimed_window`、`instant_window`。
+
+### 3.2 战士的怒气账本
+
+不是状态，是**转移条件里的联立约束**：`rage - cost >= next_cost_reserve`。
+建议：把 `core_cost / ww_cost / hs_cost / slam_cost` 作为**运行时计算量**留在动作表里，
+只把"预留多少"暴露成参数 `rage_reserve`（现在硬编码 75）。这样 Optuna 调的是"敢不敢花"，而不是"技能多少钱"。
+
+### 3.3 圣骑士的圣印前置
+
+见 §2.8：提升为最高优先状态 `Seal`。注意两个坑要保留：
+- 选哪个圣印取决于**阵营 + 天赋**（候选表取第一个 `SpellId != 0`）——这是数据，不是参数；
+- 挂不上时**不能死等**（现有代码是软失败继续往下走），图里表现为 `Seal` 状态的动作失败后**落回 Maintain**，不是卡死。
+
+---
+
+### 4. 参数表（状态图专有，其余见 DESIGN_dps_fsm.md §3）
+
+| 参数 | 含义 | 现在是什么 |
+|---|---|---|
+| `recover_enter` / `recover_exit` | Recover 进/出 | 代码里 `lowMana` / `lowMana+20` 硬编码（法师 10/8/6 三套） |
+| `burst_hp` / `burst_exit` | Burst 进/出 | 已有 `burst_hp`，但德/牧回退写死 `>20.0f` |
+| `aoe_pack` + `aoe_span` | 群的目标数与统计半径 | 现在一半用 pack10、一半用 pack30，**不统一** |
+| `refresh_dot` / `snd_refresh` / `seal_refresh` | DoT/切割/圣印的续期阈值 | 现在是"有没有"或硬编码 2000/2500ms |
+| `range_melee` / `range_caster` | 接近阈值 | 硬编码 6.5 / 30 / 35 |
+| `weave_margin` / `aimed_window` / `instant_window` | 猎人窗口 | 只有 `weave_margin` 是参数 |
+| `rage_reserve` | 战士预留 | 硬编码 75 |
+| `totem_range` | 图腾补铺距离 | 已是参数 |
+
+---
+
+### 5. 待确认（不编造）
+
+1. **战士 Recover 的阈值**：现有代码没有"怒气不足 → Recover"这条边（只是 `break` 等普攻），
+   图里我按"资源不足"理解；要不要真的建一个 Recover 状态，还是把"等普攻"当 Maintain 的守卫？
+2. **德鲁伊 Balance 的 Form**：代码只对 Feral 判形态，Balance 没有 `!moonkin` 门 —— 是否要加？
+3. **合并等价专精**：Combat≡Subtlety、BM≡Survival、Elemental≡Restoration 现在完全同路。
+   图上是否合并成一张（省一半维护），还是保留各自的动作表只共享转移？
+4. **Off 专精**（防护战/神圣骑/戒律·神圣牧/恢复德）继续"不接管、交回经典引擎"，确认吗？
+5. **Aoe 判据统一到 `aoe_span` 之后**，近战（战/贼/萨）从 pack10 改口径会不会改变现有效果 —— 需要实测对比。
+
+---
+
+### 6. 动作表草稿（全部 17 专精）
+
+> **谁写的**：我（agent）按三条来源填的草稿 —— ① 2026-10-31 站长口述（冰法、奥法 3+3、爆发口径、状态合并）；
+> ② 现有 9 个处理器里已经过实测的先后顺序；③ TBC 通用循环常识。
+> **怎么用**：站长**不用填**，只需指出哪条不对（"冰法 Maintain 先深冬再寒冰箭"这种一句话即可）。
+> 标 ⚠ 的是我没有把握、最需要被纠正的条目。
+
+### 6.1 法师
+
+> **2026-10-31 站长提供攻略**（"两系对照速览"，按 2T5 口径）。下表按它重写，**不再从旧代码继承顺序**。
+> 关键变化：冰法 AoE 主力是**魔爆术**（仇恨安全），冰锥/烈焰风暴只在**仇恨领先**时用，暴风雪是"减速/安全"选项；
+> 奥法的恢复顺序固定为 **宝石 → 大蓝 → 唤醒**，而且**唤醒就是切 3+3 的节点**。
+> ⚠ 套装效果（如 2T5）会改变循环 ⇒ 做成参数/装备检测，不能写死。
+
+| 状态 | 冰霜 Frost | 火焰 Fire | 奥术 Arcane（2T5） |
+|---|---|---|---|
+| `Prep` | `arcane intellect`(团队) → `ice armor`（默认）/`molten armor`(凶险时) | 同左（默认 `molten armor`） | `arcane intellect` → `mage armor`（蓝量驱动，续航优先） |
+| `Flee` | `frost nova` → `ice barrier` → `blink` → `ice lance` | `blast wave` → `blink` | `frost nova` → `blink` → `arcane barrage`(移动) |
+| `Recover` | 宝石 → 大蓝 → `evocation`（按需，蓝压力小） | 同左 | **宝石 → 大蓝 → `evocation`；唤醒落地即切 3+3**。⚠ **唤醒要卡在冰脉（`icy veins`）尾巴上放**（2026-10-31 站长口径）：冰脉快结束时才开唤醒，让唤醒的引导吃在冰脉窗口里 ⇒ 引导更快、回蓝更早到位；不要在冰脉刚开时唤醒（浪费冰脉的输出时间） |
+| `Aoe` | **减速是"一个人负责"的团队角色**（参数 `slow_role`：-1=auto ⇒ 队里没有别的法师就由自己铺；1=强制我铺；0=我不铺）。负责时先 `blizzard`（`aoe_slow_rank=1`）→ 再 `arcane explosion`（魔爆术，仇恨安全，近身）→ `cone of cold`（冰锥，仇恨领先）；**不负责时直接上伤害**：`arcane explosion` → `cone of cold` → 远程才 `blizzard` | `flamestrike`(地面) → `blast wave` → `blizzard`（减速，同样受 `slow_role` 约束） | `arcane explosion`（近身）/ `presence of mind + flamestrike`（远程，气定烈焰风暴） |
+| `Burst` | **顺序（站长 2026-10-31 修正）：`summon water elemental` → 饰品 → `icy veins`（冰冷血脉）** → 奥冲/寒冰箭；**`cold snap`(急冷) 冷却好就再打第三轮** | 饰品 → `combustion` → `presence of mind` → `pyroblast` → `fire blast` | **顺序：`arcane power`（奥术强化）→ `icy veins`（冰脉，学会了才放）→ 全程 `arcane blast` 连发**；饰品按可用插入；标准 40/21 顺带点出急冷 ⇒ 同样用 `cold snap` 打第三轮 |
+| `Maintain` | **深冬之寒叠层 → `frostbolt` 寒冰箭**；蓝压力小 ⇒ **寒冰箭是唯一填充**，不需要省蓝循环；移动中 `ice lance` | `scorch` 叠到 `scorch_stacks`（火球易伤）→ `fireball` 填充；`fire blast` 只在移动/收尾 | **蓝量驱动**：蓝够 → 无脑 `arcane blast`；蓝见底 → 3+3。在"泄蓝"与"省蓝"之间切换，蓝量即伤害 |
+| Plan `3+3` | 不适用 | 不适用 | **卡 debuff 最后 0.5 秒打下一发奥冲**：叠满 3 层 → `frostbolt`×3 塞满 8 秒窗口 → 窗口末尾（剩 ≈0.5s）读下一发奥冲（高速、此时叠层已回落 ⇒ 低费）；**唤醒落地后进入该循环** |
+
+
+> 奥法 3+3 是**Plan**，不是状态：状态仍是 `Maintain`，里面跑一张小有向图（叠满 3 层 debuff → 转寒冰箭 ×3 → 窗口末尾读奥冲）。
+
+#### 火法细则（2026-11-01 站长给的完整口径）
+
+**平稳期 = 围绕一个 30 秒 debuff（强化灼烧）做轴**：
+
+| 项 | 规则 |
+|---|---|
+| 起手 | **`scorch` ×5** 叠满"强化灼烧"（每层 +5% 火焰伤害、5 层 = 25%、持续 30s、**全团火法共享**） |
+| 填充 | 叠满后 **`fireball` 是唯一填充**，占火法约 95% 总伤害 |
+| 维护节奏 | 叠满后**约每 8~9 个火球补一次灼烧**（≈24 秒，留容错余量；不要卡最后 2 秒才补） |
+| 抵抗处理 | 补灼烧**被抵抗** ⇒ 立刻再补一次（计时器没刷新），不要等发现断档 |
+| 移动 | `fire blast`（瞬发，不破坏维护节奏） |
+| 法术连击 | 炎爆变瞬发时**不要打断当前火球读条**，读完再打瞬发炎爆 |
+
+**爆发（按战斗时长分三种，这是火法的核心决策）**：
+
+| 战斗时长 | 打法 |
+|---|---|
+| **≤3 分钟** | 起手叠满 5 层 → 冰冷血脉 + 饰品打一轮 → 血量约 25% 用**急速冷却**重置冰冷血脉 → 进 20% 斩杀（熔岩之怒火球翻倍）再开冰冷血脉 + 燃烧 + 饰品（全场最高窗口） |
+| **3~3.5 分钟** | 起手**直接**开冰冷血脉 + 燃烧，再叠灼烧打火球；结尾约 20 秒时第二轮自然转好，再打一轮完整爆发（用"前置燃烧"换整场两次覆盖） |
+| **>3.5 分钟** | 起手叠满 → 冰冷血脉 + 饰品 + 燃烧一起开；之后冰冷血脉**单独**按 CD 开（不绑燃烧）；**燃烧留给 20% 斩杀**，配合熔岩之怒 + 急速冷却的第二次冰冷血脉 |
+
+> **预计战斗时长从哪来（2026-11-01 站长口径）：留给 boss 策略（数据），FSM 不自己猜。**
+> 即 FSM 读一个外部输入 `fightLengthEst`（来源：boss 策略表 / 已知 boss 血量与团队 DPS 估算），
+> 读不到就用默认 `fight_length_default`（默认 180 秒 = 走"≤3 分钟"那套）。
+> 这条和仇恨档位、debuff 分配、`slow_role` 一样，属于**团队/副本协调输入**：
+> 数据从外面来，FSM 只负责按它选爆发表。
+
+**燃烧机制与对齐**：每次火焰暴击 +10% 燃烧暴击率（最多 3 层），叠满即消耗并进 3 分钟 CD ⇒ 要在"能连续暴击的窗口"开。**优先级：燃烧自己打满 4 次 > 等饰品只覆盖 3 次**。
+
+**AOE**（2026-11-28 替代旧“仅Threat Open放行”：技能使用阶段J §9的公共AOE预算）：
+- 静止目标：**`flamestrike` 交替用 7 级和 6 级**——两者的地面火池**互不覆盖**，可以叠两层地面 DoT，且不受 AOE 目标数限制；
+- 近身：`blast wave` / `dragon's breath`（伤害更高但仇恨更高，适合收尾）；
+- `blizzard`：最后选择，只用于减速/低仇恨。
+
+**恢复**：火法比冰法耗蓝高（火球单价高 + 急速提频）。顺序 `宝石 → 大蓝 → 唤醒`；
+**唤醒不改变循环**（与奥法不同：奥法的唤醒是切 3+3 的节点）。外部依赖暗牧/智慧审判。
+
+### 6.2 战士
+
+| 状态 | 武器 Arms | 狂暴 Fury |
+|---|---|---|
+| `Prep` | `battle shout` → `commanding shout`(需要血上限时) → 战斗姿态 | 同左 |
+| `Flee` | ⚠ 无逃生技：`hamstring` + 后撤 | 同左 |
+| `Recover` | 怒气 < `recover_enter` → 只平砍等怒气（不施法） | 同左 |
+| `Aoe` | `sweeping strikes` → `whirlwind` → `cleave`(怒气 ≥ `cleave_rage`) | 同左 |
+| `Burst` | 饰品 → `recklessness` ⚠ → `death wish`? (狂暴专属) → `mortal strike` | 饰品 → `death wish` → `recklessness` → `bloodthirst` |
+| `Execute` | 目标血 < 20% → `execute` | 同左 |
+| `Maintain` | `mortal strike` → `overpower` → `whirlwind` → `slam` → `heroic strike`(怒气 ≥ `rage_reserve` 时泄怒) | `bloodthirst` → `whirlwind` → `execute`(窗口) → `heroic strike` |
+
+### 6.3 盗贼（战斗 = 敏锐，同一张）
+
+| 状态 | 内容 |
+|---|---|
+| `Prep` | **主手：`adamantite sharpening stone`（精金磨刀石，物品）**；**副手：`deadly poison`（致命毒药）** —— 站长 2026-10-31 定 |
+| `Flee` | `vanish` ⚠ → `sprint` → 跑 |
+| `Recover` | 能量 < `recover_enter` → 等能量（不施法，只平砍） |
+| `Aoe` | `blade flurry` → `adrenaline rush` → 落回 `Maintain` 表 |
+| `Burst` | 饰品 → `cold blood`(刺杀)/`adrenaline rush` → `blade flurry` |
+| `Maintain` | `slice and dice`(剩余 < `snd_refresh`) → 满星(`fin_cp`)+能量够 → `envenom`(刺杀)/`eviscerate` → `mutilate`(刺杀)/`sinister strike` |
+
+### 6.4 猎人 —— 按"四个计时器"重写（2026-10-31 站长给的决策模型）
+
+> **核心**：猎人的一切抉择都围绕四个不同步的计时器 ——
+> ① 平射隐藏施法 **0.5s（受加速影响）**② 平射独立冷却 **(武器速度 − 0.5)s（受加速影响）**
+> ③ GCD **1.5s —— 不受加速影响**（TBC 固定）④ 稳固读条 **1.5s 基础，受加速影响**。
+> ⚠ **关键区别（站长 2026-10-31 强调）**：**GCD 不随加速缩短，稳固读条会**。
+> 所以"稳固能不能塞进这一发平射之前"的判据必须用**实际读条时间**（`1.5 / (1+急速)`），
+> 不能写死 2.0s；而"占掉一个 GCD"永远按 1.5s 算。
+> **稳固的读条与平射剩余时间是零和**：读稳固的瞬间，这段读条时间内平射出不去；剩余不足就会被推后（clip）。
+> 所以 Maintain 的判断依据**不是攻速分档**，而是"**我按的这个键会不会让下一发平射迟到**"。
+> **不做急速挡位表**（站长 2026-10-31）：普通玩家会靠配装把急速压到 11% 这种简单挡位、
+> 或者干脆"每发平射后放一个技能"，那是人工简化；算法能算实际读条，就**按实际值算**，不引入挡位常量。
+> 急速 0 时模型会自然退化成"每发平射后一个稳固"，与玩家经验一致 —— 不需要特例代码。
+
+**Maintain 动作表（按顺序，命中即停）**：
+
+| # | 守卫条件 | 动作 |
+|---|---|---|
+| 1 | `kill command` 可用（兽王） | `kill command`（GCD 外，无条件最高优先） |
+| 2 | `auto_remain <= autoshot_land`（0.5s，受加速）｜平射已锁定 | **`multi-shot` → `arcane shot`**；都没有就等待（绝不能读稳固）。2026-12-05 起多重在这一档也优先：站长口径“多重的 DPS 比稳固高，即使 1:1 也打多重”；瞬发施法不挂起平射（见下） |
+| 3 | `autoshot_land < auto_remain < steady_window`｜瞬发黄金窗口 | `multi-shot` → `arcane shot` → **等待**（不读稳固） |
+| 4 | `auto_remain >= steady_window`｜稳固安全区 | **`multi-shot` → `steady shot`**（2026-12-05 起多重在 3/4 两档都参与：慢速武器施法后平射定时会被核心钳回整段武器速度，进不了第 3 档，旧表实测单体战多重整场 0~1 发） |
+| 5 | 断档（多重/奥射都 CD、剩余又尴尬） | **安心等待**，不用劣质填充破坏平射轴 |
+
+其中 **`steady_window = 实际稳固读条时间 + autoshot_land`**（读条时间从核心取，受急速影响；
+急速 0 时 = 1.5 + 0.5 = 2.0s，急速越高窗口越小）。**GCD 恒 1.5s**，不参与这个加法。
+
+**需要的快照字段**：`autoRemainMs`（到下一发平射的剩余）、`steadyCastMs`（当前急速下的稳固实际读条）、
+`multiReady` / `arcaneReady` / `killCommandReady`。
+**参数**：`autoshot_land=0.5`、`weave_margin`（现已有）；`steady_window` **不是参数**，每次由 `steadyCastMs + autoshot_land` 算。
+
+
+| 状态 | 内容 |
+|---|---|
+| **宠物** | **首选掠食者（Ravager）**：专属技能 **角刺 `Gore`**（几率双倍伤害）是宠物输出技能里期望最高的；刀锋山抓**裂刃剥石者**（entry `22123`）可同时学高级角刺 + 突进。**备选风蛇（Wind Serpent）**：`lightning breath` 是自然伤害，可绕高护甲、对高甲低自然抗的 boss 更强；但基础系数 107% 略低于掠食者 110%，且**会吞掉增强萨的 buff**（团队里有增强萨时慎用）。参数 `hunter_pet_entry`。 |
+| **宠物两个已踩的坑** | ① **学了不一定会放**：`Pet::InitPetCreateSpells()` 会把动作条全写 `ACT_DISABLED`、`addSpell()` 也不写条，而 `PetAI` 的自动施法读动作条 ⇒ 程序化创建的宠物**永远不放技能**（只剩平砍）。修法：建宠后遍历家族技能逐个 `ToggleAutocast(id,true)`（真玩家靠 `LoadPetFromDB` 恢复动作条，没这问题）。② **不贴身**：建出来的宠物 60 秒里离目标 17 码，只偶尔够一下（≈25 dps）；查 `CharmInfo` 的 `COMMAND_*` 与 `REACT_*` 是否压住追击。 |
+| `Prep` | `aspect of the hawk` → **宠物：无则 `call pet`（失败则假人场景下按 `hunter_pet_entry` 创建）→ 死亡则 `revive pet` → 血量低于 `pet_mend_hp` 则 `mend pet`** → `hunter's mark`(开怪前) |
+| `Flee` | `frost trap`(地面) → `concussive shot` → `wing clip`(近身) → `aspect of the cheetah` |
+| `Recover` | 蓝 < 10% → `aspect of the viper` → 普通射击（回到 30% 换回鹰守） |
+| `Aoe` | `volley` → `multi-shot` → `steady shot` |
+| `Burst` | 饰品 → **`rapid fire`（已确认要加）** → `bestial wrath` → `kill command` → （`use_aimed=1` 时）`aimed shot` |
+| `Weave` | `arcane shot` → `multi-shot`（等自动射击窗口） |
+| `Maintain` | **见上表（计时器守卫）**。原旧表的 `hunter's mark → serpent sting → steady → multi → arcane` 顺序**作废**；`aimed shot` 仅 `use_aimed=1`（boss 策略点名）；任何施法后**立刻重挂自动射击**（这是 L6 不变量，不是状态） |
+| **仇恨路线（`feign death`）** | **假死不占 GCD、CD 也短 ⇒ 可以随时放**（2026-11-01 站长口径）。所以猎人和术士一样**贴着仇恨上限跑**：接近 OT 线就假死一次把额度清掉；因为它不吃 GCD，**不需要进"每 GCD 收益"的比较**，直接作为"到线就放"的免费保护 |
+
+### 6.5 术士
+
+| 状态 | 痛苦 | 毁灭 | 恶魔（现走 else 分支） |
+|---|---|---|---|
+| `Prep` | **`fel armor`（已确认）+ 召唤恶魔卫士 `summon felguard`** | 同左 | 同左（主宠 = 恶魔卫士） |
+| `Flee` | `fear` → `curse of exhaustion` → 跑 | 同左 | 同左 |
+| `Recover` | `life tap`（血 > 55%）→ 绷带/糖 ⚠ | 同左 | 同左 |
+| `Aoe` | **`seed of corruption` 尽量铺满多目标**（2026-11-01 站长口径：术士多目标"更简单"，就是铺种子 + 注意仇恨）→ 铺完再 `rain of fire` / `shadow bolt`；**仇恨用 `EvalThreat` 三档挡着**（`Throttle`/`Wait` 时不再铺新种子） | 同左 | 同左 |
+| `Burst` | 饰品 → `shadowburn` → `shadow bolt` | 饰品 → `shadowburn` → `shadow bolt` | 同左 |
+| `Maintain` | `curse of elements`(无诅咒位时) → `corruption` → `siphon life` → `unstable affliction` → `shadow bolt`（**2026-12-05 起痛苦填充技是暗影箭，不再用 `drain life`**） | 诅咒 → `immolate` → `conflagrate` → `shadow bolt` | 诅咒 → `corruption` → `shadow bolt` |
+
+> **痛苦术没有"心爆"那种 6 秒锚点（2026-11-01 站长口径）** ⇒ 排程比暗牧**更简单**：
+> 不需要 GCD 时间轮去避让"心爆的拍"，只需要 ① DoT 到期续期（剩余 < `refresh_dot` 就补）、
+> ② 剩余 GCD 用 `shadow bolt` 填（**2026-12-05 站长口径：填充技是暗影箭，不是 `drain life`**）。多目标同样用**每 GCD 收益判据**
+> （见暗牧那条）：DoT 的"剩余跳数×单跳伤害 ÷ 占用 GCD"胜过填充技才铺，否则不铺。
+> **三系的复杂度排序（2026-11-01 站长口径）：毁灭最简 < 恶魔 < 痛苦**。
+> **毁灭**：主输出只有 `shadow bolt`，其余都是 upkeep（诅咒 + 腐蚀；`immolate → conflagrate` 有就顺手用）；
+> **恶魔**：多一层宠物与自身增益维护；
+> **痛苦**：DoT 最多（腐蚀/虹吸/无常/诅咒），续期负担最重——但如上面说的，**它不需要时间轮**。
+
+#### 术士的三类特殊动作（2026-11-01 站长口径）
+
+| 动作 | 用法 |
+|---|---|
+| **腐蚀等 DoT** | **只有"每 GCD 预期收益 > 暗影箭"时才上**（与暗牧同一把尺子）；低于就不上，直接暗影箭 |
+| **分流（`life tap`）** | 当作**资源填充**：蓝缺口大且血安全时，用一个 GCD 换蓝，比硬打暗影箭划算（具体阈值 `lifetap_hp` / `lifetap_deficit` 交给 Optuna） |
+| **灵魂碎裂（`soul shatter`）** | 当作**消仇恨填充**（⚠ 术士没有"渐隐"，那是牧师的）：**在爆发之前交**，把爆发那段仇恨"腾出来"；**每场战斗只放一次**，不能开局就交 |
+
+#### 术士的仇恨路线（2026-11-01 站长口径，这条决定了他的开局与爆发时机）
+
+```
+开场：先等坦克建立仇恨，不要一上来就爆发
+  ↓
+平稳期：贴着坦克跑（不追求"低仇恨"，追求"刚好不 OT"）
+  ↓
+爆发前：先交灵魂碎裂，把这一段的仇恨额度腾出来
+  ↓
+收尾：**理想情况是 boss 倒地那一刻，自己的仇恨刚好接近 OT 线**
+```
+
+⇒ 所以术士的仇恨判据**不是"越低越好"，而是"贴着上限跑"**：
+
+- `threat_target_ratio`（默认 0.95）：平稳期就往这个比例贴，不要因为怕 OT 而白白少打；
+- 爆发前做**预判**：`当前仇恨 + 这段爆发的预计仇恨 > 危险线` ⇒ 先 `soul shatter` 再爆发；
+- 唯一硬红线是**不能真的 OT**（`> 1.0` 或坦克死亡时溢出）。
+
+### 6.6 萨满（元素 = 恢复）
+
+| 状态 | 增强 | 元素 |
+|---|---|---|
+| `Prep` | 四槽图腾（大地/风/火/水）→ `water shield` ⚠/`lightning shield` | 同左（`water shield` 优先） |
+| `Flee` | `frost shock` → `earthbind totem` → 跑 | `frost shock` → `earthbind totem` |
+| `Recover` | 蓝 < 10% → `shamanistic rage` ⚠/药水 → 平砍 | 药水 → 等回蓝 |
+| `Aoe` | `magma totem` → `chain lightning` → `fire nova totem` ⚠ | `chain lightning` → `magma totem` ⚠ → `lightning bolt` |
+| `Burst` | 饰品 → `bloodlust`/`heroism` → `shamanistic rage` → `stormstrike` | 饰品 → `elemental mastery` → `chain lightning` |
+| `Maintain` | `stormstrike` → `flame shock`(无) → `earth shock` → 平砍 | `flame shock` → `lightning bolt`（`earth shock` 断条时） |
+
+### 6.7 德鲁伊
+
+| 状态 | 野性 Feral | 平衡 Balance |
+|---|---|---|
+| `Prep` | `cat form` → `mark of the wild` | **`moonkin form`（已确认需要这个门）** → `mark of the wild` |
+| `Flee` | `dash` → `bash`? → 跑 | `entangling roots` ⚠ |
+| `Recover` | —（能量自回） | 蓝 < 10% → 药水/激活? |
+| `Aoe` | **无多目标策略（已确认）**：继续按 `Maintain` 单点，不切 AoE 状态 | `hurricane` → `starfire` |
+| `Burst` | 饰品 → `tiger's fury`(能量 ≥ 80) → `rip`/`ferocious bite` | 饰品 → `force of nature` → `starfire` |
+| `Maintain` | `mangle (cat)` → `rip`(无) → 满星 → `ferocious bite` → `shred` → `rake` | `moonfire` → `insect swarm` → `starfire` |
+
+### 6.8 圣骑士（惩戒）
+
+| 状态 | 内容 |
+|---|---|
+| `Prep` | 圣印（按阵营：`seal of blood`/`seal of command`/`seal of righteousness`）→ 光环 |
+| `Flee` | `hammer of justice` → 跑 |
+| `Recover` | 蓝 < `recover_enter` → 停手等回蓝（`seal of wisdom` ⚠） |
+| `Aoe` | **`consecration`（奉献，已确认可用）** + 保持 `Maintain` 的审判/十字军 |
+| `Burst` | 饰品 → `avenging wrath` → `hammer of wrath` → `judgement` → `crusader strike` |
+| `Maintain` | 圣印(剩余 < 2s) → `judgement` → `crusader strike` → `consecration`(蓝 > 15%) |
+
+### 6.9 牧师（暗影）
+
+| 状态 | 内容 |
+|---|---|
+| `Prep` | `shadowform` → `power word: fortitude`(团队) |
+| `Flee` | `psychic scream` → `fade` → 跑 |
+| `Recover` | 蓝 < 10% → `shadowfiend`? ⚠（TBC 无，用大蓝/暗影魔是 WotLK）→ 魔杖 |
+| `Aoe` | **多目标 DoT（已确认）**：给每个目标补 `shadow word: pain` / `vampiric touch`，不切单点。**目标选择与目标数上限按站长 2026-11-01 口径**：① **优先打血量最多的那个**（低血量单位撑不完 DoT，跳不满 = 浪费 GCD）；② **同时挂 DoT 的目标数上限 `multidot_max = 5`**（站长 2026-11-01 定；注意"最舒服的输出环境是 3 目标以内"是**体感结论**，不当作上限），超过 5 个就不再扩、回头集火血量最高的 |
+| `Burst` | 饰品 → `shadow word: death` → `mind blast` |
+| **多目标的取舍判据** | **按"每 GCD 能产出多少伤害"比（2026-11-01 站长口径）**：给新目标上 DoT 前，先算 `DoT 剩余跳数 × 单跳伤害 ÷ 这次施法占用的 GCD（触是读条 1.5s=1 GCD、痛是瞬发=1 GCD）`，再和"把这些 GCD 用在单体循环上（心爆/鞭/灭）的每 GCD 伤害"比。**DoT 的每 GCD 收益更高才铺**，否则不铺、继续单体。**唯一的例外：所有目标都已经挂上 DoT** ⇒ 不用再比，直接维持（续期优先级按到期时间）。 |
+| `Maintain` | **按 GCD 倍数排程（2026-11-01 站长口径）**，不是简单优先级表 —— 详见下 |
+
+#### 暗牧主循环：以 GCD 为单位的时间轮
+
+站长给的模型：**心爆 6 秒 CD = 4 个 GCD**（GCD 1.5s），整个循环应按 **GCD 的倍数**来排：
+
+| 规则 | 内容 |
+|---|---|
+| 排程粒度 | 一切判断按 **GCD（1.5s）** 对齐；心爆 CD(6s) 正好是 4 个 GCD |
+| DoT 续期时机 | **严格等到"结束之后"再续**，不提前覆盖；触有 1.5s 读条 ⇒ 要**提前一个 GCD 起手**，让新触正好落在旧触到期的瞬间 |
+| 避让 | 两个 DoT **不要同时到期**；也**不要卡在心爆的节点**（心爆该放的那一 GCD 不能被续 DoT 占掉） |
+| 因此 | 需要**错开**触与痛的到期时间：如果发现两者将在同一 GCD 到期，就把其中一个**延后一个 GCD** 续（宁可少一跳，也不要挤掉心爆/挤在一起） |
+| 填充 | 剩余拍**先用 `shadow word: death`（灭）填**（2026-11-01 站长补充），CD 没好再用 `mind flay`（引导 3s，按 GCD 计占 2 拍） |
+| 灭的守卫 | 灭对**没死的目标会反伤自己** ⇒ 只在"自身血量安全（> `swd_min_self_hp`，默认 50%）"或"目标血量低于灭的单发伤害（能打死）"时才放；否则跳过、交给 `mind flay` |
+| **消仇恨填充（`fade` / 渐隐）** | **暗牧同样是仇恨大户（2026-11-01 站长口径）** ⇒ `fade` 也是候选填充动作：仇恨档位到 `Throttle`/`Wait` 时，用一个空 GCD 放 `fade` 比硬打一下更值（按"每 GCD 收益"同一把尺子衡量：省下的仇恨 = 后面能多打的 GCD） |
+
+实现形态：`Maintain` 里维护 `nextMB / vtExpire / swpExpire` 三个时间点（都换算成"距现在多少个 GCD"），
+每 tick 先算"这一拍谁到期/谁 CD 好"，再决定本 GCD 的动作；不允许"刚好撞在一起"的拍出现两次以上。
+
+### 6.10 明确标 `Off` 的专精
+
+防护战 / 神圣骑 / 戒律牧 / 神圣牧 / 恢复德 —— 继续交回经典引擎（它们不是 DPS 循环问题，是治疗/坦克职责）。
+
+---
+
+### 7. 站长已确认的口径（2026-10-31）与唯一遗留
+
+| # | 问题 | 结论 |
+|---|---|---|
+| 1 | 术士 `Prep` 用哪种护甲 / 主宠 | **`fel armor` + 恶魔卫士（`summon felguard`）** |
+| 2 | 萨满 `shamanistic rage` 元素能不能用 | **站长也不确定 ⇒ 待实测**（先只在增强里用，元素侧跑 A/B 再定） |
+| 3 | 平衡德形态门 / 猫德多目标 | **需要 `moonkin form` 门**；**猫德没有多目标策略**（保持单点，不切 `Aoe`） |
+| 4 | 猎人 `rapid fire` | **加** |
+| 5 | 盗贼 `Prep` | **主手 `adamantite sharpening stone`（精金磨刀石，物品），副手 `deadly poison`（致命毒药）** |
+| 6 | 惩戒骑 `Aoe` | **用 `consecration`（奉献）** |
+| 7 | 暗牧多目标 | **多目标 DoT**（每个目标补痛 / 吸血鬼之触） |
+
+### 这些确认暴露出的 3 个代码能力缺口
+
+1. **物品使用**：盗贼的精金磨刀石、法师的法力宝石、术士的糖都是"用物品"，不是施法。
+   现有 FSM 只有 `CastSpell` 路线 ⇒ 需要 `UseItemAction` 一类的接口，并在 `Prep` 状态里调用。
+2. **多目标遍历**（⚠ 2026-10-31 修正范围）：**范围技能不算这一类** —— 冰法的暴风雪一次覆盖一片，
+   直接对怪堆放就行，不需要逐个目标检查（站长纠正）。真正需要逐个目标处理的只有
+   **多目标上 DoT**（暗牧的痛/吸血鬼之触、痛苦术的多目标腐蚀）和"看哪只怪还没被标记"这类。
+   快照里现在只有单个 `target` + 一个计数 ⇒ 需要补 **`NearbyEnemy` 列表**（2026-11-01 站长确认），
+   每项至少包含：`guid`、**剩余血量（绝对值 + 百分比）**、距离、**我对它的仇恨**、**坦克对它的仇恨**、
+   以及关键 DoT 的剩余时间（痛 / 触 / 腐蚀 / 献祭 …）。
+   **仇恨必须一起读**（站长 2026-11-01）：多目标时"该不该给它上 DoT / 铺种子"要按仇恨判，
+   否则会出现"铺得最凶的那只正是我快 OT 的那只"。数据来源同 `EvalThreat`（`ThreatManager` + 队里坦克）。
+3. **宠物控制**：术士恶魔卫士、猎人宠物、法师水元素 —— ✅ **2026-10-31 已实现**：
+   `PetPresent()` / `CommandPetAttack()`（每 tick 让宠物咬当前目标，掉队/换目标自动重下）/
+   `SummonPetIfNeeded()`（没宠物才召，失败打 `[DPSFSM-PET]` 三类原因：`not-learned` / `cast-failed` / `no-pet`），
+   另有 10 秒一条 `[DPSFSM-PET] pet=… victim=… dist=…`。冰法实测：水元素**召出来了**（`pet=有`，宠物伤害 9251），
+   `mode=5` 从 801 → **903.5 dps**（同机 `mode=3` 基线 944）。
+
+---
+
+### 8. 通用能力：药水（2026-10-31 已实现）
+
+| 能力 | 规则 | 参数 | 用在哪 |
+|---|---|---|---|
+| **法力药水** | **蓝缺口 > 3000** 就喝（瞬发，不打断输出）；按物品"使用后回蓝（`SPELL_EFFECT_ENERGIZE`）"识别，遍历背包 | `potion_mana_deficit=3000` | 所有有蓝职业的 `Recover` |
+| **加速药水** | **没有蓝的职业**（战士/盗贼）把它当**爆发消耗品**，只在 `Burst` 状态喝 | `haste_potion_item`（0 = 按名字 `Haste Potion` 匹配） | 战/贼的 `Burst` |
+
+两条都做了"不重复尝试"节流（3 秒内不重试）和 `IsSpellReady` 判冷却；喝到会打
+`[DPSFSM] xxx 喝法力药水 / 喝加速药水` 日志，方便验收。
+
+> 按百分比判断法力药水的旧口径（`potion_mana=35%`）降级成"没有蓝上限信息时的兜底"——
+> 因为 35% 对 8000 蓝的号是缺 5200、对 14000 蓝的号是缺 9100，绝对值差太多。
+
+---
+
+### 9. 仇恨管理（跨职业，2026-11-01 站长口径汇总）
+
+**2026-11-28 伤害AOE预计仇恨（本地整服构建通过，鹰道实测未通过）**：一级暴风雪10及其伤害触发42208跳过仇恨门，不将高等级暴风雪整条rank链豁免。其他AOE共用 `AttackAction.cpp → AreaDamageWeight()/AreaDamageShare()/CanFinishWithinTankThreat()`：技能静态完整单怪平均伤害除以施法占用时间；引导用完整引导时长，普通技能用读条／GCD，DoT不拿持续时间作分母，种子含完整DoT加一次脚本爆炸。只计当前确能命中该怪的有效AOE施法／引导及本人仍挂怪的种子，每人一次；同rank链归组，按组平均权重归一化，再除同组人数。候选本人必计，不能确定伤害或锚点的他人不分走HP；不引入实时DPS或意图预约。预计HP份额由核心伤害转仇恨规则换算，保留拯救、天赋与技能系数；这是预计分配，不能保证绝不OT。
+
+`DpsFsm.cpp → FsmAreaCanAffect()/WarlockSeedThreatSafe()` 在全部合法实际覆盖目标中至少50%过门就允许整次AOE，奇数目标须向上取半数；显式仇恨规则和ranked机制上限、目标禁令、CC仍是硬门。普通ST停火与宠物停手保留，但可尝试通过预算的AOE；仅仇恨停火允许保留已准入的AOE施法／引导，地板、机制、目标失效与救急中断仍生效。FSM、普通动作乘数、机制施法入口及命中端共享新口径，普通波及怪不能被命中端再次逐只吞伤害。离线ASan/UBSan：剩余HP／分摊150、动作门26、FSM／Seed／命中32、加亚莱161执行与42静态检查通过；本地WSL完整依赖构建通过，运行件MD5 `620d1b388890cf60d64289496194c367`。新隔离原生鹰道一次起手，观察到种子成功6次／6宿主、爆炸伤害26行、HP预算实际放行3样本，runner停止点击杀21只、完整CSV含关服尾部22只原生敌人；术士发生一次首死，未接战风暴使者，按180秒无前进终止，故未通过完整清场。首死之前已在非战斗状态发生核心下坠，不能将此次死亡直接归因于新AOE预算；同样不能据此证明新预算已降低OT。其后只修近地坠落、保持全部PB源码和初始输入不变进行第二轮：零角色死亡、停止点原生击杀60、种子18成功／18宿主，完整CSV含尾部51条爆炸伤害、81773伤害；回奉献已有实际可达和入圈样本，但仍因180秒无前进终止，未接战风暴使者。不能宣称完整清场或量化OT减少。两轮测试服均正常关闭，原现役服务未变，本轮没有部署云端。
+
+**2026-11-28 后续精英例外（替代上面“一级暴风雪无条件放行／50%适用于所有普通精英”的初版口径）**：站长新要求所有AOE不能令精英OT。普通非精英保留一级暴风雪放行和剩余HP分摊50%门；原生 `Creature::IsElite()` 的目标逐只硬门，不能用多数普通怪稀释，也不能靠HP尾窗、保护祝福、配置ignore threat绕过。`AttackAction.cpp → AreaDamageThreat()/WaitingForTankThreat()` 用当前自身仇恨加本次完整伤害的预计仇恨，保留原有百分比／坦克领先量／机制上限；伤害预览复用核心系数且不消耗spellmod。原生随机／无仇恨机制沿既有机制口径。一级暴风雪对精英同样受此门，未知伤害效果不当成零伤害放行。FSM、种子范围及共享命中入口执行一致规则。这是技能施放时的保守预计，不能保证其它玩家后续行为、原生仇恨重置或多技能并发后永不OT；离线／构建与原生鹰道验收各自记实，不以公式替代实测。
+
+**总原则**：仇恨**不是越低越好，而是贴着上限跑** —— 理想状态是 boss 倒地那一刻自己刚好接近 OT。
+差别只在"腾额度的成本"：成本越低，就越敢贴着跑。
+
+| 职业 | 技能 | 是否占 GCD | CD | 额外收益 | 用法 |
+|---|---|---|---|---|---|
+| **猎人** | `feign death` 假死 | **不占** | 短 | — | **到线就放**，不用犹豫（成本≈0） |
+| **盗贼** | `vanish` 消失 | 占 | 长 | **可接 `garrote` 锁喉**（潜行起手技能 ⇒ 消失本身也变成一段输出） | 快到线时放，**顺手补一发锁喉**；等于"消仇恨 + 打伤害"二合一 |
+| **术士** | `soul shatter` 灵魂碎裂 | 占 | 长（每场一次） | — | **压在爆发之前**，把这段的额度腾出来 |
+| **暗牧** | `fade` 渐隐 | 占 | 短 | — | 进"每 GCD 收益"比较，到线就放 |
+| **法师** | `invisibility` 隐身 | 占（**有读条**） | 中 | — | 成本最高：只在"仇恨已高且接下来能安全读完条"时用；不是紧急手段 |
+
+**推论**：
+- 猎人的 `threat_target_ratio` 可以开到最高（0.98+），盗贼次之（消失还倒赚一发锁喉），
+  术士要用"预判爆发仇恨"的方式提前交，法师要留出读条时间窗口。
+- 所有"消仇恨"都要**释放后校验仇恨真的降了**（假死会失败、消失可能被打断），
+  否则会出现"以为清了额度、结果继续超量输出"的二次 OT。
+
+
+
+
+
+
+---
+
+### 10. 2026-11-01 讨论定稿（一次写入；与前文冲突时以本节为准）
+
+### 10.1 三条通用修正
+
+**2026-11-11 战斗反馈后续（本地已编译，云端未部署）**：`DpsFsm.cpp → BuildSnapshot()` 只把属于当前目标的连击点交给盗贼/猫德，避免换怪后拿上一目标五星进入终结技失败与等待。`TickRogueMaintain()` 用实际终结技能量成本（剔骨35）替代默认45点囤能；目标≤25%且至少2星时先泄星、不续切割，长战保留五星与切割维护。`TickInner()` 的公共GCD门对坦克保留扫描/切目标/非GCD接怪机会，每项技能仍接受核心冷却校验，读条中不强插技能。`AttackAction.cpp → WaitingForTankThreat()` 固定500/1000/1500领先只作为开场准入；持续仇恨门统一`DpsFsmPolicy.h → TankThreatHolds()`，即DPS达到坦克仇恨的配置百分比才停火，零坦克仇恨仍等待。旧代码同时全程要求固定差值、且百分比方向相反，可能导致精英小怪长时间停火。保留普通prio5、特殊豁免与无坦克/治疗职责规则。
+
+验证：WSL完整构建exit0，MD5 `9cc0002e5b0f727ade098cf0f2a52b63`；生产函数抽取测试通过（短目标2/4星剔骨、35点可放/34点等待、常规攒星及英勇各保护条件），既有policy回归54项通过。本地Hothkick29单目标45秒实际剔骨26865×2、切割×2、邪恶攻击×17、白字67次；该轮目标实际100%血，不能称为低血木桩验收。独立防战Rararni54三怪+竞争者35秒：FSM嘲讽1次、三怪回主坦、死亡0。三坦并发样本共用场地，已排除横向比较；防骑旧角色仍在战斗导致事务拒绝，不能计通过。副本557五人样本未正常起战，不能宣称精英仇恨门已实地全部验收；尚需现场复测实际停火恢复和各坦克响应延迟。英勇实测见§10.4。
+
+1. **火法灼烧的维护阈值按"3 次施法的容错"算**：`scorch_refresh_ms ≈ 3 × 灼烧读条 ≈ 4500~5000ms`（30 秒轴，剩 5 秒开始补）。
+   理由是它**是 debuff 不是 DoT**：提前覆盖不吃最后一跳，而一次抵抗就要从 0 重叠 5 层 ⇒ 宁可早补；连续三次全抵抗概率可忽略。
+2. **预计战斗时长来自 boss 策略**（数据），FSM 不猜；读不到用 `fight_length_default=180s`。整场只在开场确定一次，仅当实际时长超过估计 1.2 倍时才允许切换到长战斗档。
+3. **装备**：四档（100~115 / 115~125 / 125~138 / 138~151）+ 补 slot 14 + 套装按**占比×提升**折分 + 站长取舍表作为否决/兜底。
+
+### 10.2 猫德（Feral）：围绕"能量 tick 相位"的排程
+**核心状态不是能量值，而是"距离下一跳回能还有多久"**（能量 2 秒一跳、20 点、受天赋影响）。
+```
+循环 = 变身（Furor 给 40 能量）→ 在回能第一秒把技能打出去 → 下一跳回能前完成下一次变身
+```
+| 情况 | 处理 |
+|---|---|
+| **撕碎（42 能量）** | 差 2 点也要等**两跳**才够 ⇒ **不值得等，直接变身**（变身立刻给 40） |
+| **割裂（30 能量）** | 能量接近 30 ⇒ **可以多等一跳**把它打出去（比变身省一次蓝） |
+| **节能施法（免费技能）** | 多打这一发会与 2 秒相位**错开** ⇒ **多等一跳对齐**（不是白赚） |
+| **裂伤** | 队里有熊坦 ⇒ 熊坦的裂伤已在，**自己不补**；没有 ⇒ 自己补 |
+| **变身蓝耗** | 只要"还够一次变身"就继续变；不够就靠法力药水回蓝（`powershift_min_mana` 只作可行性判断） |
+| 都不行 | `Hold` 等 tick（记得 `SetFacingToObject`，否则白字 BAD_FACING） |
+
+### 10.3 惩戒骑（Retribution）：**平砍计时驱动**，不是 6 秒周期
+**圣印舞是最高优先，高于十字军打击。**
+| 项 | 规则 |
+|---|---|
+| 机制 | 挂**命令**时切**鲜血**（联盟=正义），命令会多留 **0.3~0.4 秒**；平砍若落在窗口内 ⇒ **一刀双印**（约 +10%） |
+| 等级 | **命令用 1 级**（平砍触发与等级无关，只影响审判；舞不用它审判 ⇒ 省蓝）；**鲜血用满级** |
+| 节奏 | **2 刀 1 舞**（`twist_every_swings=2`）；急速越高舞越密 |
+| 优先级 | 圣印舞 > 十字军打击 > 审判 > 奉献/驱邪 |
+| 审判禁区 | **绝不在平砍前审判**（会吃掉当前圣印让这刀落空）；放在两次平砍之间，放完立刻补下一轮圣印 |
+| 填充 | 奉献：单体 1 级、**翅膀期间满级**；驱邪仅对亡灵/恶魔；蓝紧时最先舍弃它们 |
+| 爆发 | 复仇之怒 + 饰品 + 加速药水同步；**≤2 分钟**等嗜血后半段再开，**>2 分钟**开场就开（要第二次） |
+| AOE | 3 目标以上奉献优先，但蓝会抽干 ⇒ 蓝紧退回 1 级甚至放弃；神圣愤怒仅亡灵/恶魔 |
+| 回蓝 | 智慧审判/祝福、大蓝/黑暗符文、**碰瓷**（吃可预测伤害→被治疗→灵魂协调回蓝）；最后才用智慧圣印替换鲜血 |
+| ⚠ 风险 | **触发型急速会打乱平砍计时**（龙脊类）⇒ 舞窗口错位；配装优先固定急速，或触发时把 `twist_every_swings` +1 |
+| 定位 | **公认垫底**：做到"舞能触发、十字军/审判不断、奉献按蓝降级"即达标，不投入极限调参 |
+
+### 10.4 萨满：图腾是**给队伍配的**
+
+**2026-11-12 根基专项（本地，未部署）**：艾吉斯556/18473的能力行原 `has_spell=0`，抑制既有根基选择；本地改为1后实战出现8177。38245/43309是可重定向魔法，未设置核心 `Unit.cpp → SelectMagnetTarget()` 排除的能力/禁止重定向/无视免疫标志，恢复萨52实际已学8177。`DpsFsm.cpp → ShDesiredTotem()` 将根基选择扩至准备阶段；`ShTickGroundingProtection()`在即时逃生之后、普通机制动作之前，服从真实15秒类别冷却、已有空气槽、技能tick预算及资源，不打断进行中的治疗。`ShUpdateTotemThreat()`补入40码同实例已知交战victim/队友攻击者，不因Boss暂时不可攻击就丢掉施法能力；不改变攻击资格，不加入未参战怪。`TickSurvivalInstants()`在读条/地板避险持有移动权时允许根基瞬发，保持FSM来源及原生施法路径，不调用停步/追击动作。
+
+原生普通艾吉斯只读快照：0.953秒实际空气槽entry5925、创建法术8177、队友8178光环；9.684秒对法师47变羊结束时图腾死亡，随后光环消失、法师未变羊；54.594秒对恢复萨52同样过程。日志有根基自身消耗法术45317，状态链支持正常吸收，不宣称每次施法都有覆盖。c07样本58.750秒在38197读条仍持续时补出根基，前后spline均101、位置保持安全，未重新发送移动路径；这是安全停下期间的瞬发，不冒称已采到持续跑动中的同帧施法。真实保护函数、已知敌人准入、法术源/终点回归及对应负对照通过；普通最终五人魔爆免伤样本见躲地板章，英雄根基对象/光环有证据，英雄魔爆未覆盖。
+
+静态数据仅更新独立包 `contrib/playerbot-data/tbc` 的避险表（保留原两条火焰新星、加音爆/魔爆四条与break_los）及控制能力表目标行；manifest全65表完整性检查通过，独立临时库两表新建/重复导入、旧结构拒绝、先查列再迁移和再导入均通过。已有避险表缺列才执行该包migrations下的显式ALTER；不得把本地整包角色运行数据复制生产。云端未执行本轮结构或行更新，后续发布必须核对配套数据。
+
+
+**2026-11-12 英勇/嗜血改为手动请求（取代下段自动触发口径）**：`PlayerbotAI.cpp → HandleCommand()/UpdateAIInternal()`识别同组真人在小队/团队/团长/团队警告频道发出的中文英勇或嗜血字面命令，只排队一次请求，由后续AI更新尝试；耳语、说话、系统及addon语言不接收，分号分隔的普通聊天仍可经既有递归接受，不应描述为整条消息必须唯一字面量。`DpsFsm.cpp` 的原 `ShTickPartyHaste()`及旧萨满轮转、`BurstStrategy.cpp → InitCombatTriggers()`、`ShamanStrategy.cpp → ShamanBoostStrategy::InitCombatTriggers()`中的自动触发入口已撤除；未请求的50次夹具更新无施法尝试。请求服从真实施法入口的拒绝/重试、急救优先、正在施法和技能预算，地图/实例改变、脱战、到期、死亡、离组、请求者离开或已有加速会取消；可在脱战请求并施放，重复有效请求可刷新墙钟期限，更新之间未观察到的离组重进/脱战再进不作独立生命周期识别。
+
+验证证据：`_agent_tmp/manual_haste_20261112/tests/RESULT.md`记录真实生产代码块抽取的**125 checks通过、0失败，4个独立变异全部检出**（不是额外500项功能测试）；覆盖语言递归保持、有效请求、取消、拒绝重试、紧急治疗预测与阈值。组员/法术API、时钟、资源与患者集合为mock，不等于完整模块构建或游戏/SIM实测；真实核心冷却/GCD/控制、LOS/射程、聊天传输及伤害采样仍需原生验收。原始生成夹具、提取hash、运行日志和变异记录保留原位。
+
+**2026-11-11 英勇/嗜血历史验证（自动触发已被上段2026-11-12手动请求取代）**：云端新旧萨满实际都已学2825或32182，问题不在训练。旧`TickShaman()`有两次调用，而当前`TickShamanFsm()`与恢复治疗派发没有对应动作。新增`ShTickPartyHaste()`给元素/增强和恢复共用：已组队、已战斗、非读条且本体没有2825/32182时尝试自己实际学会的阵营技能，遵守原版小队范围/核心GCD与冷却，不新增WLK疲劳机制。恢复萨仍先急救及开场预读，再释放加速，优于普通图腾和维护。生产函数抽取行为测试覆盖两阵营、已有任意加速、未组队、脱战、读条、未学、非萨满及关闭参数。真实恢复萨Kirioa52两人组队、稳定100HP/s承伤35秒样本已记录`[DPSFSM-SH-HASTE] Kirioa cast=heroism`，只1次；该样本不等于元素/增强和部落实地全部验收。当前最新构建信息见§10.1，下文MD5与213断言是前轮图腾验证基线。
+
+**当前实现（2026-11-11）**：`DpsFsm.cpp → ShSyncTotemSlot()` 优先按核心实际图腾对象、`GetCreatedBySpellId()` 与剩余时间修正账本；已观察对象死亡/消失则清账。历史 §10.53 的空槽样本不能推广为“槽位必空”：DBC 中土=1、火=0，元素/战栗都走 `DoSummonTotem()` 登记槽位。未观察到对象时仍保留施法成功账本，兼容旧样本，不能凭一次空槽反复重插。
+
+- 战栗旧代码仍在 `PlayerbotAI.cpp`，但与 FSM 双写土槽；旧代码把任意土图腾当战栗，扫描只含自身攻击者/当前目标，多萨满还共用线程级节流。现删除 raw `CastSpell` 循环，三系统一走 `ShUpdateTotemThreat()` / `ShDesiredTotem()` / `ShTickFearProtection()`。扫描40码交战敌人，保留 `ai_playerbot_cc_creature.has_fear/has_spell`；脱战只允许准备窗口已选目标提供恐惧情报。每bot独立250ms节流，情报每图60秒缓存。
+- 战栗提前铺、覆盖普通土图腾与土元素，恐惧读条允许按原指令1秒节流重插，但服从真实GCD/资源/施法检查；只允许中断输出读条，不打断正在进行的治疗。核心不允许恐惧中施放8143，已删除“自身被恐惧/困惑才插”的死分支。战栗实际30码、每3秒解魅惑/恐惧/睡眠，不解困惑/惊骇。`ShTotemNeed()` 对战栗按30码判断走远重铺。
+- 土元素：已交战普通怪正在攻击本小队非坦克、其血量≤50%时救场；不拿Boss试嘲讽，不覆盖战栗。火元素：已交战Boss或至少3只交战怪、目标血量>20%、坦克仇恨准入后使用。三系共用，恢复萨常规元素施放仍处在治疗非急救维护阶段。两者只在战斗部署，遵守核心20分钟自身CD和2分钟共享类别CD；未学/冷却时回普通图腾。
+- 已在场元素优先保留，不因普通增益维护、准备阶段、走远或临近到期把长CD图腾反复重插/覆盖；战栗需求是土元素保护的例外。根基出现法系威胁时优先空气槽，图腾舞暂退并归零相位。
+- 数据来源：`ObjectMgr.cpp → LoadCreatureTemplateSpells()`会从旧表`creature_template_spells`构造默认列表。本地已有5913→8145、15430→33663、15439→32982，后两张法术effect3召15352/15438，召唤链完整；仅查新表`creature_spell_list`为空不能判定缺数据。本次无持久数据库变更、不交付数据SQL。
+- 验证：最终集中WSL构建exit0，二进制MD5 `8847a068d7bd910f3e80de9834049fd3`；两份目标源码Windows/WSL逐份SHA256一致，diff --check通过。规划/真实槽位同步151断言+威胁检测62断言（合计213，生产函数抽取、依赖stub、ASan/UBSan）通过，4个变异自检全部检出。最终本地运行：Kirioa52三假人45秒，2894火元素1次，实际Greater Fire Elemental接战；临时已知恐惧情报样本45秒，8143战栗1次且4槽维护稳定，无常驻条件下反复重插。临时情报已撤回；没验证真实恐惧落地后的解除时刻、土元素副本救场或三系全副本实战。云端未改。
+
+| 专精 | 大地 | 火焰 | 水 | 空气 |
+|---|---|---|---|---|
+| **增强** | 大地之力 | **熔岩**（常规/多目标）/ **灼热**（单体/移动）/ 火元素（Boss 爆发，长 CD） | 法力之泉（特定毒/疾病才净化） | **风怒**；队里已有多名增强时改**空气之怒**；进阶**图腾舞**（风怒 10 秒 → 立刻换风之优雅，两种增益并存） |
+| **元素** | 石肤/战栗/地缚（功能性优先，进攻性最低） | **天怒图腾**（3% 命中 + 3% 法爆，法系核心）/ 火元素（极限爆发） | 法力之泉 | **空气之怒**（法术强度）；自保/打断时换**根基** |
+| **恢复** | 按队伍需要 | 按队伍需要 | 治疗之泉/法力之泉 | 按队伍需要 |
+
+### 10.5 痛苦术
+- **没有"心爆"式 6 秒锚点** ⇒ 不需要时间轮：`DoT 到期续期` + `剩余 GCD 用 暗影箭 填`（**2026-12-05 站长口径：填充技是暗影箭，不是吸取生命**）。
+- DoT 上不上，用**每 GCD 收益**判据（剩余跳数 × 单跳 ÷ 占用 GCD > 填充技）。
+- 多目标：**优先血多的目标**，同时挂 DoT 的目标数上限 **5**；超过就不再扩、回头集火血最多的。
+- 特殊动作：`life tap` = 资源填充；`soul shatter` = 每场一次的消仇恨（爆发前预判着交）；**仇恨贴着上限跑**（`threat_target_ratio≈0.95`，理想是 boss 倒地时刚好接近 OT）。
+
+### 10.6 恶魔术
+- 复杂度介于毁灭与痛苦之间：**宠物 + 自身增益维护**是额外负担。
+- `Prep`：`fel armor` + 召唤恶魔卫士（未学会则退到小鬼）。
+- 循环同毁灭（诅咒/腐蚀 upkeep + 暗影箭），差别在宠物与增益；`kill command` 类只有在宠物体系里有意义（猎人的那套不能直接套）。
+
+### 10.7 暗牧（时间轮，最复杂）
+- 沿用前文"GCD 时间轮"：`nextMB / vtExpire / swpExpire`，**心爆 6s = 4 GCD**；DoT **严格到期后再续**，触因有 1.5s 读条要**提前一个 GCD 起手**；两个 DoT 不许同时到期、也不许卡心爆的拍。
+- 填充：**灭**（有守卫：自身血量 > `swd_min_self_hp` 或目标能被打死）→ **精神鞭笞**。
+- **渐隐（fade）是暗牧的消仇恨填充**（短 CD、占 GCD，进"每 GCD 收益"比较）；暗牧是仇恨大户。
+- 多目标：目标数上限 **5**、优先血多；用**每 GCD 收益**判据决定铺不铺。
+
+**2026-11-29 加亚莱输出职责与首次实测中断**：`DpsFsm.cpp → TryEncounterAddFocus()/TickEncounterAddPriority()` 让非幼龙群怪DPS在危险处理后、普通站位及读条/反应等待前转火；近战先选中再追击，远程保留真实射程/LOS。有幼龙时法师/术士先群怪，保留原生放蛋keep和种子；`TryJanalaiHatcherControl()` 在输出距离内经原生准入尝试击晕/减速，控制拒绝不吞掉输出机会。57c7ad14首次单次实战观察37.269秒即SIGSEGV，末次Boss90.676%、十人存活、仅3只幼龙出生、尚无炸弹，不能视为全场通过。原生记录确认奶萨844团刷、奶骑1078优先熊坦185、戒律牧1036优先防骑2138；元素萨对首个非keep孵化者使用frost shock，首左击杀，右侧仍keep，尚无首右释放后击杀耗时样本。
+
+此次崩溃已定位并修复：kernel IP0x1e4efca位于 `TryJanalaiHatcherControl()`，空victim传入 `JanalaiTactics.h → IsHatcher()` 触发读取0x48；控制入口及同批 `TickBossStrategy()` 新门补充目标非空检查。新增空victim与正常仇恨等待夹具在旧实现由ASan/UBSan复现同一空指针，修复后90项生产函数与6项调用顺序检查通过，WSL完整构建MD5 `4529caa83d620282aba706207e8fe401`，本地8086已恢复该版本，十人复活脱战停在副本外。attempt8轮遵守一次开战，修复后当轮未再次开战；该时点尚无修复版完整实战，后续attempt9见下段。证据在 `_agent_tmp/janalai_continue_20261129/attempt8/`、`audit8/`、`fix18/`；崩溃版二进制另存本地backups。
+
+**2026-11-29 attempt9完整实战补充与更正**：同版4529caa8仅开战一次，72.746秒团灭，末次Boss87.534%，未再次崩溃。第一对先杀24504已在左右0/0孵化时完成；累计20只时左右计数10/10、keep仍为23818，直到累计40只、两侧20/20才解除，解除至死亡8.403–9.514秒，撤回“首20后已经解除、仅击杀太慢才放出后20”的解释。全场只出现第一对孵化者，40幼龙生7死33剩，不能把tracker前20/后20当作两轮。单体输出已有仇恨豁免：PossibleAttackTargetsValue.cpp → NoThreatWait()、AttackAction.cpp → ShouldControlThreat()、DpsFsm.cpp → EvalThreat()；本地两个entry无显式仇恨覆盖规则，keep禁杀独立生效；两种孵化者模板Rank均0，精英AOE额外门不适用，普通范围伤害同样豁免仇恨等待。2026-11-29后续蛋源核查已补足原因：先杀者在首只幼龙出生前死亡，第三次孵化施法却同批命中南侧1蛋、北侧2蛋；40个蛋GUID均与数据库坐标对应，左右10/10是真实跨侧孵化，计数未算错。存活孵化者实测停在Y1132，当前42471半径99码覆盖两侧40蛋，原脚本只按蛋entry选取、没有路线侧过滤。已修 boss_janalai.cpp → npc_amanishi_hatcherAI::MovementInform()/CanHatchEgg()/HatchEggs::OnCheckTarget()：在清除移动发生器前保存本趟路线，在随机数量裁剪前仅保留本侧蛋；切侧到达后更新路线，保留原数量递增、施法间隔、计数及单侧20只解除条件。生产AI/法术类夹具在旧代码复现跨侧，修复后ASan/UBSan回归通过，本地WSL完整构建7c52b92eefa866983c2f7f8a115b6be1、同步回读changed0；fix19实现轮0次开战，彼时运行件仍4529caa8；后续attempt10已切到7c52b92e单次复测，见下段。侧过滤修复未处理提前停在非数据库终点的移动链路。详见 _agent_tmp/janalai_continue_20261129/fix19/RESULT.md。10名玩家共11次死亡（吐息3、幼龙近战7、幼龙43299一次）；844实际为奶萨/rsham，旧称奶德更正，21169自我复活及其后20%血量存活采样确认第二次死亡，不能去重。术士在首只幼龙出生前即被吐息点名击杀。炸弹42630直接致死0、逃生失败/路径拒绝0，仅为本场记录，不称全场通过。终态封存后独立清理，十人存活脱战场外，PID419/8086及运行MD5保持。本轮未改生产逻辑、未编译/重启或再次开战；证据入口 _agent_tmp/janalai_continue_20261129/attempt9/RESULT.md 与 audit9/。
+
+**2026-11-29 attempt10及后续移动核查**：7c52b92e仅一次开战，55.998秒团灭，Boss86.764%，只出现第一对孵化者，40幼龙生3死37剩。应先杀的24504/9000369整场850帧固定在(-76.907,1156.127,5.267)，全团LOS均0、HP6986未降，却在召唤约2.8秒后开始孵左侧蛋；23818正常到右侧数据库终点，解除keep后获得转火但团灭仍2324血。十人十死，CSV漏最后奶萨死亡，原生补齐；首死前37幼龙中19打牧师、仅2打防骑，最高级奉献虽命中37只仍未接稳。本场无炸弹生成，不能验收炸弹逃生；终态后独立清理，十人存活脱战场外，PID1455/8086、运行MD5保持。后续问题核查0次开战、未改生产代码：历史attempt5/7能到平台，attempt9停Y1132、attempt10一只停场外；fix17全树构建已带入同期通用身体碰撞改动，不能把源码提交未包含该改动等同运行件未包含。MovementCollision.h → IsServerDrivenMover()/ChecksMovementCollision()/MovementSegmentClear()覆盖服务器控制bot和NPC，排除真人及飞行等不适用状态；仅bot清除CAN_FLY的改动不能代表整个身体碰撞检查只影响bot。真实VMAP/Detour离线用本场坐标、DB路点与DB/DBC模型尺寸复现：15条过滤组合路径均有完整走廊，attempt9停点下一段旧射线通过、新身体检查fraction0.930460155阻挡，左侧第二路点段对应0.728226244；出生点附近64方向旧新均通过，未证明原地身体重叠。WaypointMovementGenerator.cpp → Update()/OnArrived()把Finalized当作到达，而碰撞中断同样设置Finalized；孵化者MovementInform()据末路点回调开始孵蛋，存在失败/中断误报到达的明确通路。离线未完整执行owner-based PathFinder，也没有当场NPC精确样条/Launch拒绝日志，不冒充实战根因逐段确证；该轮曾要求修复不做地图/NPC豁免；2026-11-29 后续站长明确取消普通NPC身体碰撞检查，此口径已由下述fix20替代，bot仍保留身体检查。完整报告及原始证据在 _agent_tmp/janalai_continue_20261129/attempt10/RESULT.md、audit10/。
+
+**2026-11-29 fix20 / attempt11 / fix21（通用奉献优先）**：按站长明确指令，MovementCollision.h → ChecksMovementCollision()仅对服务器bot玩家启用身体碰撞检查，普通NPC地面/游泳移动跳过该检查，IsServerDrivenMover()及其他寻路语义未改，无地图白名单。生产门回归开启PB为28用例1158断言、核心无PB为20用例1115断言，旧门负对照失败；WSL完整构建d64e68a7后只跑一次attempt11，179.056秒团灭、Boss65.379%。两对孵化者均回到平台并全部死亡，无第三对；首对先杀一只发生在孵化前，保留者右20左0后解除，解除至死6.694–7.799秒；第二对保留者解除至死8.449–9.577秒，仍不能称“到射程立即击杀”验收通过。40幼龙首批20全死、次批死8余12。冰法首死时4只幼龙对冰法仇恨1372、防骑548–961，曾被防骑持有后丢失，属于实质OT；奶萨首死时末4只幼龙满血，骑163/萨361、骑未造成伤害且未曾正仇恨持有，属于接怪尚未建立足够仇恨。防骑随后在剩余15只均攻击自己时阵亡，不能等同未接住。两波满级奉献分别250/319次伤害、覆盖各20只，覆盖过不等于持续拉稳；WL保护实际触发。十人十死；炸弹直接致死0，但仍有3次movepath-no-spline及44次bot路径身体碰撞拒绝，不验收逃生100%。封存终态后独立清理十人存活脱战场外，PID2317/8086/d64e保持。后续按站长“第一只入圈就奉献、优先于其他技能”的通用口径，DpsFsm.cpp → PalConsecrationWorth()把旁侧交战怪门槛2改1；提取PalConsecrate()供PalMaintain()和TickSurvivalInstants()共用，在地板危险移动之后、保护/救场/嘲讽/Boss维护之前争取第一可用施法机会，保留原生GCD/CD/消耗/完整AOE准入，保留既有幼龙两波蓝量策略及收集坦不打Boss普通循环。生产函数离线74动态+5静态通过，恢复两怪门槛及移除提前调用的负对照分别失败3/1项；地板优先27断言及负对照通过；WSL完整构建82d77b2bd4828f46eebe17ce83529d68通过，14个相关C++源前后未变。fix21仅离线及编译，本轮实战额度已用，不再追加开战，新优先级尚未游戏验收。详报 _agent_tmp/janalai_continue_20261129/attempt11/RESULT.md、audit11/、fix21/RESULT.md。
+
+**2026-11-29 attempt12 / fix22（累计10只入圈、按血量选AOE中心）**：fix21运行件82d77b2b只开战一次，175.063秒团灭，Boss剩69.332%。两对孵化者全部死亡，无第三对；保留者解除至死第一波6.780–7.832秒、第二波5.796–6.805秒，立即击杀目标仍未通过。40幼龙首波20全死、次波死5余15。第一波术士首死前7只打术士，其中4只曾由防骑正仇恨持有后丢失，3只尚未建立持有；不能把7只全部称为实质OT。第二波防骑在剩余18只均打自己时死亡，属于持有状态阵亡。奶萨释放复生后再死，原生合计10人11死；炸弹直接致死0，但奶骑仍有3次no-candidate，不能验收逃生100%。终态先封存后清理，10人存活脱战场外，PID3658/8086/82d77b2b保持。两颗种子实际中心9000377、9000375，未观察到覆盖旧种子；二者开始均早于累计第10只中心距离≤8码的保守快照时刻，不能把该快照时间当作完整原生命中范围。按站长最新口径，DpsFsm.cpp → JanalaiAoeReady()/ResetJanalaiAoeEntries()以收集坦共享内存按原生IsWithinDistInMap及pal_cons_radius（默认8码）累计不同幼龙GUID，默认第10只才允许伤害AOE；同波死亡/离圈不回关，下波、换实例或脱战重置。PalConsecrate()持续观察入圈且坦克不受该门槛限制，仍从第一只入圈争取奉献；FsmAreaCanAffect()/WarlockSeedThreatSafe()/JanalaiSeedTarget()/TryEncounterAddAoe()接同一门禁。JanalaiSeedPreferred()既有剩余血量优先及自身种子排除保留；TryThreatAllowedAoe()通用候选先按当前剩余血量、再按覆盖数排序，不按地图限制，不新增掉血速度或弹道寿命推算。离线与编译证据见 _agent_tmp/janalai_continue_20261129/fix22/health_only/；该阶段仅编译，2026-11-29 已由下述attempt13实测结果更新。attempt12原始及审计在attempt12/、audit12/。
+
+**2026-11-29 attempt13（fix22原生全场）**：使用17683b65000d0a36e44d5b3a0dd11ec7，原本地8086正常重启后仅一次原生开战，390.108秒击杀Boss，结束8人存活。两波各20只全部原生死亡，首波清完0人死亡，第二波清完已有冰法1死；术士、防骑均存活。两波第10只入圈原生ms分别117061/196965，首波第一颗种子117890，门槛后才出现伤害AOE；坦克奉献不等10只。两对4名孵化者全部死亡，无第三对；保留者解除至死第一波6.751–7.818秒、第二波7.537–8.674秒，立即击杀口径尚未通过。2次玩家死亡与CSV/原生一致：冰法先承受幼龙近战、末状态14.8%血后Boss43140致命，末幼龙快照19只中16看防骑、2看冰法、1看奶骑；该2只曾由防骑持有，但末帧防骑575.691仍高于冰法490.470，不据单帧差值判定整段OT。奶骑后期在(-33.22,1180.32)死于43114火墙，死前危险/unsafe均0。炸弹42630直接致死0，仍有元素萨6次no-candidate，安全终点判定全部失败且未进入寻路，不称逃生通过。种子27243共14起手、8完成、7个完成宿主；27285实际伤害64行73425。原生连续同中心起手5对；本地现行spell_template确认27243弹速28，JanalaiSeedTarget()/WarlockSeedThreatSafe()只排除已生效的自身种子，飞行期尚无光环时可再次选同中心；本场无光环应用/移除轨迹，不能把重复起手等同已证覆盖，也不能验收防覆盖完成。314871行原生证据先封存后清理，10人存活脱战场外，PID5521/8086/17683b65保持；无第二次开战或生产代码改动。详报 _agent_tmp/janalai_continue_20261129/attempt13/RESULT.md、audit13/final_analysis.json。
+
+**2026-12-05 加亚莱卡住与全图查询修正：** `JanalaiBombGrid.h → Tick()` 在非炸弹阶段原来每 tick 释放 BossMechanic，误停共享所有者的普通带位；改为只释放实际参与炸弹格点且 spline 仍匹配的成员，一次释放后删除记录，保留后来替换的路线。`JanalaiTactics.h → ArenaCreatures()` 用舞台中心60码已加载Cell查询替代 Firewalls/Hatchlings/WarlockWork/CollectorRecovering 四处全图怪物遍历；`DpsFsm.cpp → TryEncounterAddFocus()` 的加亚莱分支复用该查询，保留每 tick 当前目标重评分。术士AOE默认15来自2026-12-01的620c1338，本轮未改，其他职业默认10。控制器585、AOE305及静态51、阵型1204、战术87、孵化者90及接线6离线检查通过；旧控制器负对照检出误停。FixedPack旧/新同样3项失败，LooseRecovery旧/新同样提取签名漂移，未冒称全绿。最终WSL整服编译成功、同步零差异，完整MD5 `f8c9cbc17976d8af1a8f3dee4059067b`；无本轮原生Boss战斗或CPU基准，不能据离线检查宣称游戏卡顿已消失。证据位于工作区 `_agent_tmp/stuck_audit_20261205/`；格鲁尔后续修改单独暂存，未进入该产物。
+
+**2026-12-05 增量炸弹与固定火墙缓存：** `JanalaiBombGrid.h → Update()` 原来已有炸弹GUID去重，本次进一步跳过已排除格点；每波开始缓存实际爆炸半径加团队最大角色体积及1码阈值，旧炸弹不重复读坐标或排格。固定火墙首次观测后缓存边界/火墙圆的格点掩码，跨炸弹波复用；角色体积阈值变大时重建，已验证不可达点跨波保持排除。仅查询舞台60码已加载格子，不扫描全地图。生产控制器1270项离线检查通过，覆盖稳定tick不重读旧炸弹/火墙、新炸弹单调排除、跨波固定边界及不可达点保持；世界、法术和导航是显式替身，未新增加亚莱实战或CPU基准。包含这项改动及格鲁尔恢复的最新整服MD5为 `0a30ed751d8585077b65b317c947309b`，先前独立加亚莱发布队列产物不变。
+
+**2026-12-05 公共开怪职责补齐战前查询：** 云端20:29只读快照仍为PID61504、MD5 `3a759e0b6d23eb5fb48ae859337774e0`，此前修复尚在零真人队列，6真人在线未临时重启。instance5日志中20:26:35防骑Astalmar对23578发起飞盾开怪，20:26:37成功，熊Elyndria在20:26:43才收到另一条开怪请求。`TankPullOrders.h → Assign()` 原先先要求 `HasAssignedOwner()` 才读取公共职责，而后者通常只认可已建立的战斗运行态，战前就位分配被跳过，退回最近坦克。现统一在战前直接查询 `EncounterGroupRuntime.cpp → PlannedOwner()`，所有Boss的pull/push复用这条公共分配路径，已有职责优先于距离及旧订单；加亚莱未覆盖时复用原有 `JanalaiTactics.h → AssignTanks()`，不另写一套职业排序。同一聊天ID去重、授权、距离与控制条件保留。
+
+272项生产分配/命令回归及10个负对照通过；还原旧战斗运行态前置门时，新用例明确出现4项抢错坦克失败。覆盖战前无运行态、广播两种送达顺序、近处防骑队长与远处熊、同命令只起手一次，世界/就位快照和施法执行仍是显式替身。该云端战斗在20:27:39和20:28:09实际进入炸弹格点分支，首波有4名bot路径blocked、两人死于42630，不能说全部战斗策略从未运行。站长报告熊开怪后仍不就位，与旧版非炸弹tick误释放公共BossMechanic所有权的已确认缺陷吻合；本场缺移动所有权轨迹，尚不能断言这是全部原因。前述成员/spline匹配后才释放的修复保留，线上改善待修复产物生效后核验，不用离线回归冒称已就位。
+
+**2026-12-05 双坦分流回归修正：** 站长指出此前双坦分工改动可能导致Boss战走位退化。追溯 `0661699d` 后，`TankSplit.h → PullOwner()` 将手动开怪登记作为持续目标归属；`Decide()/AllowsPullAttack()` 先处理这个独占归属，再处理战斗职责，只有格鲁尔写了专门提前分支。明确后果是战斗已指定另一坦克或共同坦克时，仍可能被旧开怪归属拒绝；`DpsFsm.cpp → TankApproach()/TickTankFsm()` 会因此拒绝靠近或清空目标。现把既有 `HasAssignedOwner()/Owner()` 提到公共优先级，去掉格鲁尔专用判断；未分配战斗职责的普通怪继续遵守单坦开怪归属，未移除分流或另写走位器。276项生产函数离线检查与12个负对照通过；撤回职责优先和撤回追击准入分别触发4、5项失败，覆盖共同坦克、换坦后旧开怪者停手及新坦克保留目标。该冲突有源码和回归证据，但本场云端日志未记录完整职责/移动轨迹，不据此宣称它单独解释全部加亚莱不就位或坦克重合现象；也未新增加亚莱实战。
+
+**2026-12-06 公共意外开怪职责与500ms寻路节拍：** `EncounterGroupRuntime.cpp → EnsureCombatReady()` 在确认为队内实际接战的Boss后临时建立职责，复用格鲁尔、议会及通用队伍规划；有效正式计划继续复用，战斗中冻结、脱战失效，不在战斗中换装或重启倒数。每队250ms探测，查询仅用已知GUID、队友交战对象及局部120码Cell，不做全图怪物遍历。生产函数54场景228断言通过，世界与导航为显式替身。
+
+同进程12秒CPU采样561条、无丢失，298条经过公共站位路径检查；含其他地图，不能全部归给格鲁尔。`MovementPlanningTick.h → Cadence::Begin()` 给每个bot独立500ms规划帧，`PlayerbotAI.cpp → UpdateAI()`接入，公共站位/主动移动/危险区逃离及格鲁尔规划延期到下一帧；技能、治疗、仇恨和已接受样条继续原调度，熊坦击飞回冲即时放行。没有在核心PathFinder统一拒绝所有调用，也没有限制单轮候选数，仍可能发生单轮长帧。
+
+实际生产站位函数100次10ms请求仅2次路径计算；危险路径270、格鲁尔路线53、回冲31、近战施法仲裁24项通过。完整旧Nearby夹具仍在原有unknown-patrol断言失败，旧MeleeTargetEscape抽取签名漂移，未宣称全套通过。最终WSL整服构建成功，3027输入稳定且最终二进制包含新增节拍符号，full MD5 `5ca1b3a66a4cd283bbe95f332c7cc919`。构建目录曾被旧程序覆盖，已强制重新链接后保存固定产物；make退出0和较新mtime不能单独代替产物身份验收。未新增加亚莱/格鲁尔实战，不能宣称卡顿或死亡问题已消失。原始数据见工作区 `_agent_tmp/gruul_emergency_plan_20261205/`。
+
+**2026-12-06 门努危险源与目标SQL：** 站长明确授权本次门努目标优先级更改。三种可击杀图腾18176/18177/20208设prio5/ignore29，原生免死的新星18179设prio0/ignore3；只覆盖这4项的两字段，保留已有source/reason和所有其他目标。配套危险源表用既有注册、半径与角色位接口，不新增躲避执行器。两份SQL在本地实际应用及复跑幂等，真实危险源缓存头文件10项离线检查通过。云端已先备份，再执行静态秒级写入，原274条中只有18176的ignore由0变29，新增18177/20208；18179原0/3保持，其他既有目标逐字段未变。缓存按5秒/300秒自行刷新，无reload；没有门努原生实战验收。
+
+### 10.8 实现顺序（2026-11-01 定）
+1. **火法**（无新能力，复用 FillCand/rank/时间轴）
+2. **惩戒骑**（新能力：平砍计时 + 圣印舞窗口）
+3. **萨满三系**（新能力：图腾自记账 + 图腾舞）
+4. **痛苦术 / 恶魔术**（复用毁灭术 + 每 GCD 收益）
+5. **暗牧**（时间轮，最复杂，最后）
+低优先：惩戒骑不做极限调参（见 10.3 定位）。
+---
+
+### 11. 治疗 FSM（2026-11-01 站长确认三项：预读 ✓ 降级 ✓ 职责分配 ✓）
+
+> 目标**不是更高 HPS**，而是 **更低的溢出 + 更省蓝 + 更稳的驱散 + 更少死亡**。
+> 经典引擎的"给血最少的加血"HPS 不差，差在：溢出高、不挑等级、驱散被淹没。
+
+### 11.1 状态
+```
+Idle → Prep(自身 buff/油)
+  → Dispel   (分配的驱散职责，优先级最高)
+  → Emergency(有人 < emergency_hp，开大 CD，不省蓝)
+  → Tank     (主坦维护：预读 / HoT / 续盾)
+  → Raid     (团队补血，选血最少的)
+  → Recover  (蓝 < recover_mana，只放最省的)
+```
+
+### 11.2 三个已确认的核心能力
+| 能力 | 做法 |
+|---|---|
+| **预读（pre-cast）** | 用目标**最近 N 秒的受伤速率**外推：`预计落地时血量 = hp - rate × castTime`；若落地时会低于阈值 ⇒ **现在起手**，让它正好在伤害到达时落地。速率用滑动窗口（`heal_rate_window_ms` 默认 3000）估算，读不到就退化为"掉血才加" |
+| **治疗术降级（rank）** | 按缺口选等级：从**最小的能覆盖缺口的等级**开始往上试（超大缺口才用顶级）；用 `SpellIdAtRank` + 每等级的实际治疗量（`spell_template` 的 EffectBasePoints × 系数）。参数 `rank_safety`（默认 1.0，留多少余量） |
+| **职责分配** | 2026-11-29 修正旧描述：消费现有 `heal_role`（0自动、1坦克、2团队、3驱散）和场景显式分配；至少三名可用机器人治疗且没有场景名单覆盖时，`DpsFsm.cpp → HealDutyFor()` 自动留一名主看团队，其余优先分别照看存活坦克；显式职责优先。旧 `ai_playerbot_heal_assignment` 表及“自动按专精已经生效”的描述不再作为实现依据。 |
+
+2026-11-29 加亚莱续测后的治疗分工（通用默认设置，十人三治疗夹具42项通过）：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶萨844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，attempt8短窗已记录三项治疗分工及多目标治疗；该场服务器空目标崩溃中断，满血绷带与全场存活仍未验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
+
+### 11.3 判据与参数
+- `emergency_hp`（默认 35%）、`tank_hp`（默认 85%）、`raid_hp`（默认 80%）
+- `recover_mana`（默认 20%）
+- `rank_safety`、`heal_rate_window_ms`、`precast_lead_ms`（起手提前量）
+- 驱散：只要**我负责的 debuff 类型**存在就排最前（占一个 GCD，但不能拖过 `dispel_delay_ms` 默认 500ms）
+
+### 11.4 验收指标（与 dps 那套对应）
+| 指标 | 目标 |
+|---|---|
+| HPS | 基线参考，不作唯一目标 |
+| **overheal%** | 越低越好（需新增：有效治疗 / 总治疗） |
+| **HPM**（每点蓝治疗量） | 越高越好 |
+| 驱散延迟 | 从"可驱散"到"实际驱散"的时间 |
+| **团队死亡数** | 硬指标 |
+
+> 要算 overheal% 必须记录每次治疗的**实际治疗量 vs 有效治疗量**（与给 dps 加 `[DPSFSM-DMG]` 同类工作），
+> 日志 `[DPSFSM-HEAL] <bot> spell=<id> heal=<n> eff=<n> over=<n>`。
+
+2026-11-10续航复查（已完成本地短回归并部署，Boss长测未完成）：`DpsFsm.cpp → HealOpeningResolve()/HealOpeningPrecast()`原先按pull阶段和坦克目标重置预读，导致满血最高级大治疗重复起手；本轮改为同次接战只消费一次预读，取消后等待真实缺血。`HealCancelRedundantCast()`在读条早退前复查，单体直疗最后500ms、目标至少95%且预计有效量不足25%、无即将来伤时取消；群疗和HoT不按单目标取消，12个独立规则边界测试通过。`Unit.cpp → DealHeal()`新增核心raw治疗累计，`HealLogHps()`按实际raw/effective计算HPS和过疗；原theory估算保留为单独诊断字段。`TickHealTest()`模拟扣血同步damageTakenTotal，确保承伤预测可见。验收关闭health/mana自动回填，保留免材料便利；不能用此前100%过疗估算日志直接判定真实比例。首轮暴露对敌读条/饮水清空全部移动生成器后的断言，已改保留默认idle。补齐`SpellAuras.cpp → Aura::PeriodicTick()`绕过DealHeal的周期统计；`TickHealHot()`预测计入已有HoT恢复量，奶德稳定过疗由63–70%降至约45–48%，三花维持仍有浪费，不能声称完全消除。60秒独立战士靶350点/秒承伤，四治疗HPS分别为奶骑350、神牧384、奶萨335、奶德367，全部跑满未空蓝；靶坦25%保护地板使该通道不能证明Boss生存。饮水guid77实测坐下有24355光环，法力521/10428→7154/10428。60秒毁灭术实际46635伤害、元素萨58372；完整工作区最终25秒复验六臂均结束，有真实伤害但元素短窗仅3248，不能宣称输出已达正常水平。坦克朝向/近战背面规则与安全推点复检已包含，但543副本180秒只4/78波、未到Boss，顺劈实战验收待后续。站长要求尽快结束并一并部署其他会话未提交改动后，完整工作区零差异同步编译并启动短复验，19:20左右云端上线MD5 `5e80329eed3e842b26f54413ed921f88`，8086/3724正常。
+
+
+**2026-11-11 长窗治疗复核与夹具隔离修正**：`_agent_tmp/bot_release_20261110/continuation_round2.md`将短窗结论收窄：约505秒的有效独立样本中，圣骑结束法力约46%、神牧约28%、恢复德约100%，各患者承受的有效治疗需求约349 DPS；恢复萨患者丢失导致有效治疗约136 DPS，不能与前三者横向比较或作为长窗通过。神牧过量治疗约50–60%，仍是优化缺口。上一轮恢复萨82–94秒换目标与地图532五人、无路线的SIM属于场景污染，不算团队Boss验收。`SimScenario.cpp → TickHealTest()`随后区分患者暂不可见与真正丢失，后者中止而非偷偷替换；SIM启动排除既有治疗木桩、治疗患者和坦克对手GUID，防止互相抢占。报告记录该隔离修正已完成本地构建，但不能把修正后的原生复测、治疗续航或无保护生存验收一并算完成；同批最终600秒静态治疗靶记录中，奶骑有效治疗207232（HPS345）、神牧207178（HPS345）、奶德207597（HPS345）；恢复萨因患者丢失仍属无效样本。该终态补足了中途505秒观察，但仍不是移动Boss战或无保护生存验收。保留原始长窗记录和失效样本说明。
+
+### 11.5 实现顺序
+1. **神圣牧**（最通用：直接治疗 + 驱散 + 大 CD）→ 2. **恢复德**（HoT 为主，预读逻辑不同）→ 3. **神圣骑**（主坦）→ 4. **恢复萨**（链式/图腾）。
+### 11.6 架构结论：**一个治疗内核 + 四套"辅助功能"配置**（2026-11-01 站长口径）
+
+> 各治疗的**加血本身几乎没区别**，差别在辅助功能；**只有奶德是另一种模型**（HoT 滚动）。
+
+```
+HealCore（共用，只写一次）
+  ├─ 状态机：Idle / Prep / Dispel / Emergency / Tank / Raid / Recover
+  ├─ 目标选择：按血量百分比 + 预读速率
+  ├─ 等级选择：按缺口 downrank
+  └─ 蓝量管理：recover_mana / 省蓝等级
+
+每专精只写一张"配置表"（不是代码分支）：
+  ├─ heal 技能表（技能名 / 读条 / 各等级治疗量）
+  ├─ 可驱散类型 + 驱散技能
+  ├─ 外部技能（盾/保护/自由/牺牲/圣疗/自然迅捷/激活/守护之魂…）
+  ├─ 群体治疗（祷言 / 链疗 / 宁静）
+  └─ 前置维护（祝福 / 光环 / 图腾 / 野性印记）
+```
+
+| 专精 | 差异点（插件内容） |
+|---|---|
+| **神圣/戒律牧** | 驱散（魔法/疾病）、真言术：盾、祷言、守护之魂/痛苦压制、希望印记 |
+| **神圣骑** | 祝福/光环、保护/自由/牺牲之手、圣疗、清洁（魔法/毒/病）、圣光术/圣光闪现 |
+| **恢复萨** | 图腾维护（治疗之泉/法力之泉/空气之怒）、链疗、大地之盾、净化 |
+| **恢复德** | **单独模型**：HoT 滚动（回春/生命绽放/愈合）+ 迅捷治愈 + 激活 + 战复；**不做预读**，按 HoT 剩余与预计受伤补 |
+
+⇒ 实现顺序改为：**神圣牧（做内核）→ 恢复萨 / 神圣骑（只填配置表）→ 恢复德（单独 HoT 模型）**。
+### 11.7 恢复德（HoT 模型，2026-11-01 站长给的完整手法）
+
+> **前提**：奶德不是"看到掉血再反应"，而是**以预铺 HoT 为核心的伤害缓冲系统**；
+> 蓝效建立在"伤害到来之前治疗已经在那"上。等血线掉了才起手，奶德既没有牧师的瞬发爆发、
+> 也没有骑士的持续坦克定向治疗，会陷入被动。
+
+**两个流派**：常规树德（生命绽放维持 + HoT 覆盖，开荒/分散站位/坦克治疗）、
+暴击愈合流（低等级 `regrowth` 为主，爆发高但费蓝，需装备基础）。下面以常规树德为主线。
+
+#### 坦克治疗：**"三花"是绝对轴心**
+| 项 | 规则 |
+|---|---|
+| 三花 | 同目标连放 3 次 `lifebloom`，始终保持 **3 层** |
+| 为什么强 | 生命绽放**每秒跳一次**（多数 HoT 3 秒一跳）；三层叠满 bloom 时还有一次小爆发 ⇒ 给坦克一个高频可预期的治疗脉冲 |
+| 节奏 | 持续 7 秒、每次刷新一个 GCD ⇒ 三层挂满后，**每次补花之间只有 4.5~5.5 秒自由 GCD**（碎片化决策） |
+| 优先级 | **三层不断档 > 回春 > 愈合 HoT**；GCD 冲突时**先保花** |
+| 树形态 | 树形态不能放 `healing touch` ⇒ 中等伤害用**低等级 `regrowth`** 填充；低等级愈合的 HoT **不覆盖**满级愈合的 HoT，可共存 |
+
+#### 团队治疗：预铺，不是反应
+- 可预见 AOE：**伤害来之前**给多人挂回春/生命绽放，让 HoT 在落地瞬间就在跳；之后再用瞬发手段处理最危险的目标。
+- 不可预测的分散掉血：不求一次抬满，给 **2~4 个核心目标**铺满 HoT，用低等级愈合/治疗之触补漏。
+- ⚠ **本库没有作为德鲁伊技能的"野性成长"**（只有 id `34161`、SpellLevel 1 的同名条目，不是那个 WotLK 团队 HoT）
+  ⇒ TBC 的多目标手段就是**回春/生命绽放铺 + 迅捷治愈**，不要照 WotLK 的循环写。
+
+#### 救急（只有两张快牌）
+| 手段 | 规则 |
+|---|---|
+| **迅捷治愈**（小迅捷） | **消耗目标身上的回春/愈合 HoT** 换取瞬抬 ⇒ 不是随时可用的瞬发，而是"对已有 HoT 的兑现"；**留给血线正在快速下降的目标**；HoT 将自然结束时用它"兑现"最划算 |
+| **自然迅捷 + 治疗之触**（大迅捷） | 真正的最后一口气：必须**切出树形态**才能放治疗之触，放完切回（切换有成本）⇒ 只在"下一个伤害事件就会死"时交 |
+| **宁静** | 唯一引导式团队爆发，CD 长；**在可预见的持续团队伤害窗口内提前引导**，不要等全团残血 |
+
+#### 续航
+- 压力来自**生命绽放频繁刷新**与 HoT 广铺，不是某次大读条 ⇒ 不是"省着不刷"，而是**让激活时机与蓝量曲线对齐**。
+- **激活一般给自己**；智力会被放大（激活回的是自身法力，一个激活周期内每点智力≈多一截蓝）⇒ 智力既提上限也提激活质量。
+- **不要等见底才激活**：约 **15%** 就开，让回蓝尽快投入 HoT 循环。
+- 外部：法力药水、智慧审判、暗牧（有暗牧时 HoT 可以铺得更积极）。
+
+#### 映射到 FSM：以"生命绽放计时器"为节拍器的三层结构
+| 层 | 内容 |
+|---|---|
+| **第一层：生命绽放守卫**（最高优先） | 每个 GCD 结束检查"坦克的三层花是否将过期/不足三层" ⇒ 补花；**只关心花的计时器**，不管团队是否掉血 |
+| **第二层：救急守卫** | 有目标低于危险线且有可消耗 HoT ⇒ **迅捷治愈**；濒死 ⇒ **自然迅捷 + 治疗之触**（含形态切换）；执行后回第一层 |
+| **第三层：填充** | 两次补花之间：坦克回春/愈合续期 → 可预见团队伤害预铺 → 多目标缺口补 → 低等级愈合/治疗之触补漏 |
+| `Burst`/`Aoe` | 宁静、可预见团队伤害窗口 |
+
+> 难点不是技能数量，而是**在碎片化 GCD 里同时管理 7 秒的生命绽放计时器、若干 HoT 剩余、以及不可预测的救急**。
+### 11.8 另外三个治疗的手法哲学（2026-11-01 站长给的完整口径）
+
+| 职业 | 核心哲学 | 标志性技能/机制 | 主要短板 |
+|---|---|---|---|
+| **奶德** | 预铺 HoT，持续治疗缓冲伤害 | 生命绽放（三层维持） | 缺乏瞬发救急 |
+| **神牧** | **反应式工具箱**，按情况选法术 | 治疗之环、降级强效治疗术、5 秒规则 | 蓝耗极高 |
+| **奶萨** | **智能串连**，以治疗链为核心 | 治疗链、治疗之道、水盾/大地之盾 | 单体治疗相对薄弱 |
+| **奶骑** | **预读与控制**，维持 Buff 打地鼠 | 光之优雅、圣光闪现/术、预读打断 | 几乎无范围治疗 |
+
+#### 神牧（反应型，最耗蓝）
+- 坦克：`renew` 常驻背景治疗 → **低等级 `greater heal`**（如 2 级）过量刷维持血线 → 预判尖刺用 **7 级强效** → 濒死/移动用 `power word: shield` → `flash heal` 只在紧急抬血；`prayer of mending` 可挂坦克（弹跳 + 少量仇恨）。
+- 团队：**治疗之环**（尽量覆盖 ≥3 人）→ `prayer of healing`（小队集中掉血）→ 可预见 AOE 前**预铺恢复与愈合祷言** → `binding heal` 用于自己与另一名队友同时告急。
+- 续航：**技能栏保留多个等级的强效治疗术**，按缺口与蓝量选；用**5 秒规则**——不需要治疗时**取消读条**制造回蓝窗口。
+
+#### 奶萨（治疗链为核心）
+- 主技能 `chain heal`（对坦克读可同时覆盖附近小队成员）。
+- 链子不好用时：**次级治疗波（1.5s）**抢大缺口；**治疗波（2.5s）**集中刷坦克；**8 级治疗波**在"治疗之道"天赋下治疗量刚好超过满级链子第一跳，是常用高效等级。
+- **治疗之道**：开怪前/高压期用低等级治疗波（1/3/7 级）**快速叠满 3 层**，显著提升后续治疗波。
+- 图腾与盾：**水盾全程保持在自己身上**（主要回蓝）；**大地之盾给坦克**；按小队类型插增益图腾（法系队空气之怒、近战/坦克队风之优雅）。
+- 续航：混用低级/满级法术、卡 CD 喝大蓝、**潮汐图腾**回蓝。
+
+#### 奶骑（光之优雅为轴的预读单刷）
+- **光之优雅**使 `holy light` 施法从 2.5s → **2.0s**；整套手法建立在**维持这个增益不断档**上。
+- 平稳期：缺口小时用**低等级 `holy light`（4/5 级）刷新光之优雅**（低级法术惩罚下 4 级光可能吃不满治疗加成，也可"闪现铺垫 + 光术续时"）；常规填充用 **6/7 级 `flash of light`**（蓝耗极低）。
+- 大缺口：借助已有的光之优雅**预读高级圣光术**，让治疗正好在伤害落地时到位。
+- 救急/移动：**神圣震击**（唯一瞬发直接治疗）。
+- **高阶技巧：预读并打断**——坦克无风险时开始读圣光术、读条完成前打断：需要时能立刻补完，不需要时不浪费蓝，还能利用不施法间隙回蓝。
+- 限制：**几乎没有有效群疗**，团刷必须由神牧/奶萨承担。
+
+> 定位互补：奶德/奶骑 ⇒ 坦克与持续伤害的平滑处理；神牧/奶萨 ⇒ 可预见或不可预见的团队范围伤害。
+
+---
+
+### 12. 本服核心行为确认（写死，勿按"原版 TBC"去改）
+
+| 机制 | 位置 | 结论 / 对 FSM 的影响 |
+|---|---|---|
+| **低等级 HoT 不覆盖高等级** | `Unit::AddSpellAuraHolder()`：`IsSpellAnotherRankOfSpell && IsSpellHigherRankOfSpell(existing, new) ⇒ return false` | 奶德**低等级愈合 HoT 与满级愈合 HoT 可共存**，可放心用它做填充 |
+| **被吸收的物理伤害仍给怒气**（本服自定义，与原版相反） | `Unit::DealDamage()`：`if (!damage)` 分支按 `cleanDamage->damage` 调 `Player::RewardRage()` | 牧师**给战士坦克套盾不会断怒气** ⇒ 盾可以进常规动作 |
+| **圣印切换保留 300ms 窗口**（本服自定义） | `Unit::AddSpellAuraHolder()` 的 `[SEALTWIST]` 分支 | 惩戒骑**只需控时机**（平砍前 `twist_window_ms` 切圣印），窗口机制由核心提供，不用自己维护影子圣印 |
+### 12.1 火法的天赋现实：**没有冰冷血脉，也没有急冷**（2026-11-01 实测确认）
+
+`[DPSFSM-FIRE] Zhenzi 没有 cold snap（11958 未学）` —— 本服 premade 的火法天赋里，
+**急冷（`cold snap`，冰系 11 点）与冰冷血脉（`icy veins`，冰系 40 点）都不存在**，
+爆发期日志的 `top=` 也只有 `fireball` + `combustion`。
+
+⇒ 火法的爆发资源只能来自：**燃烧 + 主动饰品 + 加速药水**（以及 20% 斩杀期的熔岩之怒）。
+之前按"冰冷血脉 + 急冷重置"写的三套爆发表**对本服不成立**，正确形态是：
+
+| 战斗时长 | 火法实际能打出的爆发 |
+|---|---|
+| **≤2 分钟** | 燃烧 + 饰品 + 药水，**等嗜血后半段**再开（只开一次，挑最高收益窗口） |
+| **>2 分钟** | 开场就开（要第二次），燃烧的第二次留给 20% 斩杀期（熔岩之怒翻倍放大） |
+
+代码层面：`FireColdSnap()` / `icy veins` 的调用都是**"学会了才放"**的守卫式写法，
+所以在本服是空操作、不影响行为；但**文档与调参不能把它们当成既定收益**。
+### 12.2 圣印的阵营差异（2026-11-01 站长提醒，必须按阵营取）
+
+**联盟与部落的圣印不一样**，惩戒骑的"舞"所涉及的第二枚圣印要按阵营选：
+
+| 阵营 | 舞的起手印 | 舞的目标印 | 说明 |
+|---|---|---|---|
+| **部落**（血精灵） | `seal of command`（**1 级**） | **`seal of blood`（满级）** | 鲜血圣印是血精灵专属 |
+| **联盟** | `seal of command`（**1 级**） | **`seal of righteousness`（正义圣印）** | 联盟的舞是"命令 → **正义**"（站长原话；我曾误改成复仇圣印，已改回） |
+
+⇒ 实现必须**读 `bot->GetTeam()` 决定第二枚圣印**，不要把 `seal of blood` 写死；
+参数用 `seal_twist_to_horde` / `seal_twist_to_alliance` 覆盖默认值（本服若有自定义，可改参数不改代码）。
+#### 联盟惩戒骑的完整节奏（站长 2026-11-01 补充，含操作序列）
+
+```
+十字军圣印 → 审判 → 1级命令圣印 → 正义圣印 → 审判 → 1级命令圣印 …（其间卡 CD 打十字军打击）
+```
+
+| 项 | 规则 |
+|---|---|
+| 舞的操作区间 | **平砍阶段**：挂 1 级命令，**平砍计时器临近时**切到**正义圣印**，追求双印同时生效的窗口 |
+| 舞的频率 | **不是每刀都舞**——以**审判 CD 为一个周期**，每个周期安排**一次**舞（代价是蓝耗明显上升） |
+| 审判的用法 | 审判既是循环节点、也是"舞的开关"：`审判` 消耗当前圣印后立刻补 `1 级命令`，等下一次平砍前再切成正义 |
+| 十字军打击 | 全程**卡 CD** 打，但与舞窗口冲突时让位 |
+
+⇒ 参数修正：`twist_every_swings` 不是主控，真正的节拍是 **`twist_per_judgement`（默认 1 次/审判）**；
+`twist_every_swings` 只作为"审判未就绪时的兜底上限"。
+---
+
+### 13. 萨满细则（元素 / 增强，2026-11-01 站长口径；**修正前文两处过复杂化**）
+
+### 13.1 元素萨：不是"围绕大招的优先级"，而是**蓝量约束下 闪电链 vs 闪电箭 的取舍**
+TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打链还是打箭。
+
+| 情形 | 循环 |
+|---|---|
+| 蓝量不成问题 | **`chain lightning`（1.5s）优先** → `lightning bolt`（2s）填充 → 移动时 `flame shock` |
+| 蓝量吃紧 / 长战斗 | **无脑 `lightning bolt`**（续航稳定）；"3 箭 + 1 震" dps 更高但约 1.5 分钟见底 |
+
+- **震击不是常规填充**：`flame shock` 主要用于**移动时维持输出**；`earth shock` 与**闪电盾层数**绑定（约 ≥7 层时震出去换伤害），并注意与烈焰震击刷新的窗口冲突（宁可 5~6 层提前震，也别溢出）。
+- **元素掌握**绑给 `chain lightning`（蓝够时），否则给 `lightning bolt`，不要随手交。
+- **AOE**：`fire nova totem` → `chain lightning` → `magma totem`（火新星冷却期间）→ `lightning bolt` 填充。
+  两个图腾半径约 **10 码 / 8 码**，放在**身前 5~8 码**即可，不必贴脸。
+
+### 13.2 增强萨：风暴打击为轴 + 震击按 Debuff 选
+| 条件 | 动作 |
+|---|---|
+| 默认 | **`stormstrike` 卡 CD** |
+| 风暴打击 debuff 在身上 | **`earth shock`**（吃 debuff 加成） |
+| debuff 不在 | **`flame shock`**（维持 DoT） |
+| 风怒武器 3 秒 ICD | 主副手**共享**；进阶是"ICD 快好时轻微延迟风暴打击对齐"，**没有监控条件就卡 CD 打**（不做也算合格） |
+
+- **`shamanistic rage` = 空蓝时的回蓝手段**（开完接火新星/熔岩把蓝拉回高位）。
+  ⚠ **修正前文**：之前写的"双重触发条件的守卫 / 减伤窗口"是过度复杂化，TBC 语境下它只是回蓝。
+- **图腾舞**：**近战组里基本必选**，**小队或非近战组可选**（2026-11-01 站长修正）。它**必定降低自己的 DPS**，所以判据是"我在的队伍是不是近战收益组"：
+  - 参数 `totem_twist_enable`：`-1`=自动（**队伍里有近战 DPS / 我在近战组 ⇒ 开**；否则关）、`0`=强制关、`1`=强制开；
+  - 自动判据用"本小队里近战职业（战/贼/增强/猫德/惩戒）数量 ≥ `twist_melee_min`（默认 2）"近似，读不到队伍信息时按关处理。
+  ⚠ **修正前文**：把它写成"增强萨的底层配置"偏重了。
+- **AOE 起手**：`fire nova totem` → 工程炸药（可选）→ `stormstrike` → `magma totem` → 常规循环。
+
+### 13.3 三系图腾（与 §10.4 一致，这里只补"按队伍配"的默认值）
+| 专精 | 大地 | 火焰 | 水 | 空气 |
+|---|---|---|---|---|
+| 元素 | 石肤/战栗（功能优先） | **天怒图腾**（3% 命中 + 3% 法爆） | 法力之泉 | **空气之怒**（法强） |
+| 增强 | 大地之力 | **熔岩**（群）/ **灼热**（单/移动） | 法力之泉 | **风怒**（多增强时让一个改空气之怒） |
+| 恢复 | 按队伍 | 按队伍 | 治疗之泉/法力之泉 | 按队伍 |
+---
+
+### 14. 坦克（T）口径（2026-11-01 站长确认）
+
+**总原则**：坦克和 DPS 用**同一份威胁数据**，但目标相反 —— DPS 贴着上限打，坦克**尽量多打仇恨**；
+"领先够用就行"，不追求精确的倍数。
+
+```
+仇恨：不压着打，能打多少打多少（threat_lead_target 只是"别被反超"的下限，不是目标）
+多目标：**每个怪都要有仇恨余量**（AoE 仇恨优先于单怪堆叠）
+```
+
+| 状态 | 判据 | 动作 |
+|---|---|---|
+| `Maintain` | 其余 | 仇恨循环：战士 盾猛/复仇/破甲 + 顺劈群拉；熊 割伤/裂伤 + 横扫；骑 正义之怒 + 奉献 + 神圣之盾 |
+| `Survival` | **按"预期受到伤害"触发**（用受伤速率外推"下一段窗口会掉多少"），**不是**当前血量阈值 | 战士 盾墙/破釜/治疗石；熊 狂暴回复/生存本能；骑 圣佑/神圣之盾；**不要默认交树皮** |
+| `Taunt` | **目标确实在打别人**（丢了仇恨）时才嘲讽 | 嘲讽；**对已经在自己身上的目标无效**（所以"预防性嘲讽"是浪费 CD） |
+| `Pickup` | 附近有新怪、且不在我身上 | 嘲讽/远程拉（飞盾、投掷、月火） |
+| `Move` | —— | **不做**：由上层策略负责（见下） |
+
+### 14.1 三条硬约束
+1. **树皮术会变回人形** ⇒ 熊形态坦克**不能默认开**（会丢熊形态的护甲/生命与仇恨），除非策略明确要求。
+2. **嘲讽只对"被别人拉着"的目标有效** ⇒ 不做预防性嘲讽；只在检测到"目标 victim 不是我"时才用。
+3. **走位不归 FSM**：经典引擎已有一整套按 encounter 的走位动作
+   （`ActionContext.h` 的 `move away from hazard / void zone / magmadar / shade of aran / big bad wolf / netherspite infernal / prince malchezaar / raging flames` 等）。
+   坦克 FSM 只负责**仇恨循环 + 生存 + 嘲讽/拉怪**，位置与躲地面的活交给上层 —— 否则两套逻辑会互相打架。
+
+### 14.2 验收指标
+| 指标 | 目标 |
+|---|---|
+| 仇恨领先 | 全程不被反超（`threat_lead_target` 之下不算达标） |
+| 加怪接管 | 新怪出现到"仇恨稳定在我身上"的秒数 |
+| 每怪余量 | 多目标时**每只怪**都有余量（不是只有主目标） |
+| 生存 | 不出现"治疗被抽干"；预期伤害触发 CD 而不是见血才交 |
+| 死亡 | 0（团灭场景除外） |
+### 14.3 坦克的三层分工（2026-11-01 站长确认；**FSM 只消费、不重造**）
+
+| 层 | 内容 | 现在在哪 | 归属 |
+|---|---|---|---|
+| **1. 仇恨/生存/嘲讽** | 仇恨循环、保命、丢仇恨时嘲讽、加怪接管 | 尚未实现 | **新 FSM**（本节 14） |
+| **2. 副本拉怪路线/波次** | 走哪条路、先拉哪几波、顺序与时机 | `ai_playerbot_dungeon_route` / `pull_order` / `pull_timing` + `DungeonRouteStrategy` + `InstancePullRecorder`（`dev/182~188`、`route_v2`、`pull_cost_offline`） | **数据 + 现有策略** |
+| **3. Boss 特定走位** | 躲地面、带位、换嘲 | `ActionContext.h` 的 `move away from …` 系列 + boss 策略表 | **现有策略** |
+
+**实现原则**：
+1. 坦克 FSM 只做第 1 层；**读取**第 2 层给出的"当前该拉哪波/哪个目标"，不自己决定去哪；
+2. 第 3 层通过**接口**下发指令（"该换嘲了 / 该带位了"），FSM 执行、不自判；
+3. 先做**单坦稳定**（拉一波、不掉仇恨、不被 AOE 打死），再谈多坦换嘲；
+4. ⚠ 第 2 层已能跑，**不要重写**拉怪逻辑（会与现有策略冲突）。
+
+**已知真难点（不是写循环）**：进本时"路线系统 vs 仇恨 FSM 谁先动"的时序；换嘲/换位的规则只能来自 boss 数据；拉崩时的退场决策目前没有统一归属。
+### 14.4 防护骑：`righteous defense` 直接对**敌人**释放（2026-11-01 站长口径）
+
+前面把防骑留到后面，理由之一是"`righteous defense` 要先选队友再转过他身上的 3 只怪"。
+**站长更正：直接对敌人释放即可，核心会自己处理重定向。**
+⇒ 防骑可以按和战/熊同一套坦克状态机实现，`Taunt` 状态的动作换成：
+- 优先 `righteous defense`（对目标直接放）；
+- 没有/失败时用 `hand of reckoning`（若学会）；
+- 远程接怪用 `avenger's shield`（弹射属于法术本身行为，不需要我们选落点）。
+
+其余照 §14：`Prep`（`righteous fury` + `holy shield` + 虔诚光环）→ `Maintain`（奉献/神圣之盾/审判/复仇者之盾）→ `Survival`（圣佑/神盾）→ `Pickup`/`Taunt`。
+
+**2026-11-13 防骑 Boss 审判与低蓝圣印（站长需求）**：
+
+- 原自研 FSM 的 `DpsFsm.cpp → PalMaintain()` 固定补正义圣印并直接打审判，没有维持 Boss 十字军/智慧审判及低蓝智慧圣印分支。现在 `PalProtSeal()` 与 `TickPrepCore()` 共用圣印选择：法力低于 `prot_mana_low`（默认 25%）时切智慧；Boss（当前有效目标命中 `sObjectMgr.IsEncounter()`）缺十字军审判时，在审判就绪后先挂十字军圣印，再使用审判；其余正常蓝量使用正义。未学智慧时仍选正义，不会低蓝卡在十字军。
+- `PalProtJudgementUp()` 检查 TBC 十字军/智慧审判的全部等级（包括队友施加的同类效果）。Boss 正常蓝量补十字军、低蓝补智慧；低蓝时智慧审判存在便保留智慧圣印回蓝，避免反复消耗。切印和所需辅助审判优先于奉献。准备/维护会保留等待公共冷却的十字军圣印，并主动把其他圣印切成所需智慧圣印。
+- 核心 `Paladin.cpp → spell_judgement::OnEffectExecute()` 消费当前圣印并触发对应效果；`Unit.cpp → Unit::DealMeleeDamage()` 用本人的近战伤害刷新自己的辅助审判。正义的直接伤害审判不会移除已有辅助审判，因此正常蓝量仍保留正义伤害审判。
+- 当前源码真实函数及 `TickPrepCore()` 圣印前缀提取后以 C++17 编译运行，39 项离线检查全部通过；去掉智慧选择、忽略已有审判、准备阶段接受任意圣印三组变异均被检出。覆盖 Boss/普通目标、审判各等级、25%边界、跨 tick 切印/审判/补印、GCD暂存、准备阶段主动切印与未学技能回退。世界状态、施法及光环应用为桩，不代表原生服务实测。
+- 本地 `Ubuntu-20.04` Release 增量构建通过，最终输入 SHA256 `d52ef66fe4b6952983b0db223d5fb6a0687fcdd0d358fbd7d25c0799492391bd`，产物 MD5 `0b5099ddeac72cd018b466317bc60521`；共享锁内仅同步本次目标源码。游戏内/客户端包效果尚未验收；没有云端、服务或数据库操作。
+
+---
+
+### 15. 2026-11-23 站长实测 13 项行为诊断与修复（控制/打断/引导 / AOE 口径 / 点名转火 / 寻路对齐）
+
+**来源**：站长在云端实测列出 13 条机器人行为问题，逐条对照本地代码与最近 commit 定案。诊断结论（未修项逐条给根因）见下表，本轮只动被点名且根因明确的条目。
+
+| # | 现象 | 根因（符号为准） | 本轮处置 |
+|---|---|---|---|
+| 1 | 坦克打醒控制 | `PossibleAttackTargetsValue::ProtectStar()` 只保护**星星**标记；`AllowsTarget()` 没有"可被伤害打破的控制"判据，正在打的目标不走候选层 | `AllowsTarget()` 增加 breakable-CC 过滤（豁免 `HasIgnoreCCRti` / `IsManualPullTarget`） |
+| 2 | 治疗脱战不喝不救 | `HasCheat(BotCheatMask::item)` 早已对全部 bot 恒真（11-18 口径），真正的坑是 `DrinkAction` 用 `CastSpell(24355)` 上饮水光环 ⇒ 核心施法先站起、光环被"站起即取消"打断；`EatAction` 还把 `addUnitState(UNIT_STAND_STATE_SIT)` 当成坐下；德鲁伊 `revive` 不在 FSM 的还位职业表里 | 饮水/进食改 `ai->AddAura()` + `SetStandState()`；`DpsFsm` 复活职业表补 `revive` |
+| 3 | 远程仇恨门后乱跑 | 门只 `SuspendOffense()` 停手，没有"原地待命"；引擎侧 `WaitForAttackKeepSafeDistanceAction::GetBestPoint()` 用 `urand/frand` 每 tick 换点，与 `MoveTowardTankAction` 互相拉扯 | 待命点按 bot 记忆 5 秒、站在 2 码内就站住 |
+| 4 | 近战发呆 | 门 hold + 技能权重×0 + `CloseToMelee()` 全静默早退 + `ReachMeleeAction` range=0 | `CloseToMelee()` 每条早退打 `[DPSFSM-MELEE-CLOSE]`（5 秒节流），先让下一轮能指认 |
+| 5 | 控制时有时无、读一半停 | 战斗中唯一 CC 入口是 `MaintainStar`（星星）；引擎 CC 动作被 `m_fsmCastLock` 关死 | 新增 `dpsfsm::TickCrowdControl()`：消费引擎已有 `cc target`，只补"还没被控"的目标 |
+| 6 | pull 后治疗立刻加一口血 | `DpsFsm.cpp → HealOpeningPrecast()` 的**开场预读**：95–99% 无条件、满血但"敌军下一击落在读条内"也起手；`HealTargetFullHealthTrigger` 又用 `OwnsCurrentHealCast()` 放行**全部** FSM 治疗 ⇒ 满血也不打断 | 取消开场预读（函数空转保留可回滚）；触发器改只放行 `IsOpeningHealCast()` |
+| 7 | 法/萨不打断 | `PlayerbotAI::UpdateAIInternal()` 在引擎 tick 合上 `m_fsmCastLock`，`PlayerbotAI::CastSpell()` 直接拒；`DpsFsm` 全文无打断切片 | 新增 `dpsfsm::TickInterrupt()`：TBC 全职业打断表（拳击/盾击/脚踢/法术反制/大地震击/制裁之锤/重击/冲锋），消费 `enemy casting interruptible target` |
+| 8/9 | >5 只不 AOE；口径错 | `AoeCount10/30()` 读 `pack/engaged`：以 **bot** 为圆心固定 10/30 码；落点技（暴风雪/烈焰风暴/种子/飓风/乱射）从未按落点算 | `BuildSnapshot()` 一次 60 码扫描算 `aoe10/aoe30`：圆心=落点技的当前目标、半径=`spellradius.dbc`；`AoeCount10/30` 改读新字段 |
+| 10 | push 过不了非战斗限制 | `CombatPrepActive()` 要求 bot / 驱动者 / 目标**三者都不在战斗**，`CanExecutePreparedPull()` 直接 `execute-no-active-prep` | 手动 push（`HasPendingManualPull()`）豁免准备窗口 |
+| 11 | 引导应每秒重判 | `Snapshot.casting` 含引导，各职业 Tick `if (s.casting) return`；`UpdateAIInternal` 只给普通读条加延迟 | 新增 `dpsfsm::TickChannelReeval()`：1 秒一次，目标没了/站伤害区/有急病/撞仇恨门就打断 |
+| 12 | 开了的门还挡 bot | mmap 生成器把 GO 碰撞烘成静态墙（`MapBuilder::loadGameObjects()`，无门状态），`PathFinder` 不认 GO；bot 侧 `MoveSplineInit::MoveTo()` 与 `WorldPosition::getPathStepFrom()` 按等值/白名单拒路，而 NPC 的 `PointMovement` 根本不看 path type | **2026-11-23 站长定案：不做**。曾试放行 `NOPATH/SHORTCUT/NOT_USING_PATH`（同层 + vmap 视线），站长判定"那本质上等于允许 bot 穿门"——本服 GO 碰撞烘在 mmap、门的 vmap 几何不存在 ⇒ 放行后连**关着的门**都能穿。已恢复原闸门；不烘 DOOR/BUTTON 的数据层方案同理不做。**现状保持：bot 仍会被门挡**，接受 |
+| 13 | 治疗 OT → 坦克丢开怪目标 → 近战跟着 OT | 链条（站长 2026-11-23 当场确认）：`BossHealingThreat::Allows()` 只对 `IsBoss()` 限治疗仇恨 ⇒ 小怪战治疗**任何一口**都会 OT；上一版救场策略只要"这只怪在打队友"就置 `rescue`（`TickTankFsm()`）⇒ **远程怪 OT 治疗一下就触发救场**，坦克丢开开怪目标跑过去；坦克一走，挂在他身上的近战怪立刻转去打最近的近战 DPS（"T 走远后近战又 OT"） | 救场收窄：只有 ① 这只怪是**近战**攻击者（`PossibleAttackTargetsValue::IsMeleeAttacker()`）或 ② 被打队友血量 ≤ `tank_rescue_hp`（默认 40%）才算 `rescue`；远程/法系怪在打治疗不再触发，坦克保持当前焦点。加 `[TANK-RESCUE]` 诊断（5 秒一条，含 `melee=`/`dist=`）。**站长追加：近距离（≤ `tank_rescue_range`，默认 8 码）的救援目标不受上面两条限制**——接手只是原地转目标/一拍，不存在"走远导致近战 OT"。治疗仇恨预算本身未动，待复测 |
+| 14 | 骷髅/prio5 不能转火被动怪 | `PossibleTargetsValue::IsValid()` 的 `partypos::EngagedByParty()` 首行 `!IsInCombat()` 就把未接战目标判掉；`RtiTargetValue` 要求骷髅已在候选内；prio5 越权已在 `82c2fecb`（11-20）拆掉 | 新增 `PossibleAttackTargetsValue::IsOrderedFocus()`（真人骷髅/prio5），候选豁免；`WaitingForTankThreat()` 只对"完全没人接战"的点名目标放行 |
+
+**2026-11-23 追加（云端实测）：熊 T `.bot pull` 卡住，战士 T（zst）正常**
+
+- 证据（云端 `Server.log`，只读取样）：熊=叶绿（`Elyndria`，feral）的 `[PULLCHAIN]` 里 `action=faerie fire (feral)`、`range=-1.00` 是日志占位、`castlock=0`；同一时段 `[FSM-CASTLOCK]` 的"引擎施法被拒"是各职业常态（fear ward/cleave 等），**不是**本因。
+- 原归因（**2026-11-23 20:40 已撤回，不能作为现行根因**）：熊的起手技能是 **debuff 型**，走 `CastAuraSpellAction::isUseful()` = `CastSpellAction::isUseful() && !ai->HasAura(spell, target)`。当时怀疑目标身上已有 `faerie fire (feral)` 导致动作无用，但日志没有证明该条件命中。
+- ~~修复：`ai->HasAura(actionName, target)` 为真 ⇒ 按"已起手"处理~~ —— **2026-11-23 20:40 更正：该归因不成立（站长判定），已撤销。** 依据：`[PULLCHAIN]` 里熊的 13 次 `started` 说明 FFF 起手确实是能发出的；`CastAuraSpellAction::isUseful()` 的 `isOwner=true` 只拒"自己挂过"的那一种，日志样本无法证明这个条件命中过。
+- 现只保留**诊断**（`PullActions.cpp → PullAction::Execute()`）：主起手失败时写 `[PULLWHY] bot opener=<技能> id=<法术> 失败 target/dist/hasAura/castlock/moving/form/mana`（2 秒节流）；`PullRequestAction::CommandReply` 把**发给玩家的回复原话**落 `[PULLREPLY] bot=.. -> player: <text>`。下次线上再卡，这两条即可定位（是命令层拒绝、准备窗口、还是起手失败）。
+- **2026-11-24 进一步更正**：`[PULLCHAIN] phase=started` 仅表示 `SpellStart()` 返回成功后更新了拉怪状态，不能证明技能已发出或已接战；核心仍可能在实际发出前的 `CheckBotTargets()` 取消施法。下述门禁修正替代此前用 `started` 推断技能正常的结论。
+- **2026-11-23 追加（站长口径）**：开怪距离**整体压低 2 码**（`PullActions.cpp` 的 `kPullRangeShorten = 2.0f`）。`NeedsPullPosition()` 的阈值改成 `maxRange - 2`，`ReachPullAction` 的落点上限同步提前 2 码；同时把显式起手分支从"中心距平方 vs DBC maxRange"改成与核心一致的"战斗接触间隙"，消除"核心允许施法、预检却要再走近"的 1.5~3 码带子（熊的 FFF 上限贴着 30 码，卡在这条带子里就会原地重试直到 45 秒超时）。常量可调（1.0/3.0）。
+**2026-11-24 复审修正**
+
+- 正式环境无锚点路线使用实际目标距离和视线决定何时停步。怪群数量权重只参与候选排序，公式为实际距离除以（1 + 每只权重 × 附近同类怪数量）。`PullActions.cpp → NeedsPullPosition()/ReachPullAction::Execute()` 按核心射程比较中心距。最大射程内收 2 码，并保留最小施法距离。
+- 真人拉怪指令被机器人坦克接受后，其他机器人距接令坦克超过 25 码才使用原生跟随。进入范围时停止移动；没有机器人坦克、队伍接战、指令结束或后发 `follow` 时退出这一轮临时流程，脱战后恢复普通 `follow`，旧开怪预约不能重新接管。下一次新开怪命令仍可启用 25 码规则。骷髅标记只在战斗中影响机器人选靶。
+- **2026-11-24 后发 `follow` 的取消修正**：站长补充普通 bot 通常在开怪命令之后出现“不动或掉队”。旧 `FollowChatShortcutAction` 只调用 `ClearManualPull()`，仍留下拉怪目标、pending 与起手移动；普通 `FollowAction` 又拒绝带拉怪目标的角色。与此同时，其他 bot 的 25 码跟坦克流程没有显式 `follow` 退出入口，即使已在 25 码内等候，也会继续拦截普通跟随。该代码链路可离线复现；现有线上片段没有完整记录此次 `follow`，不能据此断言现场只有这一原因。
+- `ChatShortcutActions.cpp → FollowChatShortcutAction::Execute()` 现在先在 Opening 所有权下执行 `PullEndAction`，恢复保存的宠物状态、移除临时拉怪位置、清除目标/pending/计时与自身起手移动，再清理手动权限。`PlayerbotAI.cpp → UpdatePlayerPullFollow()` 为该接令 bot 取消当前这一次跟坦克流程，并在接战时记住已结束的开怪命令，防止快速脱战后被旧预约重新接管；真人坦克不作为此流程的坦克候选。`PullStrategy.cpp → AllowManualPull()` 为新开怪命令递增序号，使新命令仍可启用原有 25 码规则。机制移动及施法移动门继续优先。
+- 本轮提取实际生产取消入口、拉怪结束/清理及跟坦克更新函数，并使用核心 `MovementOwnership` 做离线验证：旧版失败 17/42，第一版取消修复在追加生命周期要求后失败 3/42，最终修正版 42/42；既有开怪回拉 37/37 仍通过。测试包含起手前/已起手回拉取消、第一帧前收到 `follow`、范围内等候、无机器人坦克、个人/队伍脱战不重入旧预约、新开怪重入、宠物状态恢复及机制优先级；环境依赖使用替身，尚无游戏内验收。详细证据留在 `_agent_tmp/follow_regression_20261124/`。
+- 本轮最终整合源码在本地 WSL `Ubuntu-20.04`、`/root/nb-build` 完成 `mangosd` 编译及链接，退出码 0、编译错误 0；构建后全树同步核对 `changed=0 new=0`，二进制 MD5 为 `92f1e5bca4f20f32b11034708f98107f`。尚未部署，不能将本地编译和离线结果视为游戏实测。
+- `DpsFsm.cpp → TickTankFsm()` 用实际近战挥击状态及可攻击距离判断小怪对队友的近战压力。远程普通接管检查坦克手上各怪是否领先至少 1000 点仇恨。2026-11-24 站长撤销防露背限制，坦克追击、回拉、冲锋和拦截恢复原有准入。
+- 熊坦和防战的群嘲要求技能范围内至少 4 只符合条件的 OT 怪。防骑圣疗可救自己及同队坦克。当地 WSL 编译和链接通过，群嘲、圣疗、移动朝向及开怪流程待游戏内验证。
+
+**2026-11-24 手动 pull / push 准备循环与起手被拦截（本地修正）**
+
+- 现场：Zangos（263）反复收到“正在移动/准备起手”，45 秒后超时；站长确认所有坦克能正常停下，战士远处走近射击正常。排除“停不下来”为本次归因。`follow` 会主动清除手动拉怪，不能把紧随其后的恢复跟随算成异常取消。
+- `Spell.cpp → CheckBotTargets()` 在实际发出前调用 `TargetCastAdmission.h → Allows()`；旧代码对直接起手目标无条件调用 `DpsFsm.cpp → WaitingForPreparation()`。手动 ranged pull 没有准备预约时被 `waiting-no-active-prep` 拦下；准备完成时又被 `waiting-prepared-pull-reservation` 拦下，形成“等待坦克起手，却把坦克起手也拦住”的循环。现在仅坦克本人的确切拉怪目标、确切起手法术使用 `IsReservedOpening()`；pending 时仍需通过 `CanExecutePreparedPull()`，已起手的读条技能可在 pending 清除后正常发出。其他技能、目标、宠物以及队友继续走原门禁，控场/禁打/仇恨/机制检查保留。
+- 骑士飞盾的弹跳预检另被 `DpsFsm.cpp → FsmAreaCanAffect()` 要求“已有至少两只接战敌人”拦住。指定链式起手现在允许第一只未接战目标，仍完整检查覆盖区域内的控场、禁打、仇恨和免疫；普通群攻保留接战数量要求。
+- 线上另有连续 `dire bear form / form=0 / res=60`：核心 `Spell.cpp → CheckCast()` 的 `SPELL_FAILED_NOT_MOUNTED` 在此表示骑乘状态不允许施法。`PullActions.cpp → PullRequestAction::Execute()` 的手动坦克开怪入口补齐原生 `AttackAction` 已有的下马步骤，避免变熊/圣印准备一直重试。
+- 离线验证使用实际生产 `TargetCastAdmission` 与 `FsmAreaCanAffect` 函数，替换环境依赖后编译运行：旧代码分别失败 4/13、2/9；修正后 22 项全部通过，包括错误技能/目标/宠物/职业、准备未完成、命令过期/取消、读条发出、控场/禁打/免疫及普通群攻限制。该验证不等于游戏实测。
+- 本轮最终 `Ubuntu-20.04` / `/root/nb-build` / `-j12` 编译和链接通过，`error:` 0，三个修改文件与 D 盘源码校验一致；未剥离产物 MD5 `3c91f7b297d30968e43eddeccacfe440`。详细证据留在本会话 `_agent_tmp/pull_regression_20261124/`，未安装、未部署、未重启云端。
+- **2026-11-24 按站长新口径替代旧行为**：裸 `pullback` 原来要求真实 `IsInCombat()`，脱战会直接忽略；现在 `PlayerbotAI.cpp → HandleCommand()/HandleCommands()` 将命令排入坦克所属线程，`PositionAction.cpp → PositionAction::Execute()` 保存下令者当时的位置，脱战时通过现有 `pull my target` 请求起手，只有拉怪预约成功才附加回拉流程。战斗中的裸命令仍直接回拉，`position pullback set/go/cancel` 保留。
+- `PullStrategy.cpp → OnPullStarted()` 在起手后启动原有 30 秒回拉期限；读条未结束时不以回拉移动打断。`Unit.cpp → _UpdateAutoRepeatSpell()` 在注册射击后还有首发预热，组合回拉遇到自动射击槽且尚未接战时继续等待，避免回拉取消战士第一枪。`DpsFsm.cpp` 的普通远程等待和 `PullTriggers.cpp → PullEndTrigger::IsActive()` 的普通结束条件不再提前结束组合流程，`PullMultiplier::GetValue()` 禁止旧施法点覆盖此次保存的下令位置。回到选定区域后等怪；途中或等候时，任一正在攻击队员的敌人进入坦克实际近战范围且视线可达，即停止回拉并调用 `PullActions.cpp → ExecuteTankCombatPickup()` 接怪。救援、危险区域与既有移动优先级保留；新手动命令、follow、取消、目标失效、跨实例及超时清理组合状态，不无限重发 pull。
+- 组合流程的离线验证提取实际生产入口、状态转换、回拉执行、接怪、结束触发和倍率函数，并替换环境依赖：旧版失败 14/37，新版 37/37 通过；同时原起手门禁 13 项和链式起手 9 项仍通过。该验证不等于客户端或游戏实测，远距寻路、技能实际发出及回拉接怪仍待游戏验收。构建证据留在本会话 `_agent_tmp/pullback_bare_20261124/`。
+- 对方并行修改完成后，使用当前合并工作区在 `Ubuntu-20.04` / `/root/nb-build` 最终编译和链接通过，`error:` 0，七个修改源码同步校验一致；产物 MD5 `6a59de6f09235191302f5f6d5b284a32`。本次未安装、未部署、未重启云端。
+- 站长随后要求整理、提交并同步到云。代码提交固定为核心 `7b3ce80f1`、PlayerBots `43af94b4`，剥离上传副本 MD5 `65c630a5f36fc12f00592c0cfbfbfd1b`；完整符号版仍在本地。候选二进制、核心 SQL 262/263 与清单已上传独立目录，两侧哈希、云端依赖及 `--version` 加载检查通过；SQL 仍随候选保存，未执行或放入自动应用目录。同步时有 2 名真人在线，本次未创建自动切换指针、未停服或安装；线上仍为原版本。同步回执留在 `_agent_tmp/pullback_bare_20261124/release/`，候选就绪不代表已经上线或完成游戏验收。
+
+**验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
+
+
+#### 2026-12-02：救急恐惧、长控准入与瞬发失败回传（本地完成，未上线）
+
+- 术士控制失败的线上取证见本会话临时报告：死亡缠绕79次起手全部以`SPELL_FAILED_NOT_READY`结束，没有`SPELL_GO`，同时反复抢断正常输出。不能把FSM软归因伤害或“请求已受理”当作技能实际发出。
+- `TargetCastAdmission.h → IsEmergencyFear()/Allows()` 区分死亡缠绕、恐惧嚎叫、心灵尖啸、破胆怒吼与排队长控：救急恐惧可以作用于已接战的当前击杀目标；普通恐惧、放逐等仍走原长控选人规则。已通过目标准入的纯长控不再落入输出仇恨门；禁打、禁打断、既有控制保护、首领职责和未接战怪保护仍保留，未修改任何ignore/prio。
+- `DpsFsm.cpp → EmergencySpellReady()/EmergencyFearSafe()/FsmCast()` 在取消原读条前检查完整主目标准入及打断技能预约；群恐逐个复核候选敌人的最终门禁，实际施放时继续保留原生复核。
+- `Spell.cpp → SpellStart()/Prepare()` 返回瞬发技能在`cast()`中的实际结果，避免最终拒绝仍记为成功行动；有读条、下一次近战及自动射击的排队语义保留。`UseItemAction.cpp → BotUseItemSpell::ForceSpellStart()` 同步传递该返回值。
+- 本地`Ubuntu-20.04`完整构建通过，未剥离产物MD5 `bcf32e59304cbca3c9bdc1d20c08dd96`。ASan/UBSan离线验证：控制策略225项、原生施法入口170项、物品入口3048项均通过，救急执行和原生控制执行状态回归通过；恢复旧代码/旧准入的三组负对照均被检出。夹具使用显式世界/DBC/实际施法结果接口，不是游戏内命中或导航验收。
+- 本轮副本测试0次，未部署、未重启云端。OT接怪圈与普通射程走位的协调缺口仍单列，不能用本次控制修复冒称移动问题已验收。完整构建、源文件校验及负对照证据保留在`_agent_tmp/control_fix_20261202/`，不提交原始日志或敏感交接。
+
+---
+
+### 16. 2026-11-25 拉怪回执/队列一致性与起手位接近（站长实测）
+
+**现象**：向坦克发 `pull` 后回执"已接收拉怪指令，正在向起手距离移动，到位后自动起手"，45 秒后又收到"已取消开怪：等待移动或起手超时"；熊坦最容易复现。站长定位：生产拉怪逻辑在视线/可达检查不过时，只"移动找位置"并返回**已处理**，但 `PullStrategy::RequestPull()` 从未执行 ⇒ 队列里没有这次拉怪，上层/夹具把回执当成已提交，之后一直等开战。
+
+| 项 | 根因（符号为准） | 修复 |
+|---|---|---|
+| 回执≠队列 | `PullActions.cpp → PullRequestAction::Execute()`：`!manualTank && (!CanReachTarget || !CanDoPullAction)` 分支 `findPullSpot()` 后 `return true`，未 `RequestPull` | 先判"起手技能是否存在"（`PullStrategy::GetSpellName()` + 远程武器/近战分支）：存在但此刻够不到 ⇒ **先 `RequestPull()` 入队再移动**，回执改为"已进入拉怪队列：正在移动到有视线的起手位置，到位后自动起手"；根本没有起手技能 ⇒ 不入队、返回 false。熊坦的 `faerie fire (feral)` 是短距起手，最容易落进这一支 |
+| 移动包"鬼畜" | `PullActions.cpp → ReachPullAction::Execute()`：每 tick 重新 `FindNearestCombatPosition()` + `MoveTo()`（自动 pending 没有 `IsManualPullMoving()` 那道闸） | 参考生物追击：直接 `MotionMaster::MoveChase(target, gap, angle)`，追击生成器自己持续跟住目标；已经在追同一只（`GetCurrentMovementGeneratorType()==CHASE_MOTION_TYPE && GetChaseTarget()==target`）直接返回，不重发。`gap = 起手距离 - target->GetCombatReach()`（核心 offset 是"触及+offset"） |
+
+**验证**：本地 `Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0、`error:` 0，产物 MD5 `e56f081760acd333d4971847ac0a935b`；模块提交 `f5d98556`。**未安装、未重启、未部署、未做游戏内验收。**
+**遗留**：起手位接近不再走 `FindNearestCombatPosition` 的安全点求解（按站长口径"MoveChase 就够"）；若实测发现接近途中会踩地板危险/未参战怪仇恨圈，再补一次"接近前安全检查"。
