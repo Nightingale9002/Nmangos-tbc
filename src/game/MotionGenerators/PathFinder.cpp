@@ -703,16 +703,13 @@ void PathFinder::BuildPolyPath(const Vector3& startPos, const Vector3& endPos)
         }
     }
 
-    // start and end are on same polygon
-    // just need to move in straight line
+    // A one-polygon corridor still needs a surface path for ground movement.
     if (startPoly == endPoly)
     {
         DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "++ BuildPolyPath :: (startPoly == endPoly)\n");
 
-        // Underwater units keep the raw straight shortcut: the land-oriented
-        // surface-snap validation would reject or drag a swim path onto the
-        // navmesh surface (into the seabed) when the points lie far from the
-        // polygon surface.
+        // Underwater units keep the raw straight shortcut: a ground path would
+        // drag a swim path onto the navmesh surface (into the seabed).
         if (m_sourceUnit && m_sourceUnit->IsInWater())
         {
             BuildShortcut();
@@ -720,11 +717,8 @@ void PathFinder::BuildPolyPath(const Vector3& startPos, const Vector3& endPos)
             return;
         }
 
-        // Flying units legitimately hover above the polygon surface (3-7 yd),
-        // so the surface-snap distance check below would wrongly NOPATH them
-        // when both endpoints share one poly. Skip the snap for flyers, but
-        // still require a clear line of sight so the straight shortcut cannot
-        // clip through floors/walls.
+        // Flying units keep their altitude and require a clear line of sight
+        // so the straight shortcut cannot clip through floors/walls.
         if (m_sourceUnit && m_sourceUnit->CanFly())
         {
             float const h = m_sourceUnit->GetCollisionHeight();
@@ -740,46 +734,13 @@ void PathFinder::BuildPolyPath(const Vector3& startPos, const Vector3& endPos)
             return;
         }
 
-        // A straight shortcut between two points of the same polygon is only
-        // valid when both points actually lie on the polygon's surface; a
-        // point far above/below the surface (multi-level polygons bridging
-        // floors / cave rims) would make units walk straight through the air.
-        float startClosest[VERTEX_SIZE];
-        float endClosest[VERTEX_SIZE];
-        // Both points must actually lie on the polygon's surface. closestPointOnPoly
-        // returns the nearest point on the poly for any query (even one 15 yd away),
-        // so a success alone is not enough - the distance must be small.
-        if (dtStatusFailed(m_navMeshQuery->closestPointOnPoly(startPoly, startPoint, startClosest, nullptr)) ||
-            dtStatusFailed(m_navMeshQuery->closestPointOnPoly(endPoly, endPoint, endClosest, nullptr)) ||
-            dtVdist(startPoint, startClosest) > 1.5f ||
-            dtVdist(endPoint, endClosest) > 1.5f)
-        {
-            // keep a valid 2-point path so callers that launch the spline
-            // without checking NOPATH (e.g. HomeMovement) do not get an empty path
-            BuildShortcut();
-            m_type = PATHFIND_NOPATH;
-            return;
-        }
-        // snap the end onto the polygon surface so the shortcut stays on the plane
-        dtVcopy(endPoint, endClosest);
-        setActualEndPosition(Vector3(endPoint[2], endPoint[0], endPoint[1]));
-
-        if (UsesGroundClearance())
-        {
-            m_pathPolyRefs[0] = startPoly;
-            m_polyLength = 1;
-            m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
-            BuildPointPath(startPoint, endPoint);
-        }
-        else
-        {
-            // Preserve native same-poly point spacing and normalization.
-            BuildShortcut();
-            m_pathPolyRefs[0] = startPoly;
-            m_polyLength = 1;
-            m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
-            ConstrainGroundPath();
-        }
+        // Use the same surface projection and path validation as a multi-poly
+        // corridor. Distance from the current position to the mesh is not a
+        // collision test and must not freeze an otherwise valid patrol.
+        m_pathPolyRefs[0] = startPoly;
+        m_polyLength = 1;
+        m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
+        BuildPointPath(startPoint, endPoint);
         DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "++ BuildPolyPath :: path type %d\n", m_type);
         return;
     }
