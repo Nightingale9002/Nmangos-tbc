@@ -426,8 +426,8 @@ struct boss_nightbaneAI : public CombatAI
             }
             case NIGHTBANE_SMOKING_BLAST:
             {
-                if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER))
-                    if (DoCastSpellIfCan(target, SPELL_SMOKING_BLAST) == CAST_OK) // should hit highest aggro target
+                if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_TOPAGGRO, 0, nullptr, SELECT_FLAG_PLAYER))
+                    if (DoCastSpellIfCan(target, SPELL_SMOKING_BLAST) == CAST_OK)
                         ResetCombatAction(action, urand(1000, 3000));
                 break;
             }
