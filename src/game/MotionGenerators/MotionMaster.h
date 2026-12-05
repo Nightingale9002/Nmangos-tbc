@@ -225,6 +225,7 @@ class MotionMaster : private std::stack<MovementGenerator*>
         bool StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback);
         void RefreshBotMotion();
         void ForgetBotMotion();
+        void RecoverStalledBotMovement();
         bool ContinueBotRequest(std::vector<float> const& request);
         void RecordBotRequest(std::vector<float> request);
         bool m_botMovementEnabled = false;
@@ -235,6 +236,9 @@ class MotionMaster : private std::stack<MovementGenerator*>
         uint32 m_ownedSpline = 0;
         uint32 m_botMap = 0, m_botInstance = 0;
         std::vector<float> m_botRequest;
+        uint32 m_botStuckAt = 0, m_botStuckResetAt = 0;
+        float m_botStuckX = 0.f, m_botStuckY = 0.f, m_botStuckZ = 0.f;
+        MovementOwner m_botStuckOwner = MovementOwner::Native;
         // A rejected bot point must not restart terrain/path work every AI tick.
         float m_rejectedPointX = 0.f, m_rejectedPointY = 0.f, m_rejectedPointZ = 0.f;
         uint32 m_rejectedPointMap = 0, m_rejectedPointInstance = 0;

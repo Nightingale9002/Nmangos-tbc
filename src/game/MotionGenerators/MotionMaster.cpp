@@ -135,6 +135,7 @@ void MotionMaster::ResetBotMovement()
 {
     ForgetBotMotion();
     m_movementOwnership.Reset();
+    m_botStuckAt = 0;
 }
 
 void MotionMaster::BeginBotMovementUpdate()
@@ -147,6 +148,55 @@ void MotionMaster::BeginBotMovementUpdate()
     m_botInstance = m_owner->GetInstanceId();
     RefreshBotMotion();
     m_movementOwnership.BeginUpdate();
+    RecoverStalledBotMovement();
+}
+
+void MotionMaster::RecoverStalledBotMovement()
+{
+    // An unfinished bot-owned route is movement intent. Standing at a slot,
+    // casting, and native control effects must never count as a stalled route.
+    MovementOwner const owner = m_movementOwnership.Active();
+    MovementScope scope(*this, owner);
+    float x, y, z;
+    if (!m_owner->IsAlive() || !m_owner->IsInWorld()
+        || (m_owner->IsPlayer() && static_cast<Player*>(m_owner)->IsBeingTeleported())
+        || owner == MovementOwner::Native || !m_ownedGenerator || !CanChangeMovement()
+        || m_owner->IsNonMeleeSpellCasted(false, false, true)
+        || m_owner->movespline->IsFalling() || !GetDestination(x, y, z))
+    {
+        m_botStuckAt = 0;
+        return;
+    }
+    float const px = m_owner->GetPositionX(), py = m_owner->GetPositionY(), pz = m_owner->GetPositionZ();
+    float const gx = x - px, gy = y - py, gz = z - pz;
+    if (gx * gx + gy * gy + gz * gz <= 0.25f)
+    {
+        m_botStuckAt = 0;
+        return;
+    }
+    uint32 const raw = WorldTimer::getMSTime();
+    uint32 const now = raw ? raw : 1;
+    float const dx = px - m_botStuckX, dy = py - m_botStuckY, dz = pz - m_botStuckZ;
+    if (!m_botStuckAt || owner != m_botStuckOwner || dx * dx + dy * dy + dz * dz > 0.25f)
+    {
+        m_botStuckAt = now;
+        m_botStuckX = px;
+        m_botStuckY = py;
+        m_botStuckZ = pz;
+        m_botStuckOwner = owner;
+        return;
+    }
+    if (WorldTimer::getMSTimeDiff(m_botStuckAt, now) < 2000
+        || (m_botStuckResetAt && WorldTimer::getMSTimeDiff(m_botStuckResetAt, now) < 10000))
+        return;
+    m_botStuckResetAt = now;
+    sLog.outError("[BOT-MOVE-STUCK] guid=%u map=%u inst=%u pos=%.2f,%.2f,%.2f goal=%.2f,%.2f,%.2f owner=%u type=%u spline=%u moving=%u",
+        m_owner->GetGUIDLow(), m_owner->GetMapId(), m_owner->GetInstanceId(), px, py, pz, x, y, z,
+        uint32(owner), uint32(GetCurrentMovementGeneratorType()), m_owner->movespline->GetId(), uint32(m_owner->IsMoving()));
+    // Drop the broken generator/spline as well as its ownership. The normal AI
+    // can submit its route again this update, without changing the coordinates.
+    StopOwnedBotMovement(owner);
+    ResetBotMovement();
 }
 
 void MotionMaster::RefreshBotMotion()
