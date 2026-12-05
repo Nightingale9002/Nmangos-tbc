@@ -13028,6 +13028,10 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 2026-11-10 云端反馈追查（源码已改，按站长要求集中修改后统一验证，未部署）：云端545实例6、17797战中持续生成role_bands队形，但该记录不能证明实际躲技能。`DungeonStrategy.cpp → InitReactionTriggers()`原普通队形优先级为PASSTROUGH+20，脚下危险仅EMERGENCY+5，危险会被队形覆盖；现危险改为PASSTROUGH+30。`GenericTriggers.cpp → PartyPositionTrigger::IsActive()`原有槽位即恒真，现距离大于1.5码才激活；避免到位后持续高优先级移动。`HostileAoeIncomingTrigger::IsActive()`原仅动态地板检测命中才调用登记，而登记内部还检测召唤物地板；现独立登记并以本人被hazards覆盖触发。`DungeonActions.cpp → MoveAwayFromHazard::Execute()`原只选最近中心，较近未覆盖小圈可掩盖较远覆盖大圈；现只在覆盖本人的危险中选择，落点增加1.5码余量并从bot实际位置验证路径。瑟丝比娅源码与本地spell_template确认25033闪电云为persistent area aura；31718包围之风、31481肺部爆裂属于目标光环，不能一律归为走位可躲。当前包中17797只有trinket/药水/转火等custom策略，没有该Boss专属站位或avoid_spell记录，通用动态地板链仍需集中实测。上述改动尚未编译或运行验证，不宣称云端已修好。
 
 
+**2026-12-05 祖尔金山鹰卡顿与躲风（本地实现/编译及离线通过，尚未新实战或部署）：** 云端只读21:17快照，map568/instance5有99条慢更新；最慢11.079478秒，其中生存处理11.079423秒、CPU10.988682秒，说明同步CPU工作阻塞AI，缺少采样栈不能精确分摊至单函数。`DungeonActions.cpp → MoveAwayFromHazard::Execute()`原逐环24方向候选叠加公共可见图绕行；现遇旋风43120时复用`HazardsValue.cpp → EscapeFromHazards()`局部模式：16方向×实际跑速0.5/1秒两个步长，最多32点，先筛地形/动态危险，本次逃离搜索每tick最多4次原生寻路，失败后游标继续，已接受路线复核后复用。普通避险保留原搜索。`ZuljinTactics.h → Vortexes()`去掉全地图store扫描，改实例GUID取Boss、其周围60码已加载空间查询。`HazardsValue.cpp → HazardPathSafe()`不再用旋风当前位置的静态圆粗剔除未来运动走廊，整条路径仍检查原生预测轨迹；不另造移动执行器。
+
+该山鹰窗口21:06:32—21:12:14，五bot死于43121；法系输出少还受现有`AllowsEagleSpell()/TryZuljinEagleDamage()`的直伤限制，不能全归因性能或据本次改动宣称恢复。局部搜索不保证复杂地形中的全局可达，墙边击退blocked也仍待实测。265项公共路径检查/8负对照、32项原生旋风样条检查、8项场内查询检查通过；helper拆分后最终生产路径265项再次通过，世界/导航均有显式替身。WSL整服make=0、错误0，3026输入镜像一致且构建期间未变，完整MD5 `944b7ac76edd8653fb6e988875f6f9e6`。本轮新副本测试0，云端只读无部署/重启/reload/数据库写入或push；实际耗时与成功率尚无新实战结论。证据工作区`_agent_tmp/zuljin_eagle_20261205/REPORT.md`及同目录日志、离线和构建回执。
+
 **为什么原来躲不掉（根因）**：`HazardsValue::Calculate()` **只读 `stored hazards`、自己不做任何检测**；
 而 `stored hazards` 原先只有 `DungeonTriggers.cpp → CloseToHazardTrigger::IsActive()` 会写，
 那是**按预置 BOSS 危险物 GUID** 的（只有熔火之心那类在用）⇒ 通用五人本里 hazards **恒为空**
