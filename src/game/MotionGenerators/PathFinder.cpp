@@ -737,6 +737,18 @@ void PathFinder::BuildPolyPath(const Vector3& startPos, const Vector3& endPos)
             return;
         }
 
+        // Coincident escort waypoints still need two points to finish the leg.
+        // Detour otherwise collapses them to one point, reported as NOPATH.
+        if (dtVdistSqr(startPoint, endPoint) < 0.01f)
+        {
+            BuildShortcut();
+            m_pathPolyRefs[0] = startPoly;
+            m_polyLength = 1;
+            m_type = farFromPoly ? PATHFIND_INCOMPLETE : PATHFIND_NORMAL;
+            ConstrainGroundPath();
+            return;
+        }
+
         // Use the same surface projection and path validation as a multi-poly
         // corridor. Distance from the current position to the mesh is not a
         // collision test and must not freeze an otherwise valid patrol.
