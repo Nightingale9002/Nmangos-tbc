@@ -148,6 +148,7 @@
   旧配套角色库清理脚本已移至 [禁用归档](deprecated/core-sql/reset_magisters_terrace_quest.sql.disabled)，禁止执行；269不清理角色进度。
 - `262_副本_破碎大厅_刽子手英雄静态刷点.sql`（世界库。英雄破碎大厅 17301 静态刷点 guid 5400345，处决事件锚点。配套源码改动见 KNOWN_ISSUES `[AI/脚本] 副本与事件脚本修复` 的 2026-11-23 小节。）
 - `269_20261127_badge_and_sunwell_progression.sql`
+- `272_20261206_netherspite_red_beam_boss_damage_reduction.sql`（世界库。30466 补 SPELL_AURA_MOD_DAMAGE_PERCENT_TAKEN(87) -1%/层：虚空幽龙吃红光束时 Boss 每跳 -1% 受伤；配套脚本改动同批提交。）
 
 ## PlayerBots 独立入口
 

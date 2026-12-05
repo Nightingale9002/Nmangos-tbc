@@ -225,7 +225,6 @@ struct boss_netherspiteAI : public CombatAI
                 DoCastSpellIfCan(m_creature, SPELL_NETHERSPITE_ROAR);
 
                 SetCombatMovement(false);
-                SetMeleeEnabled(false);
 
                 m_uiActivePhase = BANISH_PHASE;
                 DoScriptText(EMOTE_PHASE_BANISH, m_creature);
@@ -249,7 +248,6 @@ struct boss_netherspiteAI : public CombatAI
             m_creature->RemoveAurasDueToSpell(SPELL_SHADOWFORM);
             DoCastSpellIfCan(m_creature, SPELL_NETHERSPITE_ROAR);
             SetCombatMovement(true);
-            SetMeleeEnabled(true);
             m_creature->FixateTarget(nullptr);
 
             if (m_creature->GetVictim())
