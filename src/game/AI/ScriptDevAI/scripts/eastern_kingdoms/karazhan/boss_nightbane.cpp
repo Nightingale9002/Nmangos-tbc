@@ -102,6 +102,7 @@ struct boss_nightbaneAI : public CombatAI
     instance_karazhan* m_instance;
 
     uint8 m_phase;
+    bool m_landing = false;
     uint8 m_uiFlightPhase;
 
     GuidVector m_skeletons;
@@ -112,6 +113,7 @@ struct boss_nightbaneAI : public CombatAI
     {
         CombatAI::Reset();
         m_phase                   = PHASE_GROUND;
+        m_landing = false;
         m_uiFlightPhase             = 1;
         m_bCombatStarted            = false;
 
@@ -245,6 +247,14 @@ struct boss_nightbaneAI : public CombatAI
         }
     }
 
+    // Read-only phase contract for encounter consumers: 0 intro, 1 ground,
+    // 2 air, 3 takeoff, 4 landing; upper bits count takeoffs. Native actions
+    // remain the sole writer.
+    uint32 GetScriptData() override
+    {
+        return uint32(m_uiFlightPhase-1)<<8 | (!m_bCombatStarted ? 0u : m_phase == PHASE_TRANSITION && m_landing ? 4u : m_phase);
+    }
+
     void HandleLanding()
     {
         // TODO: remove this once MMAPs are more reliable in the area
@@ -342,6 +352,7 @@ struct boss_nightbaneAI : public CombatAI
                 SetAIImmobilizedState(false);
                 m_creature->GetMotionMaster()->MovePath(1, PATH_FROM_ENTRY, FORCED_MOVEMENT_WALK);
                 m_phase = PHASE_TRANSITION;
+                m_landing = true;
                 SetCombatScriptStatus(true);
                 DisableCombatAction(action);
                 break;
@@ -361,6 +372,7 @@ struct boss_nightbaneAI : public CombatAI
 
                     DoScriptText(SAY_AIR_PHASE, m_creature);
                     m_phase = PHASE_TRANSITION;
+                    m_landing = false;
                     SetDeathPrevention(true);
                     SetMeleeEnabled(false);
                     SetCombatScriptStatus(true);
