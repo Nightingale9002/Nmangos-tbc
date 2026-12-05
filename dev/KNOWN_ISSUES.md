@@ -13032,6 +13032,10 @@ WSL最终mangosd构建exit0，未strip MD5=636dcb611db2b0e17d5766bf3e0e49f7，�
 
 该山鹰窗口21:06:32—21:12:14，五bot死于43121；法系输出少还受现有`AllowsEagleSpell()/TryZuljinEagleDamage()`的直伤限制，不能全归因性能或据本次改动宣称恢复。局部搜索不保证复杂地形中的全局可达，墙边击退blocked也仍待实测。265项公共路径检查/8负对照、32项原生旋风样条检查、8项场内查询检查通过；helper拆分后最终生产路径265项再次通过，世界/导航均有显式替身。WSL整服make=0、错误0，3026输入镜像一致且构建期间未变，完整MD5 `944b7ac76edd8653fb6e988875f6f9e6`。本轮新副本测试0，云端只读无部署/重启/reload/数据库写入或push；实际耗时与成功率尚无新实战结论。证据工作区`_agent_tmp/zuljin_eagle_20261205/REPORT.md`及同目录日志、离线和构建回执。
 
+**同日角落连续受伤追查（沿用既有分散/击飞余量设计）：** 原`ZuljinEagleRoom()`已有32方向检查，但固定8码不足：本地43121击飞效果水平20、垂直3.8—6.2，原生同高最大位移约12.856码。现`EncounterPositioning.h → ZuljinEagleKnockbackRoom()`复用核心最大法术随机值及`TraceKnockbackLanding()`，再加1码，保留角色体积胶囊检查；布局排序后才核对候选余量，分散不足（当前旋风直径+1=9码）直接淘汰，不再仅作为优先排序。另`ZuljinTactics.h → EagleReturnSafe()`原从起点采样，触风即拒绝整条回位，导致自身追击旋风免躲者也无法向外回到分散位；现复用`EscapePathSafety.h → NonIntrudingSegment2D()`允许从已接触旋风处向外脱离，继续禁止深入、穿入和重入，终点须离开全部预测范围。524项布局、8项余量/原生击飞物理、36项原生样条检查通过，三项对应负对照均检出旧缺陷；地图/世界/法术部分是显式替身，未进行新Boss战斗或实际地图几何回放，不据此宣称实际阵容全部能分配或角落死亡消除。证据工作区`_agent_tmp/zuljin_eagle_20261205/corner/REPORT.md`。
+
+本次角落修复最终WSL整服make=0/错误0，3026输入镜像一致且期间稳定，完整符号MD5 `1ff6f2b28b6a7da5362963039e53fd31`；产物包含工作区其它既有改动，未安装或重启载入，云端未变。
+
 **为什么原来躲不掉（根因）**：`HazardsValue::Calculate()` **只读 `stored hazards`、自己不做任何检测**；
 而 `stored hazards` 原先只有 `DungeonTriggers.cpp → CloseToHazardTrigger::IsActive()` 会写，
 那是**按预置 BOSS 危险物 GUID** 的（只有熔火之心那类在用）⇒ 通用五人本里 hazards **恒为空**
