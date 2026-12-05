@@ -210,7 +210,10 @@ def prepare_bot_groups(cfg, runtime, directory, notify=print):
                 "Local world has active characters outside the public bot pool; wait before bot group cleanup")
         save(directory/"group_cleanup_online_bots.json",online)
         progress("graceful local shutdown before offline bot group cleanup")
-        saved=json.loads(wsl(STOP,json.dumps(runtime)))
+        # Pass only the Linux process identity; unrelated metadata may contain
+        # Windows paths whose backslashes are reinterpreted by wsl.exe.
+        process={key:runtime[key] for key in ("pid","md5","root","binary")}
+        saved=json.loads(wsl(STOP,json.dumps(process)))
         try:
             update(shutdown_requested=True)
             deadline=time.monotonic()+45
@@ -223,7 +226,7 @@ def prepare_bot_groups(cfg, runtime, directory, notify=print):
             require(not json.loads(wsl(PIDS)),"Local world still running; no second world is started")
             progress("starting the same local executable after group cleanup")
             outdir=wsl_output_path(directory)
-            started=json.loads(wsl(START,json.dumps(runtime),json.dumps(saved),outdir))
+            started=json.loads(wsl(START,json.dumps(process),json.dumps(saved),outdir))
             update(restarted=True,new_pid=started["pid"],console=started["console"])
             deadline=time.monotonic()+300
             last=0

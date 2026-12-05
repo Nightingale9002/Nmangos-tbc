@@ -23,7 +23,7 @@ def parser():
         s.add_argument("--config",required=True,type=Path,help="Local JSON config, kept under _agent_tmp")
         s.add_argument("--expected-md5",help="Expected current running executable MD5")
     run=sub.choices["run"]
-    run.add_argument("--turn-id",required=True,help="Actual agent chat/turn identity; one attempt per identity")
+    run.add_argument("--turn-id",required=True,help="Actual chat/turn identity; preparation failures may resume after cleanup")
     run.add_argument("--mode",choices=("fill25","full25"),default="full25")
     run.add_argument("--pull",action="store_true",help="After all gates send exactly one pull; default prepare only")
     run.add_argument("--gm-clear-prerequisite",action="store_true",help="Allow native GM Maulgar prerequisite kills; not a Maulgar strategy test")
@@ -41,13 +41,44 @@ def reserve(turn_id, output=None):
     require(directory.is_relative_to(temp) and directory!=temp,"Output must be a fresh child of workspace _agent_tmp")
     guards=temp/"kabu_raid_attempt_guards"
     guards.mkdir(parents=True,exist_ok=True)
+    guard_path=guards/(turn_id+".json")
+    payload=dict(turn_id=turn_id,output=str(directory))
     try:
-        with (guards/(turn_id+".json")).open("x",encoding="utf-8") as guard:
-            json.dump(dict(turn_id=turn_id,output=str(directory)),guard)
+        with guard_path.open("x",encoding="utf-8") as guard:
+            json.dump(payload,guard)
     except FileExistsError:
-        raise GateError("This turn already reserved an attempt; inspect its report, do not retry")
+        lock=guard_path.with_suffix(".resume.lock")
+        try:
+            handle=lock.open("x",encoding="utf-8")
+        except FileExistsError:
+            raise GateError("This turn already reserved a preparation resume")
+        try:
+            with handle:
+                prior=json.loads(guard_path.read_text(encoding="utf-8"))
+                previous=Path(prior["output"]).resolve()
+                require(previous.is_relative_to(temp) and previous!=temp,"Invalid previous attempt path")
+                result_path=previous/"result.json"
+                require(result_path.is_file(),"This turn already reserved a running attempt")
+                result=json.loads(result_path.read_text(encoding="utf-8"))
+                require(result.get("result") in {"PREPARATION_FAILED","PREPARED_FULL25","PREPARED_FILL25"}
+                        and not result.get("pull_issued") and not result.get("combat_observed")
+                        and not (previous/"pull_once.json").exists(),
+                        "This turn already reserved a pull or observed combat; inspect its data")
+                require(not result.get("cleanup_pending"),"Finish owned cleanup before resuming preparation")
+                if (previous/"observer.json").exists():
+                    receipt=previous/"cleanup_receipt.json"
+                    require(receipt.is_file(),"Missing owned cleanup receipt")
+                    rows=json.loads(receipt.read_text(encoding="utf-8"))
+                    require(rows and not any(r["online"] or r.get("groupId") for r in rows),
+                            "Owned actors remain online or grouped")
+                require(not directory.exists(),"Preparation resume needs a fresh evidence directory")
+                payload["preparation_history"]=[*prior.get("preparation_history",[]),str(previous)]
+                guard_path.write_text(json.dumps(payload),encoding="utf-8")
+        finally:
+            lock.unlink()
     directory.mkdir(parents=True,exist_ok=False)
-    write_json(directory/"attempt.json",dict(turn_id=turn_id,one_attempt=True))
+    write_json(directory/"attempt.json",dict(turn_id=turn_id,one_combat_test=True,
+               preparation_history=payload.get("preparation_history",[])))
     return directory
 
 

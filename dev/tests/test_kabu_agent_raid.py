@@ -21,6 +21,39 @@ cli=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
 
 
+def test_group_cleanup_restarts_with_windows_metadata(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    from kabu_raidlib import group_cleanup as cleanup
+    process=dict(pid=123,md5="abc",root="/root/local",binary="/root/build/mangosd")
+    runtime=dict(**process,accounts=[7],log_paths=[r"D:\Game\cmangos\_agent_tmp\console.log"])
+    current=dict(runtime,pid=124)
+    saved=dict(args=[process["binary"]],cwd=process["root"],audit_env={})
+    seen=[]
+    def call(code,*args):
+        if code==cleanup.STOP:
+            assert json.loads(args[0])==process
+            seen.append("stop")
+            return json.dumps(saved)
+        if code==cleanup.PIDS:return "[]"
+        if code==cleanup.START:
+            assert json.loads(args[0])==process and json.loads(args[1])==saved
+            seen.append("start")
+            return json.dumps(dict(pid=124,console="/root/local/console.fifo"))
+        assert code==cleanup.PROBE
+        return json.dumps(dict(pids=["124"],ready=True))
+    checks=iter([True,False])
+    monkeypatch.setattr(cleanup,"has_bot_groups",lambda *a:next(checks))
+    monkeypatch.setattr(cleanup,"Database",lambda cfg:SimpleNamespace(read=lambda *a:[]))
+    monkeypatch.setattr(cleanup,"cleanup_lock",nullcontext)
+    monkeypatch.setattr(cleanup,"clean_offline_groups",lambda *a:dict(committed=True))
+    monkeypatch.setattr(cleanup,"wsl",call)
+    monkeypatch.setattr(cleanup,"wsl_output_path",lambda path:"/mnt/d/receipt")
+    monkeypatch.setattr(cleanup,"preflight",lambda *a:current)
+    assert cleanup.prepare_bot_groups({},runtime,tmp_path,lambda s:None)==current
+    assert seen==["stop","start"]
+    assert json.loads((tmp_path/"group_cleanup_runtime.json").read_text())["ready"]
+
+
 def packed(guid):
     mask=0
     body=bytearray()
@@ -239,6 +272,34 @@ def test_turn_guard_blocks_same_turn_across_output_directories(tmp_path,monkeypa
     assert (first/"attempt.json").exists()
     with pytest.raises(GateError,match="already reserved"):
         cli.reserve("chat_turn_1",tmp_path/"_agent_tmp"/"another")
+
+
+def test_turn_guard_resumes_clean_preparation_failure_and_keeps_history(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli,"WORKSPACE",tmp_path)
+    first=cli.reserve("turn")
+    (first/"result.json").write_text(json.dumps(dict(result="PREPARATION_FAILED",pull_issued=False,combat_observed=False)))
+    (first/"observer.json").write_text('{"guid":1}')
+    (first/"cleanup_receipt.json").write_text('[{"guid":1,"online":0,"groupId":null}]')
+    second=cli.reserve("turn",tmp_path/"_agent_tmp"/"resumed")
+    assert first.exists() and second!=first
+    assert json.loads((second/"attempt.json").read_text())["preparation_history"]==[str(first)]
+
+
+@pytest.mark.parametrize("problem",["pull","combat","reservation","cleanup_pending","online","grouped","missing_receipt"])
+def test_turn_guard_does_not_repeat_pull_or_resume_unclean_preparation(tmp_path,monkeypatch,problem):
+    monkeypatch.setattr(cli,"WORKSPACE",tmp_path)
+    first=cli.reserve("turn")
+    result=dict(result="PREPARATION_FAILED",pull_issued=False,combat_observed=False)
+    if problem=="pull":result["pull_issued"]=True
+    if problem=="combat":result["combat_observed"]=True
+    if problem=="reservation":(first/"pull_once.json").write_text('{}')
+    if problem=="cleanup_pending":result["cleanup_pending"]="pending"
+    (first/"result.json").write_text(json.dumps(result))
+    (first/"observer.json").write_text('{"guid":1}')
+    if problem!="missing_receipt":
+        (first/"cleanup_receipt.json").write_text(json.dumps([dict(guid=1,online=int(problem=="online"),groupId=2 if problem=="grouped" else None)]))
+    with pytest.raises(GateError):cli.reserve("turn",tmp_path/"_agent_tmp"/"resumed")
+    assert not (tmp_path/"_agent_tmp"/"resumed").exists()
 
 
 def test_output_must_stay_in_agent_tmp(tmp_path,monkeypatch):
