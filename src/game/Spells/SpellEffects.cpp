@@ -6120,7 +6120,7 @@ void Spell::EffectScriptEffect(SpellEffectIndex eff_idx)
                     if (unitTarget->GetTypeId() == TYPEID_PLAYER)
                     {
                         float angle = frand(0,M_PI_F*2);
-                        ((Player*)unitTarget)->GetSession()->SendKnockBack(unitTarget, angle, 15.f, urand(15, 24));
+                        unitTarget->KnockBackWithAngle(angle, 15.f, urand(15, 24));
                     }
                     return;
                 }
