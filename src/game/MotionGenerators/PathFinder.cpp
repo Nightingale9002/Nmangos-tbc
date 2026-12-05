@@ -447,6 +447,9 @@ dtPolyRef PathFinder::getPathPolyByPosition(const dtPolyRef* polyPath, uint32 po
 
 dtPolyRef PathFinder::getPolyByLocation(const float* point, float* distance)
 {
+    // [WP-GUARD 2026-12-04] 病态调用（巡逻初始化里寻路反复失败/重算）下不要无限缓存多边形引用：
+    //   m_pathPolyRefs 的 push_back 扩容是实测暴涨点之一。上限 = 4× 常规路径长度。
+    static size_t const MaxCachedPolyRefs = size_t(MAX_POINT_PATH_LENGTH) * 4;
     // first we check the current path
     // if the current path doesn't contain the current poly,
     // we need to use the expensive navMesh.findNearestPoly
@@ -470,7 +473,7 @@ dtPolyRef PathFinder::getPolyByLocation(const float* point, float* distance)
     if (dtStatusSucceed(dtResult) && polyRef != INVALID_POLYREF)
     {
         float newDistance = dtVdist(closestPoint, point);
-        if (!*distance || newDistance < *distance) //Only store found point if it's actually closer than the one found from the path.
+        if ((!*distance || newDistance < *distance) && m_pathPolyRefs.size() < MaxCachedPolyRefs) //Only store found point if it's actually closer than the one found from the path.
             m_pathPolyRefs.push_back(polyRef);
         *distance = newDistance;
         return polyRef;
@@ -485,7 +488,7 @@ dtPolyRef PathFinder::getPolyByLocation(const float* point, float* distance)
     if (dtStatusSucceed(dtResult) && polyRef != INVALID_POLYREF)
     {
         float newDistance = dtVdist(closestPoint, point);
-        if (!*distance || newDistance < *distance) //Only store found point if it's actually closer than the one found from the path.
+        if ((!*distance || newDistance < *distance) && m_pathPolyRefs.size() < MaxCachedPolyRefs) //Only store found point if it's actually closer than the one found from the path.
             m_pathPolyRefs.push_back(polyRef);
         *distance = newDistance;
         return polyRef;

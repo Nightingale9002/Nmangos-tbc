@@ -604,7 +604,13 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
 
     bool looped = false;
     auto currPointItr = m_currentWaypointNode;
-    // add more node until travel time is big enough
+    // [WP-GUARD 2026-12-04] 病态巡逻路径会让本循环原地绕圈：零位移/寻路失败的节点 ⇒ travelTime 不增长
+    //   ⇒ 每轮都 new PathFinder，且 getPolyByLocation 里 m_pathPolyRefs 持续 push_back 扩容。
+    //   网格加载时每个巡逻 NPC 都会走这条链，实测把 mangosd 从 600MB 推到 1.4GB。
+    //   两个硬边界：一轮没有任何推进就停；总共最多延长 64 个节点 / 点数上限 4×MAX_POINT_PATH_LENGTH。
+    uint32 extensionSteps = 0;
+    uint32 const maxExtensionSteps = 64;
+    size_t const maxPathPoints = size_t(MAX_POINT_PATH_LENGTH) * 4;
     while (!m_quagmirranPath && complete && !nextNode->delay && travelTime < MinimumPathTime)
     {
         // we'll add path to node after this one too to make animation more smoother
@@ -635,7 +641,13 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
         // extend path only if next node is different than current node
         m_nodeIndexes.push_back(genPath.size() - 1);
         Vector3 nodeAfterCoord(nodeAfter.x, nodeAfter.y, nodeAfter.z);
+        uint32 const travelBefore = travelTime;
         travelTime += BuildIntPath(genPath, creature, nodeAfterCoord, generated, complete);
+        // [WP-GUARD] 没有推进（时间没涨）或点数已经过多 ⇒ 停止延长，避免原地绕圈放大内存
+        if (travelTime == travelBefore || genPath.size() > maxPathPoints)
+            break;
+        if (++extensionSteps >= maxExtensionSteps)
+            break;
         currPointItr = nodeAfterItr;
         nextNode = &nodeAfterItr->second;
     }

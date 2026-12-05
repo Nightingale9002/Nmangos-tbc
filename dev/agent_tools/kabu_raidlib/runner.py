@@ -346,8 +346,15 @@ class Attempt:
         # Normal summon is needed for selection/respecialization; no scenario or SQL writes.
         for change in changes:
             actor=change["new"]
-            self.chat(".summon "+actor["name"])
-            self.wait(lambda:self.state.row(actor["guid"])["visible"],"replacement visible",30)
+            for attempt in range(3):
+                self.chat(".summon "+actor["name"])
+                try:
+                    self.wait(lambda:self.state.row(actor["guid"])["visible"],"replacement visible",45)
+                    break
+                except GateError:
+                    if attempt == 2:
+                        raise
+                    self.note("summon-retry",actor=actor)
             self.specialize_member(actor,change["profile"])
         self.roster=self.group()
         self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]

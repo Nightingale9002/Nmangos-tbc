@@ -1993,13 +1993,21 @@ bool Player::TeleportTo(uint32 mapid, float x, float y, float z, float orientati
     //   仿真会故意把落单的人送回主城再重新进本修实例（`修正 instance`）。这条必须放行，
     //   否则改道把人留在错误实例里，555 出现整队 "只有 1/5 落在副本图" 直接 FAILED。
     bool instanceRepair = false;
+    // [2026-12-05 实测] GM 观察者用 `.bot add` + `.summon` 把公共 bot 招进测试团时，bot 往往还在
+    //   仿真副本里；旧逻辑把它当"离本"拦下（[SIM] 拦截离本传送 Nonme map=547 -> 530），替补永远不可见。
+    //   GM 领队不是仿真队伍，由 GM 队长发起的召回必须放行。
+    bool gmLeader = false;
     if (Group* g = GetGroup())
     {
         Player* gLeader = sObjectMgr.GetPlayer(g->GetLeaderGuid());
-        if (gLeader && gLeader->GetMapId() == GetMapId() && gLeader->GetInstanceId() != GetInstanceId())
-            instanceRepair = true;
+        if (gLeader)
+        {
+            gmLeader = gLeader->IsGameMaster();
+            if (gLeader->GetMapId() == GetMapId() && gLeader->GetInstanceId() != GetInstanceId())
+                instanceRepair = true;
+        }
     }
-    if (!instanceRepair && sPlayerbotAIConfig.simMode && GetPlayerbotAI() && FindMap() && FindMap()->IsDungeon() &&
+    if (!instanceRepair && !gmLeader && sPlayerbotAIConfig.simMode && GetPlayerbotAI() && FindMap() && FindMap()->IsDungeon() &&
         GetGroup() && mapid != GetMapId() && (!targetEntry || !targetEntry->IsDungeon()))
     {
         Player* leader = sObjectMgr.GetPlayer(GetGroup()->GetLeaderGuid());
@@ -20348,7 +20356,7 @@ void Player::learnDefaultSpells()
     }
 }
 
-void Player::learnQuestRewardedSpells(Quest const* quest)
+void Player::learnQuestRewardedSpells(Quest const* quest, bool instantCast)
 {
     uint32 spell_id = quest->GetRewSpellCast();
 
@@ -20380,7 +20388,7 @@ void Player::learnQuestRewardedSpells(Quest const* quest)
     if (sSpellMgr.GetSpellRank(learned_0) > 1)
         return;
 
-    CastSpell(this, spell_id, TRIGGERED_OLD_TRIGGERED);
+    CastSpell(this, spell_id, TRIGGERED_OLD_TRIGGERED | (instantCast ? TRIGGERED_INSTANT_CAST : 0));
 }
 
 void Player::learnQuestRewardedSpells()
@@ -21783,7 +21791,9 @@ void Player::learnClassLevelSpells(bool includeHighLevelQuestRewards)
         if (!includeHighLevelQuestRewards && quest->GetMinLevel() >= 60)
             continue;
 
-        learnQuestRewardedSpells(quest);
+        // Bot initialization verifies the learned spells before the next world update.
+        // Triggered teaching spells can still have cast times (e.g. Berserker Stance).
+        learnQuestRewardedSpells(quest, true);
     }
 
     // learn trainer spells

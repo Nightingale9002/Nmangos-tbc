@@ -1515,7 +1515,7 @@ class Player : public Unit
         void resetSpells();
         void learnDefaultSpells();
         void learnQuestRewardedSpells();
-        void learnQuestRewardedSpells(Quest const* quest);
+        void learnQuestRewardedSpells(Quest const* quest, bool instantCast = false);
         void learnSpellHighRank(uint32 spellid);
 
         // Learn all class trainer spells usable at the current level (custom quest reward)
