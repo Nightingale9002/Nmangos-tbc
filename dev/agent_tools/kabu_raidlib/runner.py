@@ -46,6 +46,33 @@ def classify_fill(text):
     return "other"
 
 
+def active_trash_spawns(trash, groups, conditions, worldstates):
+    """Only exclude slots whose native worldstate equality condition is false."""
+    by_spawn=collections.defaultdict(list)
+    for group in groups:
+        by_spawn[group["Guid"]].append(group)
+    active,disabled=[],[]
+    for spawn in trash:
+        links=by_spawn[spawn["guid"]]
+        require(len(links)==1,"Trash slot must have exactly one native spawn group")
+        group=links[0]
+        require(not group["WorldStateExpression"],"Unsupported trash worldstate expression")
+        condition_id=group["WorldState"]
+        enabled=True
+        if condition_id:
+            condition=conditions.get(condition_id)
+            require(condition is not None,"Missing trash spawn condition")
+            require(condition["type"]==42 and condition["value2"]==1
+                    and condition["value4"]==0 and condition["flags"]==0,
+                    "Unsupported trash spawn condition")
+            variable=condition["value1"]
+            require(variable in worldstates,"Native trash worldstate was not observed")
+            enabled=worldstates[variable]==condition["value3"]
+        (active if enabled else disabled).append(spawn)
+    require(active,"No active trash slots; preserve and inspect encounter state")
+    return active,disabled
+
+
 class Attempt:
     def __init__(self, cfg, runtime, directory, mode, prerequisite_clear=False):
         self.cfg, self.runtime, self.base, self.mode = cfg, runtime, Path(directory), mode
@@ -361,7 +388,10 @@ class Attempt:
         require(all(self.state.row(r["guid"])["combat"] is False for r in self.roster),"Member already fighting")
         self.teleport(95,192,-10)
         self.current_instance=self.instance()["id"]
+        static_trash=trash
+        trash,disabled=self.active_trash(trash)
         self.clear_spawn_guids=[r["guid"] for r in trash]
+        expected_count=len(trash)
         cache=Path(__file__).resolve().parents[4]/"_agent_tmp"/"kabu_raid_clearance"/(
             str(self.runtime["pid"])+"_"+str(self.current_instance)+".json")
         prior=json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else None
@@ -369,11 +399,13 @@ class Attempt:
                    and prior["server_md5"]==self.runtime["md5"]
                    and prior["instance"]==self.current_instance
                    and set(prior["db_spawn_guids"])==set(self.clear_spawn_guids)
-                   and len(prior["cleared"])==12)
+                   and expected_count<=len(prior["cleared"])<=len(static_trash))
         if reuse:
             self.verify_respawns()
         cleared={}
-        for spawn in trash:
+        # Still sweep inactive coordinates: a previously spawned pack may remain
+        # in memory after its condition changes when despawn-on-fail is absent.
+        for spawn in static_trash:
             self.teleport(*(float(spawn[k]) for k in ("position_x","position_y","position_z")))
             for guid in list(self.state.visible):
                 if entry(guid) not in {19389,21350}:
@@ -393,12 +425,15 @@ class Attempt:
                 row=self.state.row(guid)
                 if row["maxhp"]>0 and row["hp"]==0:
                     cleared[guid]=dict(guid=guid,entry=entry(guid),hp=0)
-        if len(cleared)!=12:
-            require(reuse,"Did not observe all12 native trash corpses and no same-process clearance receipt exists")
+        require(len(cleared)<=len(static_trash),"Unexpected extra native trash; inspect before preparing")
+        if len(cleared)<expected_count:
+            require(reuse,"Did not observe all%d active native trash corpses and no same-process clearance receipt exists" % expected_count)
             cleared={r["guid"]:r for r in prior["cleared"]}
         self.verify_respawns()
         receipt=dict(instance=self.current_instance,cleared=list(cleared.values()),
-                     db_spawn_guids=self.clear_spawn_guids,id0_count=9,time=time.time(),
+                     db_spawn_guids=self.clear_spawn_guids,id0_count=sum(r["id"]==0 for r in trash),time=time.time(),
+                     static_db_spawn_guids=[r["guid"] for r in static_trash],
+                     inactive_db_spawn_guids=[r["guid"] for r in disabled],
                      server_pid=self.runtime["pid"],server_md5=self.runtime["md5"],
                      previous_receipt=prior.get("source_receipt") if reuse else None,
                      source_receipt=str(self.base/"clearance.json"))
@@ -452,6 +487,29 @@ class Attempt:
             self.wait(arrived,"outdoor arrival: "+actor["name"],30)
         write_json(self.base/"outdoor_gather.json",dict(world=self.client.position,
                    members=[self.state.row(r["guid"]) for r in self.roster]))
+
+    def active_trash(self, trash):
+        groups=self.db.read("tbcmangos","SELECT s.Guid,g.Id,g.WorldState,g.WorldStateExpression "
+            "FROM spawn_group_spawn s JOIN spawn_group g ON g.Id=s.Id "
+            "JOIN creature c ON c.guid=s.Guid WHERE c.map=565")
+        ids=sorted({r["WorldState"] for r in groups if r["WorldState"]})
+        conditions=self.db.read("tbcmangos","SELECT * FROM conditions WHERE condition_entry IN ("+
+            ",".join(["%s"]*len(ids))+")",ids) if ids else []
+        require({r["condition_entry"] for r in conditions}==set(ids),"Missing native spawn conditions")
+        needed={r["value1"] for r in conditions}
+        cursor=len(self.chats)
+        self.chat(".worldstate variables")
+        def observed():
+            values={int(key):int(value) for _,text in self.chats[cursor:]
+                    for key,value in re.findall(r"Id: (\d+) Val: (-?\d+)",text)}
+            return values if needed<=values.keys() else None
+        values=self.wait(observed,"native map spawn worldstates",10)
+        active,disabled=active_trash_spawns(trash,groups,
+            {r["condition_entry"]:r for r in conditions},values)
+        write_json(self.base/"active_trash_manifest.json",dict(instance=self.current_instance,
+            server_pid=self.runtime["pid"],time=time.time(),worldstates=values,
+            conditions=conditions,groups=groups,active=active,inactive=disabled))
+        return active,disabled
 
     def verify_respawns(self):
         rows=self.db.read("tbccharacters","SELECT guid,respawntime FROM creature_respawn WHERE instance=%s "

@@ -11,7 +11,7 @@ import pytest
 TOOLS=Path(__file__).resolve().parents[1]/"agent_tools"
 sys.path.insert(0,str(TOOLS))
 from kabu_raidlib import runtime
-from kabu_raidlib.runner import Attempt, classify_fill, member_problems
+from kabu_raidlib.runner import Attempt, active_trash_spawns, classify_fill, member_problems
 from kabu_raidlib.runtime import GateError, load_config
 from kabu_raidlib.state import State, entry
 from kabu_raidlib.transport import Client
@@ -52,6 +52,110 @@ def test_create_resets_omitted_zero_health():
     assert not s.errors
     assert s.row(12)["hp"]==0
     assert s.row(12)["dead"]
+
+
+def trash_conditions():
+    trash=[dict(guid=i,id=19389 if i%3==0 else 0) for i in range(1,13)]
+    groups=[dict(Guid=i,Id=i,WorldState=1 if i<=3 else 2,WorldStateExpression=0) for i in range(1,13)]
+    conditions={i:dict(type=42,value1=variable,value2=1,value3=0,value4=0,flags=0)
+                for i,variable in [(1,2778),(2,4804)]}
+    return trash,groups,conditions
+
+
+@pytest.mark.parametrize("maulgar,expected",[(0,12),(1,9)])
+def test_active_trash_uses_observed_native_spawn_conditions(maulgar,expected):
+    trash,groups,conditions=trash_conditions()
+    active,inactive=active_trash_spawns(trash,groups,conditions,{2778:maulgar,4804:0})
+    assert len(active)==expected
+    assert {r["guid"] for r in active+inactive}==set(range(1,13))
+    assert len(inactive)==12-expected
+
+
+@pytest.mark.parametrize("problem",["missing_worldstate","missing_condition","unknown_type","unknown_operation","expression","flags","missing_group","duplicate_group"])
+def test_active_trash_refuses_unknown_condition_evidence(problem):
+    trash,groups,conditions=trash_conditions()
+    values={2778:1,4804:0}
+    if problem=="missing_worldstate":values.pop(2778)
+    if problem=="missing_condition":conditions.pop(1)
+    if problem=="unknown_type":conditions[1]["type"]=43
+    if problem=="unknown_operation":conditions[1]["value2"]=2
+    if problem=="expression":groups[0]["WorldStateExpression"]=7
+    if problem=="flags":conditions[1]["flags"]=1
+    if problem=="missing_group":groups.pop(0)
+    if problem=="duplicate_group":groups.append(groups[0])
+    with pytest.raises(GateError):active_trash_spawns(trash,groups,conditions,values)
+
+
+def test_active_trash_requires_live_read_reply_and_saves_evidence(tmp_path):
+    a=attempt(tmp_path)
+    trash,groups,conditions=trash_conditions()
+    a.current_instance=7
+    a.runtime["pid"]=18923
+    a.db=SimpleNamespace(read=lambda database,sql,*args:groups if "spawn_group_spawn" in sql else
+                         [dict(condition_entry=i,**r) for i,r in conditions.items()])
+    a.chats=[(1,"Id: 2778 Val: 0")]
+    commands=[]
+    def command(text):
+        commands.append(text)
+        a.chats.append((2,"Id: 2778 Val: 1\nName:Maulgar\nId: 4804 Val: 0\nName:Gruul"))
+    a.chat=command
+    active,inactive=a.active_trash(trash)
+    assert commands==[".worldstate variables"]
+    assert len(active)==9 and len(inactive)==3
+    evidence=json.loads((tmp_path/"active_trash_manifest.json").read_text())
+    assert evidence["worldstates"]=={"2778":1,"4804":0} and evidence["instance"]==7
+
+
+def test_active_trash_rejects_stale_worldstate_reply(tmp_path):
+    a=attempt(tmp_path)
+    trash,groups,conditions=trash_conditions()
+    a.current_instance=7
+    a.db=SimpleNamespace(read=lambda database,sql,*args:groups if "spawn_group_spawn" in sql else
+                         [dict(condition_entry=i,**r) for i,r in conditions.items()])
+    a.chats=[(1,"Id: 2778 Val: 1\nId: 4804 Val: 0")]
+    a.chat=lambda text:None
+    def wait(predicate,*args):
+        assert predicate() is None
+        raise GateError("No fresh native worldstate reply")
+    a.wait=wait
+    with pytest.raises(GateError):a.active_trash(trash)
+    assert not (tmp_path/"active_trash_manifest.json").exists()
+
+
+@pytest.mark.parametrize("inactive_corpses",[0,3])
+def test_clear_sweeps_inactive_locations_and_checks_all_active_respawns(tmp_path,monkeypatch,inactive_corpses):
+    from kabu_raidlib import runner
+    class ClearanceComplete(Exception):pass
+    a=attempt(tmp_path)
+    a.runtime.update(pid=18923,md5="test")
+    a.instance=lambda:dict(id=7)
+    trash=[dict(guid=i,id=19389,position_x=i,position_y=0,position_z=0) for i in range(1,13)]
+    a.manifest=lambda:([],trash)
+    a.active_trash=lambda rows:(rows[3:],rows[:3])
+    visited=[]
+    a.teleport=lambda x,y,z:visited.append(x)
+    a.chat=lambda text:None
+    def phase(name):
+        if name=="native_prerequisite":raise ClearanceComplete()
+    a.set_phase=phase
+    ledger=[]
+    a.db=SimpleNamespace(read=lambda database,sql,args:ledger.append(args) or
+        [dict(guid=i,respawntime=10**12) for i in range(4,13)])
+    for i in list(range(4,13))+list(range(1,inactive_corpses+1)):
+        guid=0xF130000000000000|(19389<<24)|i
+        a.state.feed("SMSG_UPDATE_OBJECT",update(guid,{28:100,34:70},True))
+    a.state.visible.clear()
+    real_path=runner.Path
+    monkeypatch.setattr(runner,"Path",lambda *args:real_path(tmp_path/"tool"/"a"/"b"/"c"/"runner.py")
+                        if args==(runner.__file__,) else real_path(*args))
+    with pytest.raises(ClearanceComplete):a.clear()
+    assert visited==[95,*range(1,13)]
+    assert ledger==[[7,*range(4,13)]]
+    receipt=json.loads((tmp_path/"clearance.json").read_text())
+    assert len(receipt["cleared"])==9+inactive_corpses
+    assert receipt["db_spawn_guids"]==list(range(4,13))
+    assert receipt["inactive_db_spawn_guids"]==[1,2,3]
+    assert receipt["static_db_spawn_guids"]==list(range(1,13))
 
 
 def test_out_of_range_and_teleport_clear_visibility():
