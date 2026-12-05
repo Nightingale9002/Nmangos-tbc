@@ -79,6 +79,7 @@ class State:
         self.errors = collections.Counter()
         self.ready = {}
         self.world = None
+        self.group = None
 
     def feed(self, name, data, at=None):
         at = time.time() if at is None else at
@@ -98,6 +99,30 @@ class State:
             elif name == "MSG_RAID_READY_CHECK_CONFIRM":
                 guid, ready = struct.unpack_from("<QB", data)
                 self.ready[guid] = (bool(ready), at)
+            elif name == "SMSG_GROUP_LIST":
+                # Group::SendUpdateTo sends every other member, omitting self.
+                if data == bytes(24):
+                    self.group = None
+                else:
+                    r = Reader(data)
+                    raid, battleground, subgroup, flags = r.get("BBBB")
+                    guid, count = r.get("Q"), r.get("I")
+                    members = {}
+                    for _ in range(count):
+                        end = data.index(b"\0", r.at)
+                        member_name = data[r.at:end].decode("utf-8")
+                        r.at = end + 1
+                        member = r.get("Q")
+                        status, member_group, member_flags = r.get("BBB")
+                        members[member] = dict(name=member_name, status=status,
+                                              subgroup=member_group, flags=member_flags)
+                    leader = r.get("Q")
+                    if count:
+                        r.skip(11)  # loot method, master, threshold, difficulty
+                    if r.at != len(data):
+                        raise ValueError("group packet trailing bytes")
+                    self.group = dict(guid=guid, leader=leader, raid=raid,
+                                      members=members, observed_at=at)
             elif name == "SMSG_SPELLNONMELEEDAMAGELOG":
                 r = Reader(data)
                 dst, src, spell, amount = r.guid(), r.guid(), r.get("I"), r.get("I")

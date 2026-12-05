@@ -172,3 +172,126 @@ def test_partial_recruitment_failure_keeps_every_joined_guid_for_cleanup(tmp_pat
     assert len(a.roster)==8 and len(a.bot_roster)==7
     assert set(range(2,9)).issubset(a.extra_owned)
     assert len(json.loads((tmp_path/"recruit_failure_members.json").read_text(encoding="utf-8")))==8
+
+
+def test_profile_waits_after_native_admission_rejection_then_sends_once(tmp_path):
+    a=roster_attempt(tmp_path)
+    actor=a.db.character("Actor2")
+    sent=[]
+    def chat(text):
+        sent.append(text)
+        reply=("切换失败：请在机器人存活、脱战且未传送或施法时切换专精"
+               if len(sent)==1 else "Actor2已完整切换为防战")
+        a.chats.append((1e20,reply))
+    a.chat=chat
+    waited=[]
+    a.pump=lambda seconds:waited.append(seconds)
+    a.specialize_member(actor,"防战")
+    assert sent==[".切天赋 防战"]*2 and waited==[1]
+
+
+def test_profile_permanent_failure_is_not_retried(tmp_path):
+    a=roster_attempt(tmp_path)
+    sent=[]
+    def chat(text):
+        sent.append(text)
+        a.chats.append((1e20,"切换失败：该机器人已隔离，需管理员完成恢复后才能使用"))
+    a.chat=chat
+    with pytest.raises(GateError,match="已隔离"):
+        a.specialize_member(a.db.character("Actor2"),"防战")
+    assert sent==[".切天赋 防战"]
+
+
+def test_profile_unknown_outcome_does_not_resend(tmp_path):
+    a=roster_attempt(tmp_path)
+    sent=[]
+    a.chat=sent.append
+    with pytest.raises(GateError,match="No acknowledgement"):
+        a.specialize_member(a.db.character("Actor2"),"防战")
+    assert sent==[".切天赋 防战"]
+
+
+def test_profile_admission_retries_are_bounded(tmp_path,monkeypatch):
+    a=roster_attempt(tmp_path)
+    sent=[]
+    def chat(text):
+        sent.append(text)
+        a.chats.append((1e20,"切换失败：请在机器人存活、脱战且未传送或施法时切换专精"))
+    a.chat=chat
+    a.pump=lambda seconds:None
+    ticks=iter([0,0,31])
+    monkeypatch.setattr("kabu_raidlib.runner.time.monotonic",lambda:next(ticks))
+    with pytest.raises(GateError,match="admission still not ready"):
+        a.specialize_member(a.db.character("Actor2"),"防战")
+    assert len(sent)==2
+
+
+def test_outdoor_gather_waits_for_native_arrival_before_instance_preparation(tmp_path):
+    a=roster_attempt(tmp_path)
+    a.roster=a.group()
+    a.bot_roster=[r for r in a.roster if r["guid"]!=a.observer]
+    positions={1:(0,0,0,0)}
+    commands=[]
+    def chat(text):
+        commands.append(text)
+        if text.startswith(".summon "):
+            actor=a.db.character(text.removeprefix(".summon "))
+            positions[actor["guid"]]=(18,0,0,0)
+    a.chat=chat
+    a.client.position=(530,0,0,0,0)
+    a.state=SimpleNamespace(row=lambda guid:dict(guid=guid,visible=guid in positions,pos=positions.get(guid)))
+    a.gather_outside()
+    receipt=json.loads((tmp_path/"outdoor_gather.json").read_text(encoding="utf-8"))
+    assert len(receipt["members"])==26 and all(r["visible"] for r in receipt["members"])
+    assert commands[0]==".bot cmd * stay" and len(commands)==26
+
+
+def test_outdoor_gather_does_not_run_from_an_instance(tmp_path):
+    a=roster_attempt(tmp_path)
+    a.client.position=(565,0,0,0,0)
+    with pytest.raises(GateError,match="original staging map"):
+        a.gather_outside()
+    assert not a.commands
+
+
+@pytest.mark.parametrize("enabled",[False,True])
+def test_main_tank_pull_strategy_is_confirmed_before_opening(tmp_path,enabled):
+    a=roster_attempt(tmp_path)
+    a.tank=a.db.character("Actor2")
+    commands=[]
+    def chat(text):
+        commands.append(text)
+        strategies="tank feral, pull gate, pull" if enabled or "+pull" in text else "tank feral, pull gate"
+        a.chats.append((1e20,"Combat Strategies: "+strategies))
+    a.chat=chat
+    a.prepare_pull_strategy()
+    receipt=json.loads((tmp_path/"pull_strategy.json").read_text(encoding="utf-8"))
+    assert receipt["added"]==(not enabled)
+    assert commands==([".bot cmd Actor2 co ?"] if enabled else
+                      [".bot cmd Actor2 co ?",".bot cmd Actor2 co +pull,?"])
+    assert not (tmp_path/"pull_once.json").exists()
+
+
+def test_recruit_state_pause_checks_request_and_members_before_resuming(tmp_path):
+    a=roster_attempt(tmp_path)
+    a.db.conn.execute("DELETE FROM group_member WHERE memberGuid=26")
+    commands=[]
+    gathered=[]
+    def chat(text):
+        commands.append(text)
+        if text==".添加 状态":
+            a.chats.append((1e20,"当前没有等待中的招募。"))
+        elif commands.count(".添加 25p")==1:
+            a.chats.append((1e20,"25p 要求现有团员为在线、存活、脱战的同等级公共机器人，真人队长除外。"))
+        else:
+            a.db.conn.execute("INSERT INTO group_member VALUES(9000,26,4)")
+            a.chats.append((1e20+1,"25p 阵容已就绪。"))
+    def gather():
+        gathered.append(len(a.roster))
+        a.state=SimpleNamespace(row=lambda guid:dict(visible=True,level=70,dead=False,maxhp=1,combat=False))
+    a.chat=chat
+    a.gather_outside=gather
+    a.wait=lambda predicate,label,*args:next((v for _ in range(3) if (v:=predicate())),None)
+    a.recruit()
+    assert commands==[".添加 25p",".添加 状态",".添加 25p"]
+    assert gathered==[25] and len(a.roster)==26

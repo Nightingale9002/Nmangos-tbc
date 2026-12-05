@@ -175,6 +175,13 @@ class Client:
             raise KeyboardInterrupt
 
     def close(self):
+        if getattr(self,"sock",None) is not None and getattr(self,"guid",0) and getattr(self,"crypt",False):
+            try:
+                self.send('CMSG_LOGOUT_REQUEST')
+                self.wait_for('SMSG_LOGOUT_COMPLETE',timeout=25)
+                self.emit('logout_complete',guid=self.guid)
+            except (OSError,EOFError,TimeoutError) as error:
+                self.emit('logout_pending',error=type(error).__name__+': '+str(error))
         for name in ("sock", "db", "packet_log"):
             resource = getattr(self, name, None)
             if resource is not None:

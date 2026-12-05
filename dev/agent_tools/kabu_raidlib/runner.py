@@ -179,12 +179,30 @@ class Attempt:
         expected=25 if self.mode=="fill25" else 26
         began=time.time()
         self.chat(command)
+        recovered=set()
         def complete():
+            nonlocal began
             rows=self.group()
             self.roster=rows
             self.bot_roster=[r for r in rows if r["guid"]!=self.observer]
             self.extra_owned.update(r["guid"] for r in self.bot_roster)
             fresh=[text for at,text in self.chats if at>=began]
+            paused=next(((at,text) for at,text in self.chats if at>=began
+                         and "25p 要求现有团员为在线、存活、脱战" in text and at not in recovered),None)
+            if paused and self.mode=="full25":
+                recovered.add(paused[0])
+                self.note("recruit_state_pause",reply=paused[1],members=rows)
+                cursor=len(self.chats)
+                self.chat(".添加 状态")
+                self.wait(lambda:any("当前没有等待中的招募" in text for _,text in self.chats[cursor:]),
+                          "previous recruitment request finished",10)
+                self.gather_outside()
+                self.wait(lambda:all(not member_problems(r,self.state.row(r["guid"])) for r in self.roster),
+                          "existing recruited members ready",30)
+                began=time.time()
+                self.chat(command)
+                self.set_phase("recruit")
+                return None
             rejection=next((text for text in fresh if classify_fill(text)=="rejected"),None)
             if rejection:
                 self.pool_diagnostic()
@@ -303,11 +321,7 @@ class Attempt:
             actor=change["new"]
             self.chat(".summon "+actor["name"])
             self.wait(lambda:self.state.row(actor["guid"])["visible"],"replacement visible",30)
-            self.client.action({"select":actor["guid"]})
-            requested=time.time()
-            self.chat(".切天赋 "+change["profile"])
-            self.wait(lambda:any(at>=requested and actor["name"]+"已完整切换为"+change["profile"] in text
-                                 for at,text in self.chats),"native complete profile receipt: "+actor["name"],60)
+            self.specialize_member(actor,change["profile"])
         self.roster=self.group()
         self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
         require(len(self.roster)==26 and len(self.bot_roster)==25,"Ranged preparation changed actor count")
@@ -315,6 +329,28 @@ class Attempt:
         require(all(r["level"]==70 and r["online"] for r in self.roster),"Final roster left offline/non70 members")
         write_json(self.base/"roster.json",self.roster)
         write_json(self.base/"ranged_profile_receipts.json",changes)
+
+    def specialize_member(self, actor, profile):
+        # A visible bot may still be teleporting or casting its normal buffs.
+        # These native admission rejections happen before the spec transaction.
+        transient=("切换失败：请在机器人存活、脱战且未传送或施法时切换专精",
+                   "请等待全队存活、脱战，且不在飞行或传送中后切天赋。")
+        deadline=time.monotonic()+30
+        while True:
+            cursor=len(self.chats)
+            self.client.action({"select":actor["guid"]})
+            self.chat(".切天赋 "+profile)
+            success=actor["name"]+"已完整切换为"+profile
+            def response():
+                return next((text for _,text in self.chats[cursor:]
+                             if success in text or "切换失败：" in text or text in transient),None)
+            reply=self.wait(response,"native profile response: "+actor["name"],30)
+            if success in reply:
+                return
+            require(reply in transient,reply)
+            self.note("profile_not_ready",actor=actor["name"],reply=reply,native=self.state.row(actor["guid"]))
+            require(time.monotonic()<deadline,"Profile admission still not ready: "+actor["name"]+": "+reply)
+            self.pump(1)
 
     def clear(self):
         self.set_phase("clearance")
@@ -325,6 +361,17 @@ class Attempt:
         require(all(self.state.row(r["guid"])["combat"] is False for r in self.roster),"Member already fighting")
         self.teleport(95,192,-10)
         self.current_instance=self.instance()["id"]
+        self.clear_spawn_guids=[r["guid"] for r in trash]
+        cache=Path(__file__).resolve().parents[4]/"_agent_tmp"/"kabu_raid_clearance"/(
+            str(self.runtime["pid"])+"_"+str(self.current_instance)+".json")
+        prior=json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else None
+        reuse=bool(prior and prior["server_pid"]==self.runtime["pid"]
+                   and prior["server_md5"]==self.runtime["md5"]
+                   and prior["instance"]==self.current_instance
+                   and set(prior["db_spawn_guids"])==set(self.clear_spawn_guids)
+                   and len(prior["cleared"])==12)
+        if reuse:
+            self.verify_respawns()
         cleared={}
         for spawn in trash:
             self.teleport(*(float(spawn[k]) for k in ("position_x","position_y","position_z")))
@@ -338,11 +385,26 @@ class Attempt:
                     self.chat(".die")
                     self.wait(lambda:self.state.row(guid)["hp"]==0,"native trash death",8)
                 cleared[guid]=dict(guid=guid,entry=entry(guid),hp=0)
-        require(len(cleared)==12,"Did not observe all12 native trash corpses")
-        self.clear_spawn_guids=[r["guid"] for r in trash]
+        # Corpses can leave visibility during the point-by-point sweep. Retain
+        # this session's native zero-health observations, tied to the DB spawns;
+        # the complete future respawn ledger below independently confirms death.
+        for guid in self.state.objects:
+            if entry(guid) in {19389,21350}:
+                row=self.state.row(guid)
+                if row["maxhp"]>0 and row["hp"]==0:
+                    cleared[guid]=dict(guid=guid,entry=entry(guid),hp=0)
+        if len(cleared)!=12:
+            require(reuse,"Did not observe all12 native trash corpses and no same-process clearance receipt exists")
+            cleared={r["guid"]:r for r in prior["cleared"]}
         self.verify_respawns()
-        write_json(self.base/"clearance.json",dict(instance=self.current_instance,cleared=list(cleared.values()),
-                   db_spawn_guids=self.clear_spawn_guids,id0_count=9,time=time.time()))
+        receipt=dict(instance=self.current_instance,cleared=list(cleared.values()),
+                     db_spawn_guids=self.clear_spawn_guids,id0_count=9,time=time.time(),
+                     server_pid=self.runtime["pid"],server_md5=self.runtime["md5"],
+                     previous_receipt=prior.get("source_receipt") if reuse else None,
+                     source_receipt=str(self.base/"clearance.json"))
+        write_json(self.base/"clearance.json",receipt)
+        cache.parent.mkdir(parents=True,exist_ok=True)
+        write_json(cache,receipt)
         self.set_phase("native_prerequisite")
         progress=self.instance()
         if (progress.get("data") or "").split()[:1] != ["3"]:
@@ -372,6 +434,24 @@ class Attempt:
         for gate in (183817,184662):
             values=[obj for guid,obj in self.state.objects.items() if entry(guid)==gate and obj.get("type")==5]
             require(len(values)==1 and values[0]["fields"].get(14,0)==0,"Native gate not observed open: "+str(gate))
+
+    def gather_outside(self):
+        # Native .summon refuses instance-to-instance transfers. Gather on the
+        # observer's outdoor map before entering the clean encounter instance.
+        self.set_phase("gather_outside")
+        require(self.client.position[0]==530,"Outdoor gathering requires the original staging map")
+        self.chat(".bot cmd * stay")
+        for actor in self.bot_roster:
+            self.chat(".summon "+actor["name"])
+            def arrived():
+                row=self.state.row(actor["guid"])
+                # GetClosePoint may place a summoned member beyond ten yards
+                # when the raid surrounds the GM. Current visibility confirms
+                # the shared outdoor map; no arbitrary proximity gate is needed.
+                return row["visible"]
+            self.wait(arrived,"outdoor arrival: "+actor["name"],30)
+        write_json(self.base/"outdoor_gather.json",dict(world=self.client.position,
+                   members=[self.state.row(r["guid"]) for r in self.roster]))
 
     def verify_respawns(self):
         rows=self.db.read("tbccharacters","SELECT guid,respawntime FROM creature_respawn WHERE instance=%s "
@@ -416,16 +496,26 @@ class Attempt:
         self.set_phase("ready_check")
         self.verify_respawns()
         self.require_boss_idle()
-        self.state.ready.clear()
-        began=time.time()
-        self.client.action({"select":self.boss})
-        self.client.send("MSG_RAID_READY_CHECK")
-        def locked():
-            fresh=[text for at,text in self.chats if at>=began]
-            error=next((t for t in fresh if "职责未锁定" in t or "换装未完成" in t),None)
-            require(error is None,error or "")
-            return any("职责已锁定" in t and "共25人" in t for t in fresh)
-        self.wait(locked,"fresh25-combatant ready duties",90)
+        deadline=time.monotonic()+90
+        while True:
+            self.state.ready.clear()
+            began=time.time()
+            self.client.action({"select":self.boss})
+            self.client.send("MSG_RAID_READY_CHECK")
+            def locked():
+                fresh=[text for at,text in self.chats if at>=began]
+                error=next((t for t in fresh if "职责未锁定" in t or "换装未完成" in t),None)
+                if error and "固定换装需存活、脱战且未施法/传送" in error:
+                    return error
+                require(error is None,error or "")
+                return True if any("职责已锁定" in t and "共25人" in t for t in fresh) else None
+            response=self.wait(locked,"fresh25-combatant ready duties",30)
+            if response is True:
+                break
+            self.note("ready_gear_not_ready",reply=response)
+            require(time.monotonic()<deadline,"Fixed gear admission still busy: "+response)
+            self.pump(2)
+            self.require_boss_idle()
         actors={r["guid"] for r in self.bot_roster}
         self.wait(lambda:all(self.state.ready.get(g,(False,0))[0]
                             and self.state.ready[g][1]>=began for g in actors),"all25bot ready responses",90)
@@ -433,17 +523,39 @@ class Attempt:
         tanks=[r for r in self.bot_roster if any(r["name"]+"（bot）：主坦" in t for t in lines)]
         require(len(tanks)==1,"Cannot identify one actual bot main tank from this ready announcement")
         self.tank=tanks[0]
+        self.prepare_pull_strategy()
         self.resources()
         self.verify_respawns()
         require(self.instance()["id"]==self.current_instance,"Instance changed during preparation")
         write_json(self.base/"ready.json",dict(time=time.time(),tank=self.tank,instance=self.current_instance,
                    bot_ready=sorted(actors),fresh_announcements=lines))
 
+    def prepare_pull_strategy(self):
+        def command(argument):
+            cursor=len(self.chats)
+            self.chat(".bot cmd "+self.tank["name"]+" co "+argument)
+            return self.wait(lambda:next((text for _,text in self.chats[cursor:]
+                                         if " Strategies: " in text),None),"main tank combat strategies",30)
+        before=command("?")
+        def enabled(text):
+            return "pull" in {word.strip() for word in text.split(" Strategies: ",1)[1].split(",")}
+        added=not enabled(before)
+        if added:
+            self.pull_strategy_added=self.tank["name"]
+            after=command("+pull,?")
+            require(enabled(after),"Main tank pull strategy not enabled")
+        else:
+            after=before
+        write_json(self.base/"pull_strategy.json",dict(tank=self.tank,before=before,after=after,added=added))
+
     def fight(self):
         self.set_phase("pull_once")
         self.require_boss_idle()
         frozen={r["guid"] for r in self.roster}
         require({r["guid"] for r in self.group()}==frozen,"Roster changed before pull")
+        require(self.state.group is not None
+                and set(self.state.group["members"])|{self.observer}==frozen,
+                "Native protocol roster differs before pull")
         with (self.base/"pull_once.json").open("x",encoding="utf-8") as guard:
             json.dump(dict(time=time.time(),tank=self.tank,boss=self.boss,allowed=1),guard)
         self.result["pull_issued"]=True
@@ -455,6 +567,10 @@ class Attempt:
         while True:
             self.pump(1)
             now=time.time()
+            rejection=next((text for at,text in self.chats if at>=requested and text.startswith("未执行：")),None)
+            if rejection and not first:
+                self.result["opening_rejection"]=rejection
+                return "NOT_STARTED"
             boss=self.state.row(self.boss)
             actors=[self.state.row(r["guid"]) for r in self.bot_roster]
             require(boss["visible"],"Boss lost from current visibility; result unknown")
@@ -465,8 +581,11 @@ class Attempt:
                 self.result["combat_observed"]=True
             if now-last_sample>=5:
                 with (self.base/"fight_samples.jsonl").open("a",encoding="utf-8") as out:
-                    out.write(json.dumps(dict(time=now,boss=boss,members=actors))+"\n")
-                require({r["guid"] for r in self.group()}==frozen,"Roster changed during combat")
+                    out.write(json.dumps(dict(time=now,boss=boss,members=actors,
+                                              group=self.state.group))+"\n")
+                require(self.state.group is not None
+                        and set(self.state.group["members"])|{self.observer}==frozen,
+                        "Native protocol roster changed during combat")
                 last_sample=now
                 self.note("progress",boss_hp=boss["hp"],alive=sum(not r["dead"] for r in actors),combat=bool(first))
             if first and boss["hp"]==0 and boss["maxhp"]>0:
@@ -491,6 +610,9 @@ class Attempt:
                 self.pump(1)
                 # Never force-reset an ongoing fight or edit database online/group rows.
                 if not any(self.state.row(r["guid"])["combat"] for r in self.roster):
+                    if getattr(self,"pull_strategy_added",None):
+                        self.chat(".bot cmd "+self.pull_strategy_added+" co -pull")
+                        self.pump(1)
                     self.chat(".bot remove *")
                     self.pump(2)
                     rows=self.group()
@@ -516,6 +638,7 @@ class Attempt:
                 self.result["limitation"]="24bots+human; GM observer excluded by Gruul duties. Full25 uses existing .添加25p."
             else:
                 self.ranged_profiles()
+                self.gather_outside()
                 self.clear()
                 self.stage()
                 self.ready()

@@ -9,6 +9,7 @@ import sys
 from kabu_raidlib.runtime import GateError, begin_logs, finish_logs, load_config, preflight, require
 from kabu_raidlib.runner import Attempt, write_json
 from kabu_raidlib.group_cleanup import prepare_bot_groups
+from kabu_raidlib.recovery import recover_cleanup
 
 ROOT=Path(__file__).resolve().parents[2]
 WORKSPACE=ROOT.parent
@@ -17,7 +18,7 @@ WORKSPACE=ROOT.parent
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
-    for name in ("preflight","run"):
+    for name in ("preflight","run","cleanup"):
         s=sub.add_parser(name)
         s.add_argument("--config",required=True,type=Path,help="Local JSON config, kept under _agent_tmp")
         s.add_argument("--expected-md5",help="Expected current running executable MD5")
@@ -27,6 +28,7 @@ def parser():
     run.add_argument("--pull",action="store_true",help="After all gates send exactly one pull; default prepare only")
     run.add_argument("--gm-clear-prerequisite",action="store_true",help="Allow native GM Maulgar prerequisite kills; not a Maulgar strategy test")
     run.add_argument("--output",type=Path,help="Fresh output directory under workspace _agent_tmp")
+    sub.choices["cleanup"].add_argument("directory",type=Path,help="Existing attempt directory; no recruit or pull")
     report=sub.add_parser("report")
     report.add_argument("directory",type=Path)
     return p
@@ -57,6 +59,13 @@ def main(argv=None):
             print((args.directory/"REPORT.md").read_text(encoding="utf-8"))
             return 0
         cfg=load_config(args.config)
+        if args.command=="cleanup":
+            directory=args.directory.resolve()
+            temp=(WORKSPACE/"_agent_tmp").resolve()
+            require(directory.is_relative_to(temp) and directory!=temp,"Cleanup requires a recorded attempt under _agent_tmp")
+            result=recover_cleanup(cfg,preflight(cfg,args.expected_md5),directory)
+            print(json.dumps(result,ensure_ascii=True),flush=True)
+            return 0
         if args.command=="preflight":
             runtime=preflight(cfg,args.expected_md5)
             print(json.dumps({k:v for k,v in runtime.items() if k!="accounts"},ensure_ascii=True))

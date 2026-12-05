@@ -21,14 +21,24 @@ python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py preflight --conf
 完整战斗调用示例，`--turn-id` 必须换成本轮真实会话/回合标识。`--gm-clear-prerequisite` 表示允许原生 GM 击杀莫加尔议会作为格鲁尔前置准备，报告会单独标明，此过程不验收议会打法；前置未完成且没有该参数时停止。
 
 ```powershell
-python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json --turn-id CHAT_TURN_ID --mode full25 --gm-clear-prerequisite --pull
+python -u D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json --turn-id CHAT_TURN_ID --mode full25 --gm-clear-prerequisite --pull
 ```
 
 不加 `--pull` 只检查准备能力，结束后仍收尾并占用本轮尝试；不能同轮再发一条命令补战斗。`--mode fill25` 单独验证公开补位到含观察者共25人，禁止搭配 `--pull`。两种模式人数规则详见流程。
 
+实时输出使用 `python -u`。stdout 中的阶段和进度 JSON 显式刷新：准备等待约每10秒更新一次，战斗每5秒采样一次；外层命令工具可能按批次返回。查看输出目录中的 `agent_events.jsonl`、`events.jsonl` 与 `packets.jsonl` 修改时间可区分仍在收包和停止推进；不要因为界面暂时无新文字就重复起手。可用 `Get-Content <输出目录>\agent_events.jsonl -Tail 5 -Wait` 跟踪原始进度。
+
 `full25` 在原生预设招募完成后先进行既定远程阵容调整，再验收最终26个互斥账号。原生公共bot使用独立的无socket会话，同账号角色在初始预设中可共存；初始预设不因这一项提前退出。替补每次读取实时队伍，从没有其他角色在线的公共账号选择；最终仍有重复时按实际招募职业和专精替换多余成员，保留小队并等待完整专精切换回执。最终账号、等级、在线及人数检查全部通过才能继续清场。招募中途失败也记录已入队GUID供收尾。
 
-当前整条战斗流程尚未通过实际验收。2026-12-05最新一次调用停在原生狂暴战招募，连续四名候选返回“目标专精姿态或形态未准备完成”，未进入最终阵容调整或Boss起手；不要把离线用例通过当成工具已跑通。
+2026-12-05最新实测已完成25bot招募、阵容调整、清场、就位和唯一起手，真实交战约264秒后按站长要求停止；1名治疗碎裂死亡并使用灵魂石复活，停止时Boss78.09%血。29个自有角色经原生收尾确认全部离线、无队伍遗留。尚未观察到自然KILL/WIPE/RESET/TIMEOUT，不能标为完整自动战斗流程已验收。证据在 `_agent_tmp/gruul2_flow_20261205/run10/`，死亡与数据检查见上级目录 `DEATH_CHECK.md`；72项离线检查通过。
+
+需要处理已有尝试的 `cleanup_pending` 时使用以下命令，不会再次招募或起手。它只读取该轮拥有的角色GUID，核对原进程/MD5，最多等待180秒让观察者和战斗角色自然退出；仅处理已回到map530的公共bot。其他角色在线、成员关系混入外人、角色仍战斗或原进程变化时停止。成功保留原战斗结果，并将新回执及清理前结果存入该轮 `cleanup_recovery_*`。
+
+```powershell
+python -u D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py cleanup --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json D:\Game\cmangos\_agent_tmp\EXISTING_ATTEMPT
+```
+
+数据限制：当前 `State` 的位置字段只解析对象更新，尚未合并移动/样条包；不能用 `fight_samples.jsonl` 中的缓存坐标验收碎裂间距。血量、死亡状态、战斗标记和伤害另由各自原生字段/包核对。死亡人数应逐包计入救赎之魂等死亡状态，不能把某一帧25人存活写成全程零死亡。
 
 `run` 在观察者登录、招募前自动清理本地公共 bot 的旧队伍，包含离线成员。按运行时精确公共账号集合选取，备份涉及的队伍、全员及组队存档记录；若有旧关系，确认没有公共bot池以外的角色在线后，通过现行控制台正常停服（在线公共bot由正常停服退出），在事务中清理，再启动同一二进制、同一配置、同一8086端口。存在真人或公共bot池以外的在线角色时停止。队伍关系已为空则跳过停服。
 

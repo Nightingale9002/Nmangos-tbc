@@ -101,16 +101,16 @@ agent 按以下顺序执行：
 | 1. 只读 `preflight` | 只认现行 Ubuntu-20.04、既有8086服和本地3306数据库；恰好一个mangosd，配置路径一致、实际进程MD5与 `/root/nb-build/src/mangosd/mangosd` 一致、无编译占用，运行配置符合测试要求。自动取本轮可达地址与精确公共账号集合；不符即停，不另起服。此命令不占用副本尝试。 |
 | 2. 一次 `run` 与旧队伍清理 | 用真实会话/回合标识传 `--turn-id`。发游戏命令前独占建立 `_agent_tmp/kabu_raid_attempt_guards/<turn-id>.json`；准备失败也消耗本轮，不换标识重跑。招募前自动清理公共bot的旧队伍关系（含离线成员），先备份，确认无公共bot池以外的角色在线后正常停服（在线公共bot随停服退出），事务清理并回读，再用同产物/配置/8086恢复本地服；无旧关系跳过停服，仍有真人或池外角色在线则停止。记录源码HEAD/工作区状态、产物MD5、新旧进程及日志起始偏移。 |
 | 3. 登录、等级与招募 | 旧bot队伍清理通过后才使用专用本地 `KBAGENT/Kabagent` 登录；专用观察者旧会话在线或自身残留队伍时停止。原生登录后检查当前对象等级，必要时原生命令升70并等待实际字段变为70；按模式发一次招募，等真实人数、全部70级在线和本次完成公告。full25在既定阵容调整后验收最终账号互斥，fill25在补齐后直接验收；招募中途已入队成员逐次记入收尾名单。缺熊德等拒绝直接报告，并留缺岗筛选统计；不轮询补发。 |
-| 4. full25 清场与前置 | 招募角色保持原地，先枚举全部原生刷点：12个小怪点含9个id=0随机组，展开可能条目并核对本次实际19389/21350。GM原生击杀固定/巡逻小怪，保存12具尸体及本实例复活记录；不删刷点，不改SQL事件。莫加尔未完成时默认停止；只有显式 `--gm-clear-prerequisite` 才以原生GM击杀议会完成前置，并单列证据，不冒充议会打法。核对原生进度3/0及两道门开放。 |
-| 5. full25 集合与就位 | 清场后才召集25bot，等观察者共26人当前可见、存活、脱战、满血满蓝；发原生ready check，等本次25人职责锁定、25bot各自的新ready回应，从本次公告读取真实主坦。再核对同一实例、Boss满血脱战、12个小怪点在观察期内不会复活。准备期间已交战即失败，不补发起手。 |
-| 6. 唯一起手与采样 | 只有带 `--pull` 才开战。先独占写 `pull_once.json`，再发 `.bot cmd <本次主坦> pull`；发送异常也不重发。用真实战斗标记/伤害确认开战，每5秒保存Boss及25bot状态。90秒无交战为NOT_STARTED；交战后最多观察480秒。目标/成员丢失、名单变化或协议解码错误均中断。 |
-| 7. 收尾与报告 | 取消本观察者尚在途招募；脱战才移除自有bot并原生退组，战斗中保留待处理标记，不强制重置。断开观察者并只读核对自有角色退出/队伍遗留，写REPORT.md与result.json。保留现行服务器，不关闭或重启。 |
+| 4. full25 室外集合、清场与前置 | 先在map530室外用原生召唤集合并确认25bot实际可见，避免原生禁止的跨实例直接召唤；此时未进行Boss场地站位。随后枚举原生12个小怪刷点（含9个id=0随机组）与可能条目，GM入场逐点清固定/巡逻怪，保存实际19389/21350死亡及复活记录。尸体离开视野时沿用本次会话死亡记录；尸体消失时只可复用同进程PID/产物MD5/实例/刷点一致的既有原生清场凭证，并重新验证全部12个复活时间超过观察期限。凭证在 `_agent_tmp/kabu_raid_clearance/`，原始来源写入clearance.json；不删刷点或改事件。莫加尔未完成时只有显式 `--gm-clear-prerequisite` 才用原生GM击杀议会，并单列证据。核对进度3/0及两道门开放。 |
+| 5. full25 入场与就位 | 清场后召入25bot，等观察者共26人当前可见、存活、脱战、满血满蓝；发原生ready check，等本次25人职责锁定与25bot新ready回应，读取真实主坦。仅遇“固定换装需存活、脱战且未施法/传送”临时准入拒绝时等待后重新就位检查；其他错误停止。查询主坦Combat Strategies，以逗号分隔的完整名称确认 `pull`，不能把 `pull gate` 当成 `pull`；缺少时用公开 `co +pull,?` 启用并确认，收尾恢复。再核对实例、Boss满血脱战及12个复活时间。准备期间已交战即失败。 |
+| 6. 唯一起手与采样 | 只有带 `--pull` 才开战。先独占写 `pull_once.json`，再发 `.bot cmd <本次主坦> pull`；发送异常也不重发。服务器明确回复“未执行”时立即记NOT_STARTED并保存原因，否则90秒无交战为NOT_STARTED。用真实战斗标记/伤害确认开战，每5秒保存Boss、25bot状态和SMSG_GROUP_LIST原生名单；交战后最多观察480秒。目标/成员丢失、原生名单变化或协议解码错误均中断，不用数据库瞬态名单替代游戏内实际队伍。 |
+| 7. 收尾与报告 | 取消本观察者尚在途招募；脱战后恢复工具添加的pull策略，移除自有bot并原生退组。战斗中保留待处理标记，不强制重置。观察者发送正常登出并等SMSG_LOGOUT_COMPLETE，再只读核对自有角色退出/队伍遗留，写REPORT.md与result.json。保留现行服务器。 |
 
 固定入口示例（PowerShell；凭据按敏感运维交接存私有配置，不写命令正文）：
 
 ```powershell
 python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py preflight --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json
-python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json --turn-id CHAT_TURN_ID --mode full25 --gm-clear-prerequisite --pull
+python -u D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\Game\cmangos\_agent_tmp\kabu_raid.local.json --turn-id CHAT_TURN_ID --mode full25 --gm-clear-prerequisite --pull
 ```
 
 `CHAT_TURN_ID` 换为本轮真实会话/回合标识。只有同一次run负责准备和起手；不先跑一个无 `--pull` 的准备轮，再同轮新开战斗轮。省略 `--pull` 表示只验准备并收尾；fill25同样收尾，不能作为可续跑的挂起会话。运行中stdout先返回输出目录，再输出阶段JSON，agent据此读取产物，不靠长时间盲等。
@@ -147,7 +147,9 @@ python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py run --config D:\
 
 修订后的本轮唯一实测（回合 `01a2423d-af55-7bc0-9127-55ddff91a530`）仍未开战：无需清队重启，现行PID1189及MD5不变；观察者70级，原生招募已入队7名bot，随后狂暴战连续4名候选均返回“目标专精姿态或形态未准备完成”，结果 `PREPARATION_FAILED/recruit`。未到最终阵容替换、清场或起手，不能据此宣称本次账号修复已获游戏验证。已按本次真实GUID核验8个在团角色均离线、无队伍遗留；初始延迟退出标记已解除。`BotSpecialization.cpp → SpecializationTransaction::PrepareCompanions()` 将缺技能、CastSpell失败和无目标光环合并为同一错误，当前记录不足以区分。只读公共池162名70级同阵营战士有111名数据库未学2458，但初始化会再补技能，不能把池统计当成本次4名候选的失败原因；未凭猜测修改核心或同轮重测。
 
-本次57项离线验证通过，新增关系数据库状态用例覆盖调整前重复、替补账号实时变化、保留职业/专精/小队、候选不足先停、邀请失败留收尾GUID及部分招募失败名单。此为离线验证，完整Agent战斗流程仍未实际跑通；工具不得标为已完成实战验收。证据及剩余缺口见 `_agent_tmp/gruul_agent_20261205_run3/FINAL_REPORT.md`。
+2026-12-05后续实测替代前述“未开战”的当前状态：按站长“直到跑通流程”继续排除工具阻塞，完成25bot招募、既定阵容调整、室外集合、实例29清场、原生就位和唯一起手。最新run10真实交战约264秒后，站长要求“停止，检查死亡和输出数据”，以本地原生kick退出专用观察者终止采集；结果保持INTERRUPTED，未宣称击杀或自然终态验收。Boss停止前为2666451/3414600（78.09%），25名bot在最后一帧存活，逐包核对有1次碎裂死亡和1次灵魂石复活。29个自有角色通过 `kabu_raid.py cleanup` 原生恢复收尾后全部online=0、无队伍关系，原战斗结果不改为成功；清理前结果及新回执保留在该轮 `cleanup_recovery_*`。此前准备失败及run9中断证据均独立保留，不能覆盖成成功。最新72项离线检查通过，证据和死亡检查见 `_agent_tmp/gruul2_flow_20261205/DEATH_CHECK.md`。
+
+本次另确认数据口径缺口：现行采样位置字段未合并MSG_MOVE与SMSG_MONSTER_MOVE，属于对象更新缓存，不能据此判断碎裂瞬间间距；必须补齐移动轨迹或使用其他已验证位置来源后再验站位。死亡应同时核对hp及原生死亡光环；本次Amelina死后带27827救赎之魂，15秒后用27240灵魂石恢复，不能用后续25人存活概括为全程无人死亡。运行输出用 `python -u`；准备等待约10秒、战斗采样约5秒刷新，外层工具批次回传时可跟踪agent_events.jsonl和packets.jsonl的更新时间。
 
 ## 3. 固定全轮输入与名单
 

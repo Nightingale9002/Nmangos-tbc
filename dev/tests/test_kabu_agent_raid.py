@@ -78,6 +78,26 @@ def test_ready_ack_has_identity_and_timestamp():
     assert s.ready[123]==(True,50)
 
 
+def test_native_group_list_and_disband():
+    s=State()
+    packet=(struct.pack("<BBBBQI",1,0,5,0,10,1)+b"Tank\0"
+            +struct.pack("<QBBBQ BQBB",123,1,2,0,456,3,0,2,0))
+    s.feed("SMSG_GROUP_LIST",packet,50)
+    assert not s.errors
+    assert s.group["leader"]==456
+    assert s.group["members"]=={123:dict(name="Tank",status=1,subgroup=2,flags=0)}
+    assert s.group["observed_at"]==50
+    s.feed("SMSG_GROUP_LIST",bytes(24),60)
+    assert s.group is None
+
+
+def test_truncated_group_list_is_decode_error():
+    s=State()
+    s.feed("SMSG_GROUP_LIST",struct.pack("<BBBBQI",1,0,5,0,10,1)+b"Tank")
+    assert s.errors
+    assert s.group is None
+
+
 def test_entry_decode_matches_native_guid():
     assert entry(0xF130004A64000001)==19044
 
@@ -140,6 +160,7 @@ def attempt(tmp_path,mode="full25"):
     a.client=SimpleNamespace(action=lambda _:None,send=lambda *args:None,close=lambda:None)
     a.boss=0xF130004A64000001
     a.tank=a.bot_roster[0]
+    a.state.group=dict(guid=10,members={r["guid"]:{} for r in a.bot_roster})
     for row in a.roster:
         a.state.feed("SMSG_UPDATE_OBJECT",update(row["guid"],{22:100,28:100,34:70},True))
     a.state.feed("SMSG_UPDATE_OBJECT",update(a.boss,{22:10000,28:10000,34:73},True))
