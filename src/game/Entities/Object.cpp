@@ -236,6 +236,15 @@ void Object::SendCreateUpdateToPlayer(Player* player) const
         player->GetSession()->SendPacket(packet);
     }
 
+    // Replay a swimming bot's state after CREATE, including its embedded spline.
+    // Only the new observer needs this; do not restart the server's route.
+    if (GetTypeId() == TYPEID_PLAYER)
+    {
+        Unit const* unit = static_cast<Unit const*>(this);
+        if (unit->IsAlive() && unit->m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING))
+            unit->SendSwimState(player);
+    }
+
     // [POS-SYNC 2026-10-03] create 里被剥掉 spline 的游泳怪（见 BuildMovementUpdate），客户端会把它
     // 停在出现的位置上直到下一条移动包 —— 这里立刻用当前位置补一条移动包，位置从第一帧就是对的。
     // 节流 2 秒（按怪记时，避免同一只被多个玩家陆续看见时反复重排移动）。

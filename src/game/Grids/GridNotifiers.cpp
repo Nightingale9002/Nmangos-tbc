@@ -121,6 +121,15 @@ void VisibleNotifier::Notify()
     // send data at target visibility change (adding to client)
     for (auto vItr : i_visibleNow)
     {
+        // Batched visibility builds CREATE without SendCreateUpdateToPlayer.
+        // Replay the bot's swim state only after all CREATE packets were sent.
+        if (vItr->GetTypeId() == TYPEID_PLAYER)
+        {
+            Unit const* unit = static_cast<Unit const*>(vItr);
+            if (unit->IsAlive() && unit->m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING))
+                unit->SendSwimState(&player);
+        }
+
         // target aura duration for caster show only if target exist at caster client
         if (vItr != &player && vItr->isType(TYPEMASK_UNIT))
             player.SendAuraDurationsForTarget((Unit*)vItr);

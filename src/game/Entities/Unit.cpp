@@ -13967,31 +13967,35 @@ void Unit::SetSwim(bool enable)
     if (!IsInWorld()) // is sent on add to map
         return;
 
-    // [BOT-SWIM 2026-12-05] A server-driven player (bot) has its own client
-    // channel: player units carry swim state in movement packets
-    // (MSG_MOVE_START_SWIM / MSG_MOVE_STOP_SWIM, movement flag SWIMMING),
-    // which is exactly what HandleMovementOpcodes rebroadcasts for a real
-    // client. SMSG_SPLINE_MOVE_START_SWIM(0x30B) only drives creature
-    // animations, and SMSG_MONSTER_MOVE carries no movement flags at all
-    // (verified 2026-10-03), so a bot entering water never reached the
-    // observer's client as swimming. Send the packet a real client would
-    // produce; keep the creature path (0x30B + UNIT_FLAG_SWIMMING below)
-    // unchanged.
+    // Send the same explicit swim transition as a player movement update.
+    // CREATE and heartbeat packets also carry SWIMMING; this notification
+    // complements them while ordinary bot movement still uses monster-move.
     if (GetTypeId() == TYPEID_PLAYER)
     {
-        MovementInfo info(m_movementInfo);
-        info.RemoveMovementFlag(MOVEFLAG_SPLINE_ENABLED);
-        info.stime = World::GetCurrentMSTime();
-        WorldPacket data(enable ? MSG_MOVE_START_SWIM : MSG_MOVE_STOP_SWIM, 64);
-        data << GetPackGUID();
-        data << info;
-        SendMessageToAllWhoSeeMeMove(data, GetObjectGuid());
+        SendSwimState();
         return;
     }
 
     WorldPacket data(enable ? SMSG_SPLINE_MOVE_START_SWIM : SMSG_SPLINE_MOVE_STOP_SWIM);
     data << GetPackGUID();
     SendMessageToSet(data, true);
+}
+
+void Unit::SendSwimState(Player* observer) const
+{
+    if (GetTypeId() != TYPEID_PLAYER || !Movement::IsServerDrivenMover(*this) || !IsInWorld() || observer == this)
+        return;
+
+    MovementInfo info(m_movementInfo);
+    info.RemoveMovementFlag(MOVEFLAG_SPLINE_ENABLED);
+    info.stime = World::GetCurrentMSTime();
+    WorldPacket data(info.HasMovementFlag(MOVEFLAG_SWIMMING) ? MSG_MOVE_START_SWIM : MSG_MOVE_STOP_SWIM, 64);
+    data << GetPackGUID();
+    data << info;
+    if (observer)
+        observer->GetSession()->SendPacket(data);
+    else
+        SendMessageToAllWhoSeeMeMove(data, GetObjectGuid());
 }
 
 void Unit::SetCanFly(bool enable)

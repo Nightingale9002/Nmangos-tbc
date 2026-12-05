@@ -1907,6 +1907,7 @@ class Unit : public WorldObject
 
         void SetLevitate(bool enabled);
         void SetSwim(bool enabled);
+        void SendSwimState(Player* observer = nullptr) const;
         void SetCanFly(bool enabled);
         bool IsServerFlightEnabled() const { return m_serverFlightEnabled; }
     private:

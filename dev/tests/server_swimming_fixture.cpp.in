@@ -15,6 +15,7 @@ constexpr int TYPEID_UNIT = 3, TYPEID_PLAYER = 4;
 constexpr uint32 CREATURE_EXTRA_FLAG_WALK_IN_WATER = 1;
 constexpr int UNIT_FIELD_FLAGS = 0, UNIT_FLAG_SWIMMING = 0x8000;
 constexpr int SMSG_SPLINE_MOVE_START_SWIM = 1, SMSG_SPLINE_MOVE_STOP_SWIM = 2;
+constexpr int MSG_MOVE_START_SWIM = 3, MSG_MOVE_STOP_SWIM = 4, CREATE = 5, DESTROY = 6;
 constexpr int CONFIG_FLOAT_CREATURE_SWIM_SURFACE_DEPTH_FACTOR = 0;
 constexpr int CONFIG_FLOAT_CREATURE_SWIM_START_DEPTH_FACTOR = 1;
 enum UnitMoveType { MOVE_WALK, MOVE_RUN, MOVE_RUN_BACK, MOVE_SWIM,
@@ -32,6 +33,7 @@ constexpr int MAP_ALL_LIQUIDS = 0xffff;
 struct MovementInfo
 {
     uint32 flags = 0;
+    uint32 stime = 0;
     Vector3 position;
     bool HasMovementFlag(MovementFlags flag) const { return (flags & flag) != 0; }
     void AddMovementFlag(MovementFlags flag) { flags |= flag; }
@@ -77,14 +79,24 @@ struct MoveSpline
 struct WorldPacket
 {
     int opcode;
-    explicit WorldPacket(int op) : opcode(op) {}
-    WorldPacket& operator<<(int) { return *this; }
+    int guid = 0;
+    MovementInfo info;
+    explicit WorldPacket(int op, int = 0) : opcode(op) {}
+    WorldPacket& operator<<(int value) { guid = value; return *this; }
+    WorldPacket& operator<<(MovementInfo const& value) { info = value; return *this; }
+};
+struct Session
+{
+    std::vector<WorldPacket> packets;
+    void SendPacket(WorldPacket const& packet) { packets.push_back(packet); }
 };
 struct World
 {
+    static uint32 GetCurrentMSTime() { return 12345; }
     float surfaceFactor = .75f, startFactor = .5f;
     float getConfig(int key) const { return key == CONFIG_FLOAT_CREATURE_SWIM_SURFACE_DEPTH_FACTOR ? surfaceFactor : startFactor; }
 } sWorld;
+struct Player;
 namespace Movement { class MoveSplineInit; bool IsServerDrivenMover(Unit const&); }
 struct Unit
 {
@@ -100,7 +112,10 @@ struct Unit
     MoveSpline* movespline = &splineStorage;
     MovementInfo m_movementInfo;
     uint32 unitFlags = 0;
-    int packets = 0, swimPackets = 0, stopPackets = 0, syncs = 0;
+    mutable int packets = 0, swimPackets = 0, stopPackets = 0;
+    int syncs = 0, guid = 1;
+    mutable int excludedGuid = 0;
+    mutable std::vector<WorldPacket> sentPackets;
     int swimSpeedUpdates = 0, flightSpeedUpdates = 0, speedNotifications = 0;
     int launches = 0, launchResult = 1;
     Vector3 launchedDestination;
@@ -124,15 +139,20 @@ struct Unit
     float GetPositionZ() const { return pos.z; }
     float GetOrientation() const { return 0; }
     float GetCollisionHeight() const { return height; }
-    int GetPackGUID() const { return 1; }
+    int GetPackGUID() const { return guid; }
+    int GetObjectGuid() const { return guid; }
     void SetFlag(int, uint32 flag) { unitFlags |= flag; }
     void RemoveFlag(int, uint32 flag) { unitFlags &= ~flag; }
-    void SendMessageToSet(WorldPacket const& packet, bool)
+    void RecordPacket(WorldPacket const& packet) const
     {
+        sentPackets.push_back(packet);
         ++packets;
-        if (packet.opcode == SMSG_SPLINE_MOVE_START_SWIM) ++swimPackets;
+        if (packet.opcode == SMSG_SPLINE_MOVE_START_SWIM || packet.opcode == MSG_MOVE_START_SWIM) ++swimPackets;
         else ++stopPackets;
     }
+    void SendMessageToSet(WorldPacket const& packet, bool) { RecordPacket(packet); }
+    void SendMessageToAllWhoSeeMeMove(WorldPacket const& packet, int excluded) const
+    { excludedGuid = excluded; RecordPacket(packet); }
     bool HasMovementFlag(MovementFlags flag) const { return m_movementInfo.HasMovementFlag(flag); }
     void UpdateSplinePosition() { ++syncs; pos = movespline->current; }
     void UpdateSpeed(UnitMoveType type_, bool) { if (type_ == MOVE_SWIM) ++swimSpeedUpdates; else if (type_ == MOVE_FLIGHT) ++flightSpeedUpdates; }
@@ -144,11 +164,15 @@ struct Unit
     float GetSwimDepthForWaterDepth(float) const;
     bool ShouldSwimAtCurrentPosition(float* = nullptr, float* = nullptr) const;
     void SetSwim(bool);
+    void SendSwimState(Player* = nullptr) const;
+    void ReplayCreate(Player* player) const { @DIRECT_SWIM@ }
     bool SinkToSwimOriginDepth(bool);
     void UpdateSwimState();
 };
 struct Player : Unit
 {
+    Session session;
+    Session* GetSession() { return &session; }
     Player() { type = TYPEID_PLAYER; clientControlled = true; }
     bool isRealPlayer() { return realPlayer; }
     void SetPosition(float x, float y, float z, float o) { Relocate(x, y, z, o); }
@@ -175,6 +199,13 @@ namespace Movement
     };
 }
 @UNIT_METHODS@
+void ReplayBatch(std::vector<Unit const*> const& visible, Player& player)
+{
+    for (auto vItr : visible)
+    {
+        @BATCH_SWIM@
+    }
+}
 void Unit::UpdateSwimState()
 {
     @UPDATE_SWIM@
@@ -207,6 +238,62 @@ void Check(bool condition, std::string const& message)
     if (!condition) { std::cerr << "FAIL " << message << '\n'; std::exit(1); }
 }
 bool Near(float lhs, float rhs) { return std::fabs(lhs - rhs) < .001f; }
+void SwimObserverProtocol()
+{
+    Player bot, observer, bystander;
+    bot.guid = 42;
+    observer.guid = 43;
+    bystander.guid = 44;
+    bot.movespline->finalized = false;
+    bot.m_movementInfo.AddMovementFlag(MovementFlags(MOVEFLAG_SPLINE_ENABLED | MOVEFLAG_FORWARD));
+    bot.m_movementInfo.stime = 7;
+    bot.m_movementInfo.ChangePosition(11, 12, 3, 0);
+    bot.SetSwim(true);
+    Check(bot.sentPackets.back().opcode == MSG_MOVE_START_SWIM, "bot uses player swim opcode");
+    Check(bot.excludedGuid == bot.guid && bot.session.packets.empty(), "swim broadcast excludes bot itself");
+    WorldPacket const& start = bot.sentPackets.back();
+    Check(start.guid == bot.guid && start.info.stime == World::GetCurrentMSTime(), "swim packet has mover and current timestamp");
+    Check(start.info.HasMovementFlag(MOVEFLAG_SWIMMING) && !start.info.HasMovementFlag(MOVEFLAG_SPLINE_ENABLED), "swim packet carries swimming without spline flag");
+    Check(start.info.HasMovementFlag(MOVEFLAG_FORWARD) && Near(start.info.position.z, 3), "swim packet retains motion and position");
+    Check(bot.m_movementInfo.HasMovementFlag(MOVEFLAG_SPLINE_ENABLED) && bot.m_movementInfo.stime == 7 && !bot.movespline->Finalized(), "notification preserves server spline and movement state");
+    int const broadcasts = bot.packets;
+    observer.session.SendPacket(WorldPacket(CREATE));
+    bot.ReplayCreate(&observer);
+    Check(observer.session.packets.size() == 2 && observer.session.packets[0].opcode == CREATE && observer.session.packets[1].opcode == MSG_MOVE_START_SWIM, "direct create replays swim to late observer");
+    Check(bot.packets == broadcasts && bystander.session.packets.empty(), "late observer replay does not broadcast");
+    observer.session.SendPacket(WorldPacket(DESTROY));
+    observer.session.SendPacket(WorldPacket(CREATE));
+    bot.ReplayCreate(&observer);
+    Check(observer.session.packets.size() == 5 && observer.session.packets.back().opcode == MSG_MOVE_START_SWIM, "re-entering visibility replays swimming again");
+    Player batchObserver;
+    batchObserver.session.SendPacket(WorldPacket(CREATE));
+    ReplayBatch({&bot}, batchObserver);
+    Check(batchObserver.session.packets.size() == 2 && batchObserver.session.packets.back().opcode == MSG_MOVE_START_SWIM, "batched create replays swimming after create");
+    bot.movespline->finalized = true;
+    bot.ReplayCreate(&bystander);
+    Check(bystander.session.packets.size() == 1 && bystander.session.packets[0].opcode == MSG_MOVE_START_SWIM, "stationary swimmer also reaches new observer");
+    bot.ReplayCreate(&bot);
+    Check(bot.session.packets.empty(), "own create does not replay swim to bot");
+    bot.SetSwim(false);
+    Check(bot.sentPackets.back().opcode == MSG_MOVE_STOP_SWIM && !bot.sentPackets.back().info.HasMovementFlag(MOVEFLAG_SWIMMING), "exit water sends stop without swimming flag");
+    std::size_t const received = observer.session.packets.size();
+    bot.ReplayCreate(&observer);
+    ReplayBatch({&bot}, observer);
+    Check(observer.session.packets.size() == received, "dry bot creates add no swim packet");
+    Player real, dead, offline;
+    real.realPlayer = true;
+    dead.alive = false;
+    offline.inWorld = false;
+    Creature npc;
+    for (Unit* unit : std::vector<Unit*>{&real, &dead, &offline, &npc})
+    {
+        unit->m_movementInfo.AddMovementFlag(MOVEFLAG_SWIMMING);
+        unit->ReplayCreate(&observer);
+        ReplayBatch({unit}, observer);
+    }
+    Check(observer.session.packets.size() == received, "real players, corpses, offline bots and NPCs keep existing create behavior");
+    Check(bot.packets == broadcasts + 1 && bot.launches == 0, "visibility replay never starts a route or repeats broadcast");
+}
 template<class Actor> void SwimLifecycle(std::string const& name)
 {
     Actor unit;
@@ -345,6 +432,7 @@ template<class Actor> void FutureWater(std::string const& name)
 }
 int main()
 {
+    SwimObserverProtocol();
     SwimLifecycle<Creature>("NPC");
     SwimLifecycle<Player>("bot");
     WaterPath<Creature>("NPC");

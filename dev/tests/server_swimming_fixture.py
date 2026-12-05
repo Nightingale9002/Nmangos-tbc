@@ -37,6 +37,8 @@ def generate():
     paths = {
         'unit': 'src/game/Entities/Unit.cpp',
         'object': 'src/game/Entities/Object.h',
+        'create': 'src/game/Entities/Object.cpp',
+        'visibility': 'src/game/Grids/GridNotifiers.cpp',
         'spline': 'src/game/Movement/MoveSplineInit.cpp',
         'collision': 'src/game/Movement/MovementCollision.h',
         'action': 'src/modules/PlayerBots/playerbot/strategy/actions/MovementActions.cpp',
@@ -46,7 +48,17 @@ def generate():
         path = REPO / relative
         source[key] = path.read_text(encoding='utf-8-sig')
         hashes[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    direct = extract(source['create'], 'void Object::SendCreateUpdateToPlayer(')
+    batch = extract(source['visibility'], 'void VisibleNotifier::Notify()')
+    direct_swim = extract(direct, 'if (GetTypeId() == TYPEID_PLAYER)')
+    batch_swim = extract(batch, 'if (vItr->GetTypeId() == TYPEID_PLAYER)')
+    direct_send = extract(direct, 'for (size_t i = 0; i < updateData.GetPacketCount(); ++i)')
+    batch_send = extract(batch, 'if (i_data.HasData())')
+    assert direct.index(direct_swim) > direct.index(direct_send) + len(direct_send)
+    assert batch.index(batch_swim) > batch.index(batch_send) + len(batch_send)
     replacements = {
+        '@DIRECT_SWIM@': direct_swim,
+        '@BATCH_SWIM@': batch_swim,
         '@MOVEMENT_FLAGS@': extract(source['object'], 'enum MovementFlags', True),
         '@SPEED_TYPE@': extract(source['object'], 'static inline UnitMoveType GetSpeedType(MovementFlags f)'),
         '@SERVER_MOVER@': extract(source['collision'], 'inline bool IsServerDrivenMover(Unit const& unit)'),
@@ -57,6 +69,7 @@ def generate():
             'float Unit::GetSwimDepthForWaterDepth(float waterDepth) const',
             'bool Unit::ShouldSwimAtCurrentPosition(',
             'void Unit::SetSwim(bool enable)',
+            'void Unit::SendSwimState(Player* observer) const',
             'bool Unit::SinkToSwimOriginDepth(bool sendMove)',
         ]),
         '@UPDATE_SWIM@': extract(source['unit'], 'if (IsAlive() && Movement::IsServerDrivenMover(*this) && CanSwim()'),
