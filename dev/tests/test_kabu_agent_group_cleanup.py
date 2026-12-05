@@ -184,13 +184,13 @@ def test_live_characters_prevent_local_shutdown(database,tmp_path,monkeypatch):
     monkeypatch.setattr(gc,"LOCK",tmp_path/"cleanup.lock")
     monkeypatch.setattr(gc,"wsl",lambda *args:pytest.fail("Do not stop an occupied world"))
     with pytest.raises(GateError,match="active characters"):
-        gc.prepare_bot_groups({},dict(accounts=[10,11],pid=1),tmp_path)
+        gc.prepare_bot_groups({},dict(accounts=[10,11],pid=1,md5="a"*32,root="/root/run_local/curator_manual_20261121",binary="/root/nb-build/src/mangosd/mangosd"),tmp_path)
     assert not (tmp_path/"cleanup.lock").exists()
 
 
 def test_cleanup_failure_still_starts_original_local_world(tmp_path,monkeypatch):
     db=SimpleNamespace(read=lambda *args:[])
-    runtime=dict(accounts=[10],pid=1,md5="a"*32)
+    runtime=dict(accounts=[10],pid=1,md5="a"*32,root="/root/run_local/curator_manual_20261121",binary="/root/nb-build/src/mangosd/mangosd")
     restarted=[]
     monkeypatch.setattr(gc,"Database",lambda cfg:db)
     monkeypatch.setattr(gc,"has_bot_groups",lambda *args:True)
@@ -245,7 +245,7 @@ def test_shutdown_timeout_never_edits_groups_or_starts_second_world(tmp_path,mon
         pytest.fail("Must not start another world")
     monkeypatch.setattr(gc,"wsl",wsl)
     with pytest.raises(GateError,match="still running"):
-        gc.prepare_bot_groups({},dict(accounts=[10],pid=1),tmp_path,lambda _:None)
+        gc.prepare_bot_groups({},dict(accounts=[10],pid=1,md5="a"*32,root="/root/run_local/curator_manual_20261121",binary="/root/nb-build/src/mangosd/mangosd"),tmp_path,lambda _:None)
 
 
 def test_online_public_bots_take_graceful_shutdown_path(database,tmp_path,monkeypatch):
@@ -260,6 +260,6 @@ def test_online_public_bots_take_graceful_shutdown_path(database,tmp_path,monkey
         raise GateError("simulated console unavailable")
     monkeypatch.setattr(gc,"wsl",wsl)
     with pytest.raises(GateError,match="console unavailable"):
-        gc.prepare_bot_groups({},dict(accounts=[10,11],pid=1),tmp_path,lambda _:None)
+        gc.prepare_bot_groups({},dict(accounts=[10,11],pid=1,md5="a"*32,root="/root/run_local/curator_manual_20261121",binary="/root/nb-build/src/mangosd/mangosd"),tmp_path,lambda _:None)
     assert calls==["normal shutdown"]
     assert json.loads((tmp_path/"group_cleanup_online_bots.json").read_text())[0]["guid"]==1

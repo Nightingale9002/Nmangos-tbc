@@ -139,8 +139,8 @@ class Attempt:
         self.note("command",text=text)
         self.client.action({"chat":text})
 
-    def teleport(self, x,y,z,map_id=565):
-        require(not (self.base/"pull_once.json").exists(), "No teleport after pull reservation")
+    def teleport(self, x,y,z,map_id=565, *, cleanup=False):
+        require(cleanup or not (self.base/"pull_once.json").exists(), "No teleport after pull reservation")
         self.chat(".go xyz %.3f %.3f %.3f %d" % (x,y,z,map_id))
         def arrived():
             p=self.client.position
@@ -671,6 +671,18 @@ class Attempt:
                     if getattr(self,"pull_strategy_added",None):
                         self.chat(".bot cmd "+self.pull_strategy_added+" co -pull")
                         self.pump(1)
+                    self.roster=self.group()
+                    self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
+                    self.teleport(-1863.7,5430,-9.7,530,cleanup=True)
+                    rounds=[]
+                    for number in (1,2):
+                        self.gather_outside()
+                        rounds.append(dict(number=number,time=time.time(),world=self.client.position,
+                                           members=[r["guid"] for r in self.bot_roster]))
+                    write_json(self.base/"cleanup_outdoor_summons.json",rounds)
+                    self.set_phase("cleanup_leave")
+                    self.chat(".bot cmd * leave")
+                    self.pump(2)
                     self.chat(".bot remove *")
                     self.pump(2)
                     rows=self.group()
@@ -714,7 +726,7 @@ class Attempt:
                     owned={self.observer,*self.extra_owned,*[r["guid"] for r in self.roster]}
                     deadline=time.monotonic()+10
                     while True:
-                        remaining=self.db.read("tbccharacters","SELECT c.guid,c.name,c.online,g.groupId "
+                        remaining=self.db.read("tbccharacters","SELECT c.guid,c.name,c.online,c.map,g.groupId "
                             "FROM characters c LEFT JOIN group_member g ON g.memberGuid=c.guid WHERE c.guid IN ("+
                             ",".join(["%s"]*len(owned))+")",list(owned))
                         if not any(r["online"] or r.get("groupId") for r in remaining) or time.monotonic()>=deadline:

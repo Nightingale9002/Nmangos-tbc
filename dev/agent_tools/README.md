@@ -55,3 +55,5 @@ python D:\Game\cmangos\Nmangos-tbc\dev\agent_tools\kabu_raid.py report D:\Game\c
 退出码 `0` 为准备通过或击杀；`2` 为准备失败、未开战、团灭、重置、超时或中断。必须读取 `result.json`，不能仅凭退出码宣称战斗通过。`cleanup_pending` 有值时须处理本轮遗留，不得直接再开测试。
 
 工具不会编译或部署。`preflight` 保持只读；`run` 除专用本地 `KBAGENT/Kabagent` 账号角色外，仅在上述停服事务阶段写旧bot队伍关系，游戏中的场地清理、邀请、天赋切换和退出使用原生命令。不得在 `python -O` 下运行，因为复用协议客户端包含断言检查。
+
+2026-12-05 收尾顺序：每次结束并脱战后，观察者回副本外，先完整召唤自有成员两遍，再leave、移除bot并原生退组；`cleanup_outdoor_summons.json`保存两遍回执。异常恢复涵盖本场已离线的自有角色，使用原生离线summon，同样先完整召唤两遍再leave，分别保存`outdoor_summon_1.json`及`outdoor_summon_2.json`，保留原战斗结果，最终核对自有角色map530/online0/group0。

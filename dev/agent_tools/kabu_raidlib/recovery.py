@@ -40,17 +40,30 @@ def recover_cleanup(cfg, runtime, directory):
                      "ON own.groupId=peer.groupId WHERE own.memberGuid IN ("+
                      ",".join(["%s"]*len(ids))+")",list(ids))
     require(all(r["memberGuid"] in ids for r in groups),"Owned group contains an unowned actor")
+    targets=a.db.read("tbccharacters","SELECT guid,name,account,online,map FROM characters WHERE guid IN ("+
+                     ",".join(["%s"]*len(ids))+ ") AND guid<>%s",[*ids,observer])
+    require({r["guid"] for r in targets}==ids-{observer}
+            and all(r["account"] in runtime["accounts"] for r in targets),
+            "Owned cleanup target identity changed")
     cursor=begin_logs(runtime,recovery)
     try:
-        if online:
+        if targets:
             a.login()
             a.set_phase("owned_cleanup")
-            for row in online:
-                a.chat(".summon "+row["name"])
-                a.wait(lambda:a.state.row(row["guid"])["visible"],"owned outdoor visibility")
-                require(not a.state.row(row["guid"])["combat"],"Owned actor remains in combat")
-                a.chat(".bot cmd "+row["name"]+" leave")
+            for number in (1,2):
+                for row in targets:
+                    a.chat(".summon "+row["name"])
+                    if row["online"]:
+                        a.wait(lambda:a.state.row(row["guid"])["visible"],"owned outdoor visibility")
+                        require(not a.state.row(row["guid"])["combat"],"Owned actor remains in combat")
+                    a.pump(.15)
                 a.pump(1)
+                write_json(recovery/("outdoor_summon_"+str(number)+".json"),dict(
+                    number=number,members=[row["guid"] for row in targets],time=time.time()))
+            for row in targets:
+                a.chat(".bot cmd "+row["name"]+" leave")
+                a.pump(.15)
+            for row in online:
                 a.chat(".bot remove "+row["name"])
                 a.pump(2)
     finally:
@@ -58,14 +71,15 @@ def recover_cleanup(cfg, runtime, directory):
         finish_logs(cursor,recovery)
     deadline=time.monotonic()+30
     while True:
-        rows=a.db.read("tbccharacters","SELECT c.guid,c.name,c.online,g.groupId FROM characters c "
+        rows=a.db.read("tbccharacters","SELECT c.guid,c.name,c.online,c.map,g.groupId FROM characters c "
             "LEFT JOIN group_member g ON g.memberGuid=c.guid WHERE c.guid IN ("+
             ",".join(["%s"]*len(ids))+")",list(ids))
         if not any(r["online"] or r["groupId"] for r in rows) or time.monotonic()>=deadline:
             break
         time.sleep(1)
     write_json(recovery/"cleanup_receipt.json",rows)
-    require({r["guid"] for r in rows}==ids and not any(r["online"] or r["groupId"] for r in rows),
+    require({r["guid"] for r in rows}==ids
+            and not any(r["online"] or r["groupId"] or r["map"]!=530 for r in rows),
             "Owned cleanup still pending; inspect recovery receipt")
     write_json(recovery/"result_before_cleanup.json",result)
     result.pop("cleanup_pending",None)

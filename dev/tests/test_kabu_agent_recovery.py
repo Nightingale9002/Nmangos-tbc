@@ -28,9 +28,11 @@ def fixture(tmp_path, monkeypatch, online=None, combat=False):
                 return online if online is not None else [dict(guid=2,name="Owned",account=100,map=530)]
             if "WHERE memberGuid=%s" in sql:return []
             if "peer.memberGuid" in sql:return [dict(memberGuid=2)]
+            if "AND guid<>%s" in sql:
+                return [dict(guid=2,name="Owned",account=100,online=bool(online is None or online),map=530)]
             assert "c.guid IN" in sql
             assert set(args)=={1,2}
-            return [dict(guid=i,name=str(i),online=0,groupId=None) for i in args]
+            return [dict(guid=i,name=str(i),online=0,map=530,groupId=None) for i in args]
     class Attempt:
         def __init__(self,*args):
             self.db=DB()
@@ -53,7 +55,7 @@ def test_recovery_preserves_timeout_and_only_commands_owned_bot(tmp_path,monkeyp
     assert result["result"]==initial["result"]=="TIMEOUT"
     assert result["pull_issued"] and result["cleanup_complete"]
     assert "cleanup_pending" not in result
-    assert actions==["login",".summon Owned",".bot cmd Owned leave",".bot remove Owned","logout"]
+    assert actions==["login",".summon Owned",".summon Owned",".bot cmd Owned leave",".bot remove Owned","logout"]
     before=json.loads(next(tmp_path.glob("cleanup_recovery_*/result_before_cleanup.json")).read_text())
     assert before==initial
 
@@ -64,6 +66,13 @@ def test_recovery_refuses_other_online_session(tmp_path,monkeypatch):
         recovery.recover_cleanup({},runtime,tmp_path)
     assert not actions
     assert json.loads((tmp_path/"result.json").read_text())==initial
+
+
+def test_recovery_summons_offline_owned_actor_twice_before_leave(tmp_path,monkeypatch):
+    runtime,_,actions=fixture(tmp_path,monkeypatch,online=[])
+    result=recovery.recover_cleanup({},runtime,tmp_path)
+    assert result["cleanup_complete"]
+    assert actions==["login",".summon Owned",".summon Owned",".bot cmd Owned leave","logout"]
 
 
 def test_recovery_refuses_changed_process(tmp_path,monkeypatch):
