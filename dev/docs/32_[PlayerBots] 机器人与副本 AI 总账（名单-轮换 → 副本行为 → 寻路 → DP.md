@@ -456,7 +456,8 @@ P2落地窗有其他职业实际验收：法师1510在12:01:15/12:01:50、术士
 
 后续build29在本地WSL完整构建通过，冻结核心43b608a57/模块02cc180c与本会话改动，2901项输入、2257项编译源码依赖均无漂移，完整MD5为`ead3ca94927c4bc49088ae8bd15b6411`；其他会话未提交的宁静覆盖改动排除在本次构建与提交之外。生产凤凰策略离线1307次运行断言及4项静态接入检查、治疗67项及既有救急执行回归通过，均不替代真实导航/仇恨验收。trial29固定四队普通难度包含两支无近战DPS队：1DONE（hunter_a）/3RESET，仅1/4有原生44227实际效果，未达到连续两轮8/8稳定P2目标；通过队首次效果仅有邻近采样4/5，不能冒称整队存活入P2。归档身份校验通过，服务和runner正常退出，受保护主进程不变。站长随后反馈云端测试基本正常并指示正常收尾，因此未继续第二轮或追加调参；本次改动仅本地提交，未云端部署，也不把站长的云端反馈当作build29已上线验收。
 
-### 〇、导读：三张表（先看这里，再进阶段）
+**2026-12-06 死亡未清引力失效（站长报告，云端抓包证）**：云端17:24:59.063第一次`Gravity Lapse(44224)`落地后给全队挂`44227`飞行与`49887`DoT；束光`44251`在17:25:03.075施放、30秒后（17:25:33.106）按原链路把44227/49887一起删掉，证明`SpellAuras.cpp → Aura::HandlePeriodicTriggerSpell()`的case 44251→44232（`spell_clear_flight_mgt`）本身没问题。17:25:45.126**第二次**44224又把44227/49887挂上，17:25:46 Kael血量归零进入死亡预防（17:25:56由3617真死），束光本应在GO后约4.0秒（17:25:49）落地，但`HandleOutro()`case 0先`DisableTimer(KAEL_GRAVITY_LAPSE_SCRIPT)`，束光根本没施放；玩家身上的飞行/DoT只有44251被移除时才清。抓包显示这次两个光环一直保留到**17:26:45**（60秒自然到期），DoT每秒一跳从17:25:45持续到17:26:44——即死亡后59秒仍在飞行吃伤害，与站长“死亡的时候没清除引力失效”一致。根因是44224落地到束光落地之间约4秒的窗口（P2连续两次lapse时正好撞上死亡），死亡时没有任何清理锚点。
+修法：新增`boss_felblood_kaelthas.cpp → DoRemoveGravityLapseAuras()`，在`JustPreventedDeath()`（死亡预防转假死/outro的第一时间）遍历副本玩家直接移除44227/44226/49887，日志`[KAEL-MT-GRAVITY] boss death cleared lapse flight from N player(s)`；不改44251→44232既有链路，也不动其他传送门或光环。WSL整服构建`MAKE_RC=0/errors=0`，完整符号版MD5`a2682082190848f7fa134f9352810fff`（strip后`67dc4a660f375d1b746d445f9afe66ff`）。本轮仅源码+构建，未上云、修复本身未实测。
 
 #### 〇-1 阶段索引（时间顺序，A → J）
 
@@ -1502,6 +1503,37 @@ boss/免疫默认值 1000/1500 未动。效果：`hold fire` 反而由 8573 涨�
 - `AttackAction.cpp → ShouldControlThreat()/WaitingForTankThreat()`、`ThreatValues.cpp → Calculate()` 与 `DpsFsm.cpp → EvalThreat()/WarlockThreatOk()/WarlockSeedThreatSafe()` 共用仇恨规则。2026-11-28 替代说明：伤害AOE改为阶段J §9的半数覆盖目标预算，允许普通怪少量OT；不再要求每只波及目标全部过仇恨门。目标禁令、CC、准备和显式机制上限仍保留。
 - 核心 `Unit.cpp → Attack()/UpdateMeleeAttackingState()` 和 `Spell.cpp → CheckBotTargets()` 通过模块回调覆盖自主宠物、嘲讽和实际命中名单。锥形、弹跳、地面中心交给引擎选目标，持续地面技能首次创建用同一引擎范围选择器预检。检查位于扣资源和SpellGo之前；不在飞行弹道落地/既有光环跳伤时重查，立即触发的新子技能保留检查。当前目标被禁后撤销旧攻击和追击，再走正常重选。
 - 角色库按 `20261120_signed_target_rules.sql`、`20261120_target_ignore.sql` 的顺序从旧库升级。已拆分字段的库复跑后者。旧 -1/-2 转为 ignore 1/2 和默认排序，光芒首次迁移升至 prio 5。临时库验证首次与重跑、旧负值、手调值保留。实际本地库核对四种光芒均是 prio 5、ignore 1、no_threat_wait 1。
+
+**2026-12-06 旧列退役 + 卡拉赞莫罗斯 DPS 停手（替代上文的 `no_threat_wait` / `attack_unengaged` 口径）**：站长确认 `no_threat_wait` 已由 `ignore_mode` 的 **Threat 位(4)** 表达、`attack_unengaged` 已由 **Combat 位(8)** 表达。代码不再读取这两列（`PossibleAttackTargetsValue::NoThreatWait()` 已删除，只有 `AttackAction::ShouldControlThreat()` 里的 `IgnoresThreat(IgnoreModeOf(target))` 继续生效）；`20261206_ignore_threat_unify.sql` 把旧列上的值并进 `ignore_mode`（幂等，旧列保留存档）。
+
+同日按云端 12:45–12:53 卡拉赞莫罗斯战斗日志排查“DPS 经常停手”，两条独立原因：
+1. **客人被点名但没有 Threat 豁免**：`ai_playerbot_priority_target` 里 17007(Lady Keira)/19876(Robin Daris)/19873(Crispin) 有 GM 设的 priority，但 `ignore_mode` 为 0/16（只有 Flee），坦克在客人身上 0 仇恨 ⇒ `[THREAT-GATE] entry=17007 tank=0.000 self=0.000 hold=1`、`[FSM-BAIL] threat-hold-early` 反复，客人 3 分钟仍 100% 血。若确实要 DPS 直接烧客人，需要给这些条目 `ignore threat`（本日未改，等口径）。
+2. **莫罗斯被配上“第 2 个坦克仇恨基准”**：`ai_playerbot_threat_rule` 的 `(532,15687)` 与 `(532,16471)` 配了 `tank_rank=2`。`AttackAction::UsesRankedTankCeiling()` 因此为真，DPS 的仇恨上限变成**副坦**威胁（几乎不涨），日志 `[THREAT-GATE] entry=15687 ... ranked_ceiling=1 self≈ranked hold=1`，主坦 12~20 万仇恨而 DPS 只被允许 1.2~2.6 万 ⇒ 只剩莫罗斯时也整场停手。`20261206_karazhan_threat_rule_fix.sql` 把这两行 `tank_rank` 置 0（代码按 `tank_rank>0` 读取；保留行与 note 便于追溯）。
+   代码同修：ranked ceiling 路径现在读数据里的 `dps_pct`（90 = 到基准 90% 提前停手）；原先该路径固定 100，`dps_pct` 完全没生效。
+   本地已执行两份补丁并核对（threat_rule 两行=0；四种光芒 ignore 5）；**云端已于同日执行两份 SQL 并核对**（备份在云端 `/root/sql-backup-20261206/`：threat_rule 15687/16471 → tank_rank=0；17954 `ignore_mode` 23→31 补上 Combat 位以保留旧 `attack_unengaged` 语义；其余条目零变更）。离线 `GlobalAreaThreatFsmTest` 71/0、`ThreatWaitMovementTest` 36/0、`DpsThreatThresholdTest` 65/0、`GruulTankThreatTest` 生产 78 项通过（`RemainingHealthThreatTest`/`AreaThreatActionGateTest` 在本次改动前就已编译失败，属既有漂移）。
+
+**2026-12-06 两坦打同一个目标时非持有坦挂机（`TankTargetValue.cpp`）**：线上卡拉赞日志反复出现 `[TANK-SPLIT] tank=211 target=5320139 why=taken-by-peer owner=269`（几秒一次，且 211/269 的持有权会来回换）。根因：`FindTargetForTankStrategy::CheckAttacker()` 在 `tanksplit::Decide()` 返回 `take=false` 时**直接 return**，非持有坦连攻击目标都没有 ⇒ 整场站着不动。修法：`Decide` 的 `taken-by-peer` 目标改为记成**兜底攻击目标**（不产生 pickup 职责、不抢拉、不改变分流判据），只有本 tick 既没有自己的目标、也没有 RTI 时才由 `TankTargetValue::Calculate()` 返回它参与输出。构建通过；离线 `TankCombatPickupTest` 生产 53/0、`TankPullOrdersTest` passed、`TankGcdRetryTest`、`TankStrafeProtocolTest` 74/0 通过（`BossTankAssignmentTest`/`TankMovingInstantsTest` 为既有 fixture 漂移）。二进制上线前仍需本地游戏内验证（本地实例被其它会话占用）。
+
+**2026-12-06 多坦拉怪把怪拉到一起（`TankPullOrders.h → Assign()/GetRally()`、`PullActions.cpp → PullRequestAction::Execute()`）**：站长只用 `pull` 命令拉怪（手动拉怪链：`PullRequestAction` → `tankorders::Assign()` → `PullStartAction` → `SyncAssignedPullback()`），普通 `pull` 以前 `returnToRally=false` ⇒ 拉完就地接怪、每个坦各停各的，两包怪分开。改法：
+1. 真人 `pull` 命令默认 `returnToRally=true`（`push` 保持不回位），拉完由既有 `PLAYER-PULLBACK` 链把怪带回集结点；
+2. 集结点取**最新**一次拉怪命令的位置（站长口径，不是第一个）：`Assign()` 每次把未被显式配置的自动集结点更新为 `Seed(requester)`，`GetRally()` 对仍有回位订单的坦返回该最新点，`TickPlayerPullback()` 在回位途中每 tick 刷新目标点；显式 `SetRally()`（`position pullback set`，configured=true）仍然优先。
+旧断言「普通 pull/push 都不回位」在 `tests/TankPullOrders.in.cpp` 里已标注替代并改为「普通 pull 只有被命令的坦回位、push 不回位」；`tests/TankPullOrders.in.cpp` 另加「重复 pull 把共享集结点移到最新位置」的检查。构建通过；离线 `TankPullOrdersTest` 276/0、`TankCombatPickupTest` 53/0 通过。
+
+**2026-12-06 交战中并怪（`TankTargetValue.cpp → StackAnchorVictim()`）**：`pull` 只覆盖拉怪阶段；持续战斗中两坦各持一只时仍会分开站。现在 `TankTargetValue::Calculate()` 在 pickup 职责与 RTI 之后加一层：非主坦改打**主坦的目标**，自己那只怪因仇恨跟过来 ⇒ 怪自然并到主坦位置吃顺劈/AOE。主坦取"正在拉 boss 的坦"，没有 boss 时取 GUID 最小者（确定性）。不并的特殊职责：`partypos` 机制槽位生效（`MechanicActive`）、`encountergroup` 对本人目标有指派、自己拉的是 boss（两个 boss 分拉）、目标距离 >40 码（不跨房间拖怪）。构建通过；`TankCombatPickupTest` 53/0、`TankPullOrdersTest` 276/0 通过（`SkullPriorityTest` fixture 缺 `encountergroup`/`nightbane`/`maulgartarget` 等桩，属既有漂移，与本次无关）。
+
+**2026-12-06 萨满战栗图腾（`DpsFsm.cpp → ShUpdateTotemThreat()/ShDesiredTotem()/ShTickFearProtection()`）**：云端打 Shadow Lab 的 `Fel Overseer(18796)` 时萨满全程没插战栗（`Server.log` 整个文件 0 条 `TREMOR`）。"有恐惧怪"的判定来源有三条：
+1. **数据表** `ai_playerbot_cc_creature(map,entry,has_fear,has_spell)`：`ShUpdateTotemThreat()` 按 map 每 60 秒缓存一次，只和**当前真正交战**的目标/队友 victim/attackers/40 码内敌人匹配（`IsEngagedAttacker` 过滤），命中 `has_fear=1` 才置 `shFearFoe`。表由 SQL 补丁维护（先例 `262_20261117_532_spectral_charger_fear.sql`：鬼灵战马 EventAI 瞬发恐惧，同样"只补数据不改代码"）；当前 309 行、15 行 `has_fear=1`，**18796 本来就有 `(555,18796,1,1)`**。
+2. **当场读条**：敌人 `CURRENT_GENERIC/CHANNELED` 里带 fear/charm/sleep 机制或 `MOD_FEAR` → `shFearCasting`（只覆盖有读条的恐惧）。
+3. **已落地恐惧（本次新增）**：自己或同队成员身上已有 `SPELL_AURA_MOD_FEAR` → `shFearApplied`。
+根因：`Intimidating Shout(5246)` 是 `CastingTimeIndex=1` 的**瞬发**恐惧，第 2 条永远抓不到；而 2026-11-17 战栗"按脉冲定时重插"改造后，`ShDesiredTotem()` 明确禁止用 `has_fear` 预插（旧注释），于是第 1 条数据形同虚设 ⇒ 战栗从不出现。**替代口径（2026-12-06，作废 11-17 的"不要预插"）**：A 方案——交战范围有已知恐惧怪时大地槽**预插战栗**（原来"正在读条/保持窗口交给定时器"的 guard 保留）；并在"已落地恐惧"时跳过读条预判立即补插（`[TREMOR-FEAR]` 日志），避免瞬发恐惧后被白打 5 秒。
+**2026-12-06 坦克拉不动 ignore-threat 的怪（`PossibleAttackTargetsValue.cpp → AllowsTargetWithoutControl()`、`PullActions.cpp → PullRequestAction::Execute()`）**：`AllowsTargetWithoutControl()` 里有一条口径——`IgnoresThreat(ignore) && !target->IsInCombat()` 时必须 `AllowsIdleTarget()`（= DB `ignore_mode` Combat 位/旧 `attack_unengaged`）或 `PullStrategy::IsManualPullTarget()` 才放行。问题在顺序：`PullRequestAction::Execute()` 的准入检查 `IsPossibleTarget()` 在 `AllowManualPull()` **之前**执行，那一刻 `IsManualPullTarget()` 还是 false，所以真人 `pull` 一个"ignore threat 且未进战斗"的怪必定报"目标不满足可攻击条件"。
+修法：给 `IsPossibleTarget/AllowsDamageTarget/AllowsTarget/AllowsTargetWithoutControl` 增加默认 `manualPull=false` 参数，`PullRequestAction` 在手动开怪（pull/push）时传 `true` 跳过上述 idle 门槛；其余（自动选怪、DB idle 机制目标）默认 false，行为不变。测试：`TankPullOrdersTest` 312/0（新增 `manualPullSeen` 断言）；同时修了该测试因另一次重命名重构留下的旧路径（`JanalaiTactics.h` → `encounters/janalai/janalai.cpp`、`inline Tanks AssignTanks(` → `Tanks AssignTanks(`）。`TankCombatPickupTest` 偶发 10 秒超时（负载下），此前多次通过。未上云。
+
+**2026-12-06 "开门"命令：法师开沙塔斯传送门（`PlayerbotAI.cpp → HandleCommand()/UpdateAI()`、`sql/world/20261206_portal_crossfaction.sql`）**：站长口径——真人队伍里输入中文 `开门`，让**最近的**法师 bot 开沙塔斯门；两个阵营都能用；开门的法师离开地图后门仍可用；**只改沙塔斯门**，其他法师传送门不动。
+- 命令：`HandleCommand()` 里的字面中文命令（同 `激活`/`灌注`/英勇`嗜血` 的写法），要求：非真人 mage、存活、同队、同图、与发起者 ≤30 码、脱战、不在施法/传送；`CloserPortalMageExists()` 只让最近（同距取 GUID 小）的法师响应，避免一队多法师同时开门。
+- 执行：`UpdateAI()` 在反应/生存层之前消费请求 → 下马、`bot->IsSpellReady(35717) && CastSpell(35717, bot)`（`Portal: Shattrath`，850 蓝、60 秒 CD、10 秒读条），落 `[BOT-MANUAL-PORTAL]`。
+- 世界库补丁：`gameobject_template` 里沙塔斯门 `183384/184594` 的 `data2`（spellcaster.partyOnly）改 0、`faction` 改 35（DBC FactionTemplate 35 = 任意玩家友好、无敌人分组）：
+  `partyOnly` 分支要求 `user->IsInGroup(GetOwner())`，而 `GetOwner()` 是 `ObjectAccessor::GetUnit()`——开门法师不在本图就解析为空、直接拒绝使用；`faction` 原值 1（联盟）/1610（部落）只对单阵营友好。只改这两个 entry，其余法师门（暴风/铁炉堡/奥格/幽暗/达纳苏斯/雷霆崖/埃索达/银月/塞拉摩/斯通纳德）保持原值。本地已执行并核对。未上云。
 
 WSL Ubuntu-20.04 `mangosd` 构建和 69 项离线检查通过。馆长本地 55.37 秒短测，五名 DPS 都转火光芒，共击杀 4 只。两名坦克对光芒主动选敌、直接施法、普攻和追击均为 0，奉献有 9 次附带跳伤。结束时十人存活、馆长 89.71%。
 

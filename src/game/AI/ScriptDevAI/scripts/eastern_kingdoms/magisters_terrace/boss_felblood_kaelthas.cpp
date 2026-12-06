@@ -203,8 +203,43 @@ struct boss_felblood_kaelthasAI : public CombatAI
             m_instance->SetData(TYPE_KAELTHAS, IN_PROGRESS);
     }
 
+    // The flight + DoT are only cleared by the beam aura removal (44251 -> 44232). The beam lands
+    // about 4 s after 44224 and HandleOutro disables the lapse script, so dying in that window (or
+    // after the beam expired) leaves nothing to clear them: the raid keeps flying and burning for
+    // the full 60 s of the debuff while the boss is already dead.
+    void DoRemoveGravityLapseAuras()
+    {
+        Map* pMap = m_creature->GetMap();
+        if (!pMap->IsDungeon())
+            return;
+
+        Map::PlayerList const& PlayerList = pMap->GetPlayers();
+        if (PlayerList.isEmpty())
+            return;
+
+        uint32 cleared = 0;
+        for (const auto& i : PlayerList)
+        {
+            Player* player = i.getSource();
+            if (!player || !player->IsInWorld())
+                continue;
+
+            if (!player->HasAura(SPELL_GRAVITY_LAPSE_FLY) && !player->HasAura(SPELL_GRAVITY_LAPSE_DOT_H) && !player->HasAura(SPELL_GRAVITY_LAPSE_DOT_N))
+                continue;
+
+            player->RemoveAurasDueToSpell(SPELL_GRAVITY_LAPSE_FLY);
+            player->RemoveAurasDueToSpell(SPELL_GRAVITY_LAPSE_DOT_H);
+            player->RemoveAurasDueToSpell(SPELL_GRAVITY_LAPSE_DOT_N);
+            ++cleared;
+        }
+
+        if (cleared)
+            sLog.outError("[KAEL-MT-GRAVITY] boss death cleared lapse flight from %u player(s)", cleared);
+    }
+
     void JustPreventedDeath(Unit* /*attacker*/) override
     {
+        DoRemoveGravityLapseAuras();
         m_creature->HandleEmote(EMOTE_STATE_TALK);
         DoFakeDeath();
         HandleOutro();
