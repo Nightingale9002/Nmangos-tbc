@@ -3,6 +3,14 @@
 > **合章说明（2026-10-16）**：本章由 9 个旧章合并；旧结论一律保留，被后续推翻/取代的已就地标注。
 > **分节提示（症状相近、层次不同，不要混为一谈）**：能源舰 guid 5540055 是**数据侧**路径点悬空；路径点悬空扫描口径大修是**扫描这类数据用的工具口径**；召唤物被吸附是**全局吸附策略**（引擎侧）。三者症状相近但层次不同，本章各自独立成节。
 
+### 2026-12-06：bot 战术安全只检查落点
+
+站长明确此规则适用于所有 bot 路径，替代既有“沿途不得接近危险／不得重新进入／必须逐段保持治疗覆盖与范围”的战术准入。危险区、视野、攻击或治疗距离、治疗覆盖、场地边界和站位方向只检查实际落点；起点及导航中间点不再否决回位、躲避、拉怪或脱困。原生 `PathFinder` 的可执行性、完整路径或可执行前缀，以及 `MoveSpline` 的物理、碰撞、移动所有权仍负责路径通行与执行。
+
+公共入口：`HazardsValue.cpp → HazardPathSafe()/RouteAroundHazards()/PlanGroundRoute()`、`PullbackSafety.cpp → RouteSafe()/LiveHazardRouteSafe()/MoveAllowed()/PathAllowed()`、`CastAvoidance.h → SegmentSafe()/RemainingPathSafe()`、`PartyPositionCoordinator.h → PathSafeFromHazards()/CheckedCombatPositionRoute()`。公共点移动 `EncounterPositioning.h → MoveToPoint()` 直接寻路到安全目标，取消强制先完成额外逃离段；专门的紧急躲避入口保留。坦位、战术散开、追击逃离，以及夜之魇、格鲁尔、加纳莱、祖尔金、Murmur、Maulgar 和大灰狼入口的重复沿途否决同步删除。
+
+`tests/BotHazardPathTest.py` 验证共享移动续行与落点拒绝，`tests/EndpointSafetyTest.py` 抽取遭遇与追击生产函数验证同一规则；地图、单位、危险区和导航均为受控替身。夜之魇本轮实战、版本范围及清理回执见 [夜之魇策略](PlayerBots_夜之魇策略.md)，不能把离线检查当作其他 Boss 已实测。
+
 ### ⚠️ 已被取代的旧结论（先看这里）
 - **2026-08-30 的 Blink 落点方案**（「先问 navmesh 有无路径，无路径才碰撞」+「碰撞层 WMO 必须先过 LOS 门」+ 无条件 `-2 + GetHeight 向下重搜`）⇒ 已被 **2026-09-04 的《法师闪现 Blink：WMO 斜坡穿模修复 + 落点方案重做》明写取代**（原文：「2026-09-04 定版，取代 2026-08-30 的『直线 LOS 门』方案——旧方案在斜坡上会误拒 navmesh 终点，且 WMO 命中后无条件 `-2 + GetHeight 向下重搜` 会钻到模型下方穿模」）。以 2026-09-04 那章为准。
 - **路径点悬空扫描上一版的"30,697 个可疑点（25.8%）"** ⇒ 已被本章《路径点悬空扫描的**口径大修**》就地更正：绝大多数是工具假阳性（mmtile 文件名未零填充、取层用 min/max 区间、`poly_height_at()` 法线退化），修好后真可疑只有 **438 条 / 103 个生物**；旧口径共清掉 **60,512 条**错误判定、补回 **1,270 条**漏报。
