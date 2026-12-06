@@ -108,4 +108,5 @@
 
 - `CMakeLists.txt` 增加 `playerbot/encounters/*` 的 `GLOB_RECURSE ... CONFIGURE_DEPENDS`；新增目录需重跑一次 cmake configure。
 - 其余 `Nalorakk`/`Nightbane` 已是 `*.h + *.cpp` 成对结构，已符合本规范，目录化留到各自下次改动时顺带做。
-- **待办**：整服 `make`（含链接）尚未执行——WSL 源码树 `/root/Nmangos-tbc` 与当前 Windows 树不同提交且存在并发修改，需在无并发编译、源码冻结的窗口同步后跑一次；`g++ -fsyntax-only` 只覆盖编译错误，不覆盖链接错误。
+- **整服构建（2026-12-06 11:47，已通过）**：把 Windows 树 `src/modules/PlayerBots` 同步到 WSL `/root/Nmangos-tbc` 后，在 `/root/nb-build` 执行增量 `make -j8`，`BUILD_RC=0`，`mangosd` 链接成功（仅既有 `libssl.so.1.1` 与 `libssl.so.3` 冲突告警，与本迁移无关）；产物 `mangosd` md5 `d07a66f3c8aa6fafd1545df511c0719c`。构建暴露并修复了 `encounters/janalai/janalai.h` 的相对 include（`PlayerbotAI.h` 等改为 `playerbot/` 前缀，commit `3129fdfe`）——这说明 `-fsyntax-only` 不能替代真实构建。
+- 注意：以上只证明“编译 + 链接通过”，**不代表游戏内行为实测通过**；云端部署仍需按发布队列单独授权。
