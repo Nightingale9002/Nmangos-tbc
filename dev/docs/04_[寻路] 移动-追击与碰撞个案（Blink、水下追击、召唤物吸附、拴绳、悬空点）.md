@@ -3,11 +3,11 @@
 > **合章说明（2026-10-16）**：本章由 9 个旧章合并；旧结论一律保留，被后续推翻/取代的已就地标注。
 > **分节提示（症状相近、层次不同，不要混为一谈）**：能源舰 guid 5540055 是**数据侧**路径点悬空；路径点悬空扫描口径大修是**扫描这类数据用的工具口径**；召唤物被吸附是**全局吸附策略**（引擎侧）。三者症状相近但层次不同，本章各自独立成节。
 
-### 2026-12-06：bot 战术安全只检查落点
+### 2026-12-06：按危险性质检查路线与落点（替代同日全量只验落点）
 
-站长明确此规则适用于所有 bot 路径，替代既有“沿途不得接近危险／不得重新进入／必须逐段保持治疗覆盖与范围”的战术准入。危险区、视野、攻击或治疗距离、治疗覆盖、场地边界和站位方向只检查实际落点；起点及导航中间点不再否决回位、躲避、拉怪或脱困。原生 `PathFinder` 的可执行性、完整路径或可执行前缀，以及 `MoveSpline` 的物理、碰撞、移动所有权仍负责路径通行与执行。
+站长确认按危险性质划分，替代同日先前“所有危险只看落点”的规则：焦土、持续范围伤害、旋风和会引怪的路径检查沿途；视野、攻击或治疗距离、治疗覆盖、场地边界和站位方向只检查实际落点。起点已处于危险内可以先逃出，不要求逐段单调远离；离开后不能重新进入，也不能穿过其他持续危险。中间绕行节点不附加视野、覆盖或方向约束，最终实际落点统一准入。加亚莱延迟炸弹格只约束落点，保留穿过炸弹到空隙的机制。夜之魇后续按站长明确指示，在紧急躲火时暂时放行视野和治疗覆盖，优先坦克方向的安全出口；安全后普通回位恢复这些要求。夜之魇后续再明确：治疗看不到当前阶段坦克或 DPS 看不到 Boss 时可穿过 30129 焦土恢复视野，最终落点仍无火，恢复视野后按正常规则避火；两径向坦位都着火时仅主坦承伤，取消第三点带位。其他持续危险和其他路径的落点条件不因此放宽。原生 `PathFinder` 的可执行性、完整路径或可执行前缀，以及 `MoveSpline` 的物理、碰撞、移动所有权仍负责路径通行与执行。
 
-公共入口：`HazardsValue.cpp → HazardPathSafe()/RouteAroundHazards()/PlanGroundRoute()`、`PullbackSafety.cpp → RouteSafe()/LiveHazardRouteSafe()/MoveAllowed()/PathAllowed()`、`CastAvoidance.h → SegmentSafe()/RemainingPathSafe()`、`PartyPositionCoordinator.h → PathSafeFromHazards()/CheckedCombatPositionRoute()`。公共点移动 `EncounterPositioning.h → MoveToPoint()` 直接寻路到安全目标，取消强制先完成额外逃离段；专门的紧急躲避入口保留。坦位、战术散开、追击逃离，以及夜之魇、格鲁尔、加纳莱、祖尔金、Murmur、Maulgar 和大灰狼入口的重复沿途否决同步删除。
+公共入口：`HazardsValue.cpp → HazardChecksRoute()/HazardRouteSafe()/HazardPathSafe()/RouteAroundHazards()/PlanGroundRoute()`、`PullbackSafety.cpp → RouteSafe()/LiveHazardRouteSafe()/MoveAllowed()/PathAllowed()`、`CastAvoidance.h → SegmentSafe()/RemainingPathSafe()`、`PartyPositionCoordinator.h → PathSafeFromHazards()/CheckedCombatPositionRoute()`。公共点移动 `EncounterPositioning.h → MoveToPoint()` 直接寻路到安全目标，取消强制先完成额外逃离段；专门的紧急躲避入口保留。各遭遇入口继续只检查实际落点的站位条件；持续伤害沿途检查和必要绕行由公共分类层统一执行，引怪检查保留现有目标许可，不在各 Boss 内重复实现。
 
 `tests/BotHazardPathTest.py` 验证共享移动续行与落点拒绝，`tests/EndpointSafetyTest.py` 抽取遭遇与追击生产函数验证同一规则；地图、单位、危险区和导航均为受控替身。夜之魇本轮实战、版本范围及清理回执见 [夜之魇策略](PlayerBots_夜之魇策略.md)，不能把离线检查当作其他 Boss 已实测。
 
