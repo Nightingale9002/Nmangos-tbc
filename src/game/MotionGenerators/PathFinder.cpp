@@ -1644,8 +1644,9 @@ bool PathFinder::getSteerTarget(const float* startPos, const float* endPos,
     uint32 ns = 0;
     while (ns < nsteerPath)
     {
-        // Stop at Off-Mesh link or when point is further than slop away.
-        if ((steerPathFlags[ns] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) ||
+        // Keep the endpoint even inside the steering slop. Skipping it leaves
+        // short valid paths with only their start vertex, reported as NOPATH.
+        if ((steerPathFlags[ns] & (DT_STRAIGHTPATH_END | DT_STRAIGHTPATH_OFFMESH_CONNECTION)) ||
                 !inRangeYZX(&steerPath[ns * VERTEX_SIZE], startPos, minTargetDist, 1000.0f))
             break;
         ++ns;
