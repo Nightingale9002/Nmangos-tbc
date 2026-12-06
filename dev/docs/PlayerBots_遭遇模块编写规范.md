@@ -90,3 +90,22 @@
 - 把多份内部头合并成一个大肥头（仍会被大 TU 整体 include）；
 - 在模块里重复实现移动执行器/轨迹/物理；
 - 先建模块再找用途；没有实战证据就升级档位。
+
+## 八、迁移进度（2026-12-06）
+
+已完成（纯搬迁，函数体零改动，per-TU `g++ -fsyntax-only` 验证通过）：
+
+| Boss | 目录 | 子模块提交 |
+|---|---|---|
+| Kaelthas | `encounters/kaelthas/{kaelthas.h,kaelthas.cpp}` | `d457890d` |
+| Janalai | `encounters/janalai/{janalai.h,janalai.cpp}`（3 头合一） | `1bf7a47d` |
+| Maulgar | `encounters/maulgar/{maulgar.h,maulgar.cpp,state_store.h}`（4 头合一） | `8d6c2b75` |
+| Delrissa | `encounters/delrissa/{delrissa.h,delrissa.cpp}` | `f68238ec` |
+| Vexallus | `encounters/vexallus/{vexallus.h,vexallus.cpp}` | `c731bb0f` |
+| Malacrass | `encounters/malacrass/{malacrass.h,malacrass.cpp}` | `4b629537` |
+| Zuljin | `encounters/zuljin/{zuljin.h,zuljin.cpp}` | `f73a2026` |
+| Akilzon | `encounters/akilzon/{akilzon.h,akilzon.cpp}` | `142cc260` |
+
+- `CMakeLists.txt` 增加 `playerbot/encounters/*` 的 `GLOB_RECURSE ... CONFIGURE_DEPENDS`；新增目录需重跑一次 cmake configure。
+- 其余 `Nalorakk`/`Nightbane` 已是 `*.h + *.cpp` 成对结构，已符合本规范，目录化留到各自下次改动时顺带做。
+- **待办**：整服 `make`（含链接）尚未执行——WSL 源码树 `/root/Nmangos-tbc` 与当前 Windows 树不同提交且存在并发修改，需在无并发编译、源码冻结的窗口同步后跑一次；`g++ -fsyntax-only` 只覆盖编译错误，不覆盖链接错误。
