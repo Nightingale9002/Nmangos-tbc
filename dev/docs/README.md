@@ -59,3 +59,4 @@
 - [部署注意事项_conf文件的坑.md](<部署注意事项_conf文件的坑.md>) - 部署必读：conf 文件的坑（2026-09-26 事故复盘）（97 行）
 - [PlayerBots_遭遇模块编写规范.md](<PlayerBots_遭遇模块编写规范.md>) - PlayerBots 遭遇模块编写规范（四级递进、一 boss 一目录、有界查找）（56 行）
 - [PlayerBots_夜之魇策略.md](<PlayerBots_夜之魇策略.md>) - 夜之魇坦位、治疗覆盖、躲火与空中集合及验证边界
+- [movement_ownership_refactor.md](<movement_ownership_refactor.md>) - Boss 移动意图、公共座位执行接口与所有权迁移及验证
