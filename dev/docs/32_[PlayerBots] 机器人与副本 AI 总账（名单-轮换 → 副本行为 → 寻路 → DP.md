@@ -4406,3 +4406,39 @@ WSL `Ubuntu-20.04` 从 Windows 规范源码同步后构建 `mangosd` 退出0，�
 - 离线验证：`HealerTargetPriorityTest.py` 91/91（86项行为、5项接线），覆盖25%/50%血量下戒律两条痛苦压制路径、通用A/B槽、自己/队友交战与全队脱战；修复前源码在4个脱战场景失败，修复后全部通过。`EmergencyExecutionTest.py` 通过，新增自然迅捷与神恩术的脱战普通/瞬发入口拒绝检查，含不取消当前施法、不退树形态；修复前源码复现失败。`OutOfCombatHealingTest.py` 63项行为及4项接线通过，普通脱战补血不受影响。
 - 测试夹具首次编译因既有夜之魇恢复接口缺桩失败，补充 inactive stub 后通过；不把首次失败算作通过。治疗目标选择与原生施法执行仍是夹具接口，本轮未做游戏实测。
 - WSL Ubuntu-20.04实际重编 FSM、链接 mangosd 退出0；完整产物 MD5 `911eec55083d40d77a7ea04aec57dc26`。保留既有格式/OpenSSL链接告警；未重启服务、未部署云端。证据 `_agent_tmp/noncombat_emergency_20261206/`。
+
+### 2026-12-07 控制架构梳理：分层、仲裁点与反复出问题的结构性原因
+
+本场（构建`2b552318b2f140eb351110cb0710e535`）暴露的三类卡死（术士63秒零输出、猎人约50..112秒零输出、盗贼4782次`navmesh`重试）不是三个独立bug，而是同几条结构性问题在不同层各出现一次。以下按"每tick控制链 → 层职责 → 结构问题 → 收敛方案"梳理，证据仍用本场日志与符号名。
+
+#### 一、每tick的控制链
+
+1. 核心`Player::UpdateAI` → `PlayerbotAI::UpdateAI`：`BeginBotMovementUpdate()`+`MovementScope(MovementOwner::Ordinary)`，先处理命令、战斗状态与仿真队列。
+2. 决策层：战斗/非战斗引擎（strategy/action/reaction）与`dpsfsm::*`（`PlayerbotAI.cpp`多处调用）。目标选择、施法、治疗职责、坦克技能都在这里。
+3. 位置层：策略动作`KarazhanDungeonActions.cpp`每tick调`encounterposition::TickMechanic()`，后者用`MovementScope(MovementOwner::Mechanic)`包住整段并转发到各遭遇模块（`nightbane::Tick`等）。
+4. 槽位来源：`partypos::SlotFor()`的固定优先级——指名/危险拒因 > 机制槽位（`MechanicSlotProvider`）> 座位（`SeatSlotProvider`/EncounterSpread）> 通用阵型（`Plans`）。
+5. 移动执行：`encounterposition::MoveToPoint()`负责规划帧、`ai::spread::Route`、`botmove::RouteAroundHazards`、`botmove::MoveAlongPath`→`ai::pullback::PathAllowed`，最后交给`MotionMaster`。
+6. 仲裁：`MotionMaster`的`MovementOwnership`按`MovementPriority`决定谁能改移动（Native 1000、Ordinary 10、Combat 30、Formation 50、Seat 60、Mechanic 70、Reaction 75、Escape 100、BossMechanic 120）。
+
+#### 二、六大结构性原因
+
+1. **同一个"能不能"被多层各判一次，判据还不一样。** 移动有`ai::pullback::PathAllowed/MoveAllowed`与`ai::spread::Route`；地点有各遭遇模块自己的`PointAllowed()`（nightbane判`range/layout/coverage/boss-los/heading/add-los`）；目标有模块`AllowsTarget()`与`PossibleAttackTargetsValue`→`AllowsTargetWithoutControl`；施法有`TargetCastAdmission.h → AllowsAttack`（内含`pullback::HoldDps`）。本场术士被判`range`（36.04>36）而选点层认为座位合法、执行层又因`pullback`拒路；猎人贴身时`heading`判据`d>1.0f`拒目标。同一事实在四个地方给出四种结论。
+2. **几何常量散落且互相耦合。** 触发半径36、选点下界18、停位死区1.25、治疗视距38、座位半径5/8/25/36 各自硬编码在`nightbane.cpp`里，没有"座位半径 + 死区 < 准入半径"这类不变量约束。本轮两个bug都源于此：座位压在36边界上（漂移几厘米即`range`），恐惧把人推进近战圈后`CanHoldGround()`没有距离下界（远程技能全`TOO_CLOSE`）。
+3. **持位与所有权有静默出口。** `Tick()`里"距目标点≤1.25码就`HoldBotPosition()`"这条路径没有trace（`safe-hold`那条有），所以术士230..293秒一条`[NIGHTBANE-MOVE]`都没有；`ReserveBotMovement()`失败即`return true`，谁持有移动权只能靠猜。`MovementOwner`有19个值，优先级是数值表，没有"申请被谁拒绝"的审计。
+4. **跨tick状态有三种存法。** 正规的是`combatmovement::StateOf(bot)`；nightbane的`SkeletonsCollected()`、`TakeoffSlot()`、`FrozenGrid()`用函数内`static std::map`按instance/group键存；而`RejectedPoints`是`Tick()`的局部变量，每tick清空——选点层每tick重新挑同一个被执行层拒绝的座位，退化成`planning-deferred`重试（盗贼40次Tick打出4782条`navmesh`）。
+5. **遭遇模块hook的契约按阶段变化。** 通用层通过`nightbane::HealingActive()`、`FullHealthPatient()`、`AllowsTarget()`、`Slot()`等40处引用反向依赖模块；其中`FullHealthPatient()`只在空中/降落返回目标，地面阶段恒为nullptr，于是"主坦专职治疗"在地面根本不存在（本场主坦只拿到47%的治疗量）。hook名字像全局契约，语义却随阶段变。
+6. **诊断口径不统一。** 各子系统自带tag；`MECHCHECK`的`ms=`是增量不是时刻；`pullback`没有`FailureDetails`输出；模块的拒绝原因只有字符串`failure=`，没有层级/点位。跨层排障只能靠时间对齐与推测。
+
+#### 三、收敛方案（不重写，只收口）
+
+- **P0-1 单一准入谓词。** 新增`encounterposition::Admit(bot, point, purpose)`（purpose = Move/Target/Cast），由它统一判定区域、扇区、距离、覆盖与危险；遭遇模块只提供参数（区域形状、扇区、危险源）和"本遭遇特有的例外"。删除模块内`PointAllowed()`的坐标判定与`AllowsTarget()`里的几何判定。
+- **P0-2 几何参数集中。** 每个遭遇一个`Geometry`结构（seatRadius/lowerBound/deadZone/losRadius/admissionSlack），并加静态断言/单测：`seatRadius + deadZone < admissionRadius`；持位下界 = 选点下界。
+- **P1-1 仲裁审计。** `ReserveBotMovement()`失败、被更高优先级抢占、`HoldBotPosition()`都必须打一条统一`[MOVE-OWNER]`（含当前owner栈与原因码）。
+- **P1-2 状态收口。** 跨tick状态一律进`combatmovement::StateOf(bot)`或显式`EncounterState(bot)`；禁止函数内`static`；被拒座位写回同一state，下一tick不再重挑。
+- **P2 目标准入收敛。** 模块只回答"这个单位是否可被本遭遇选为目标"，距离/朝向/射程由通用层一次判定；`heading`这类扇区约束归选点层，不再作为目标拒绝理由。
+
+#### 四、下一场验收指标
+
+- 新增日志覆盖：每个被拒的移动/目标/施法都落到一条含`layer/rule/tick/point`的`[ADMIT]`；所有owner变更与抢占都有`[MOVE-OWNER]`。
+- 度量：单场内`range/layout/coverage/heading`拒绝次数、`planning-deferred`次数、`pullback`次数、每个bot"有合法点却零输出"的累计时长（目标<2秒）。
+- 本轮改动（治疗覆盖、目标准入margin、持位下界）仍未经实战验证，下一场同时测量主坦承伤/治疗覆盖率与术士、猎人的恢复情况。
