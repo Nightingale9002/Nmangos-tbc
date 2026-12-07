@@ -416,3 +416,13 @@ Boss中心近战密格点及仅近身取消角度版本随后完整构建通过�
 - 审计结果：`[NIGHTBANE-HAZARD]` 0 次（主坦被排除、其余非坦克地板安全，没有触发地面逃火）；`[MECHCHECK]` 790 条，`hazards=0/1/2` 分别为 400/420/10；`unsafe` 与 `rawUnsafe` 各 29 条，其中 11 条是 1 码阈值新增、11 条是坦克 soak/`Dodges` 差异；30129 直接伤害主要落在两名坦克。结论：地板判断与逃火本身已经一致，本场首死和多数减员来自**起飞集合的 Boss 近战范围**与**骷髅接管**，不是地板 AoE；1 码阈值没有造成本场死亡，但边界仍需下一场继续用审计验证。
 - 证据：`_agent_tmp/nightbane_hazardaudit_20261207/` 的 `build_result.txt`、`runtime_identity.json`、`result.json`、`summary.json`、`combatlog.csv`、`native.log`（含 `MECHCHECK-HAZARD`/`NIGHTBANE-HAZARD`）、各分析回执与 `cleanup_summons.json`。未部署云端、未 git push。
 - 下一场优先：① `TakeoffSlot()`/`CanHoldGround()` 的“安全点”必须包含 Boss 近战范围（或集合点按角色保持 25 码外），首死就是起飞集合被 Boss 普攻；② 骷髅 9000810/9000813 的接管与治疗保护；③ 主坦被 30129 击杀（主坦地面逃火仍被 `bot==f.main` 排除，需明确主坦被恐惧/位移后的回位或承伤规则）。
+
+### 空气两段落地实测与治疗/输出卡住的三处修复（2026-12-07）
+
+- 空气两段实测（构建`2b552318b2f140eb351110cb0710e535`）：起飞集合后骷髅116.4秒起被AoE、140.4..162.4秒全清、空气期零减员；降落等同于开场落地（Boss在原生落点落地、主坦接住、远程约3秒回到外环，17秒降落窗口零伤害零死亡），空气规则未泄漏到地面。
+- 本场Boss打掉40.3%（287.5秒，对Boss约1873 DPS）。崩盘原因是主坦240.4秒死亡：承伤210639、实收治疗98401+自疗24458（约58%），三名治疗合计约686 hps；治疗空窗与恐惧97..101秒、降落160..176秒重合。
+- 修复一（治疗覆盖）：`nightbane.cpp → PlannedHealingSlots()` 在`MakeSlot()`失败时纳入治疗**实际安全持位**（安全区+有主坦视野）。`GroundGridSlot()`的18码下限从不给治疗排近身安全点，此前该列表为空会让普通DPS候选全部因`coverage`被拒。
+- 修复二（目标准入）：`nightbane.cpp → PointAllowed()`增加`margin`（仅`AllowsTarget()`对Boss的自位判定用1.25码）。座位在36码边界上时，坦克带位移动几厘米就把站立点推到面积外，`range`拒绝使术士176.6秒起永久无目标（0伤害、dealt冻结在95292）；1.25码与`Tick()`的停位死区同口径。
+- 修复三（持位下界）：`nightbane.cpp → CanHoldGround()`对非治疗远程要求距Boss不少于18码，与选点层下界一致；此前被恐惧推进Boss脚下的猎人可在近战圈`safe-hold`，远程技能全部`TOO_CLOSE`，约50..112秒零输出。
+- 未做：座位选择层不检查`ai::pullback::PathAllowed()`的"空闲怪清场柱体"，而执行层检查，导致同一座位每tick重试并退化为`planning-deferred`（需一次带`FailureDetails`的打点确认否决怪）；`AllowsTarget()`的`d>1.0f`扇形判据是吐息侧翼机制，不按"贴身不能输出"改。
+- 离线：7套Nightbane回归全过（AirSpread79/GroundStability79/EscapeAdmission55/PolarGrid/RadialTank/CollectorMana155/FrontEscape34）；本场改动尚未实战验证。
