@@ -465,3 +465,23 @@ Boss中心近战密格点及仅近身取消角度版本随后完整构建通过�
 治疗修复后的验证：SlotCastMovement81/81（删除新提前返回的负对照复现读条打断，原有守卫负对照同样失败）、NightbaneHealing44/44、HealerTargetPriority97/97通过；源码同步changed0/new0，WSL Ubuntu-20.04 `/root/nb-build`完整编译链接RC0，最终MD5`3f5a3c0d1369c04731074e7e0b9d5699`。**这些治疗修复发生在唯一实战之后，尚未进游戏测量；没有第二场、再次重启、云端部署或push。**
 
 同场待查项收敛：54次pullback审计拒绝全部指向召唤骷髅entry17261、5个完整GUID，已确认否决怪，未改安全策略；术士和猎人在两次降落后伤害继续增加，未复现永久停摆，不能据此认定旧三处修复的每条分支均已实测。实战/清理证据在`_agent_tmp/nightbane_tremor_cast_20261207/`；治疗定位、回归、构建及完整报告在`_agent_tmp/nightbane_heal_interrupt_20261207/`。
+
+## 回位修复首测与地面治疗职责冲突的调用栈取证（2026-12-07）
+
+本节更新上一节治疗修复“尚未实战”的状态。站长要求继续，并用调用栈检查奶萨、奶德有蓝却未及时救主坦。唯一实战运行模块`b2e59b62`，本地进程133950、MD5`3f5a3c0d1369c04731074e7e0b9d5699`；实例12，2坦3治疗5DPS。984刷点、97个id=0槽已核对，清场`players=0 kept=1 removed=0 helpers=6 beforeTeleport=1`。原生测量468.937秒、运行器468.810秒，两轮起飞/降落；猎人94.347秒被Boss普攻15340击杀后复活，不能将后来的十人存活采样解读为全程无人死亡。主坦385.128秒首死（tick515472），最后有效Boss状态618555/1327900（46.581%，非精确终场血量），后续复活和再次死亡另计。脱战后观察者在副本外完整summon十人两遍，leave/remove后online0/group0、cleanup_complete=true；本轮无第二场。
+
+上轮回位提前返回已在实战生效：主坦首死前奶萨通用`PARTY-SLOT-MOVE`只有reserve41、launched0，未重现通用回位反复启动。按原有秒级阶段统计，地面副坦生命绽放成功0次，上场73次（边界阶段分类近似）；已阻止满血副坦续花，但这不等于治疗分工已完整统一。
+
+主坦首死前52ms：奶萨5762蓝、奶德5736蓝、牧师913蓝，三者fear0、tankLos1、plannedCover1。两人并非完全停疗；约60秒的原生累计采样窗口，奶萨29681、奶德27189有效治疗（末次累计采样分别在首死前2.437/2.445秒，之后奶德另有5046宠物治疗）。CSV不完整记录周期治疗，不能凭直疗少宣称没有加血。
+
+新发现为上轮患者分类修复遗漏了**自动治疗职责分配**：`DpsFsm.cpp → HealDutyFor()`在地面仍按通用三治疗分配器，把萨满自动选成role2团刷、奶德分给107副坦、牧师分给24主坦；三个地面窗口均有`DPSFSM-HEAL-DUTY`回执，第二次回地面约tick491413..491458再次如此，不能归为缓存未刷新。`HealCollectTargets()`此时唯一`h.tank`已是24，但`HealPrioritizeTanks()`对萨满role2直接返回，对奶德因`duty.tank=107`也不给24设置priorityTank。只有缺蓝的牧师保有主坦优先级；`HealLowestCurrent()`遂持续把低血团员/副坦及随后低血宠物选在主坦前。
+
+本次是真实施法栈与落点互证，不只看意图日志：奶萨在tick510688给107读次级治疗波，512254给0.4%血宠物7读治疗波；路径均为`Update → Tick → TickInner → DispatchHealFsm → HealCastNamed → HealCastId`。奶德在509786给107回春、512090给107愈合，来自`DispatchHealFsm → TickHealHot → HealCastNamed → HealCastId`；513702开自然迅捷、513831对宠物7瞬发治疗之触，路径为`Update → TickSurvival → TickSurvivalInstants → HealEmergencyCooldown → HealCastNamed → HealCastId`，CSV确认17116/26979成功及宠物实际治疗5046。这一救急发生在主坦死亡前1.641秒。奶萨对宠物的治疗波于514290以57.1%预计过疗取消（余443ms），514425才给主坦起读2484ms治疗链，距死亡只剩1.047秒；515605核心`SpellEvent`取消时主坦已死133ms、读条仍余1453ms，不能把此取消归为死亡前移动打断。主坦最后0.473秒承受顺劈3785、骷髅500、普攻4442合计8727，职责修复不能被描述成已保证扛过该次爆发。
+
+本场`PB_CAST_TRACE=57:25423`只跟踪奶萨治疗链取消，不能声称拿到了奶德所有取消栈。首死前3次取消来自`CheckHealCast → HealCancelRedundantCast → Unit::InterruptSpell`；另一次tick498682、对法师119余845ms，来自`TickSurvival → TryEmergencyConsumable → UseAction::UseItemInternal → Spell::Prepare → Unit::SetCurrentCastedSpell → Unit::InterruptSpell`，原生日志确认使用22797梦魇草自保。此事距首死16.790秒，保留事实，未改消耗品策略。取消/准入栈均在构建下一修复前按当时运行二进制及进程映射解码，未使用后来的二进制套解旧地址。
+
+最小修复（模块提交`00780178`）为`DpsFsm.cpp → HealDutyFor()`在既有显式职责、指定患者和分组入口后，复用`nightbane::GroundHealingTank()`，让地面自动三治疗均保持auto并使用24作为一致的duty.tank，不再进入自动团刷/副坦分配。地面副坦仍按普通成员受伤救治；空中满血患者和其他遭遇保留原路径。归属为既有第四档Nightbane阶段接口在公共治疗分工中的接入，没有新增状态或移动执行器。
+
+新增`NightbaneHealingDutyTest.py`抽取真实`HealDutyFor()/HealPrioritizeTanks()/HealLowestCurrent()`串联34项，覆盖地面三治疗、低血宠物/副坦、显式职责/患者、空中与其他遭遇；旧分工负对照按预期失败。NightbaneHealing44、HealerTargetPriority97全部通过；后者脚本原退出判据仍写死91，已修成实际97并重跑RC0。WSL同步后完整编译链接RC0（08:25:44..08:27:31 UTC），最终MD5`f43f74e83f8f8a84f82f6d9bb87e97f3`。**本次职责修复在唯一实战之后，尚未进游戏验收；运行中的本地服仍为本场3f5a版本，没有再次重启、云端部署或push。**
+
+完整报告、职责时序、真实栈、CSV、首死窗口、旧源码负对照、回归/构建与双召回回执保存于`_agent_tmp/nightbane_heal_trial_20261207/`，重点为`REPORT.md`、`healer_stacks_decoded.json`、`chain_cancel_decoded.json`、`healing_aux_window.json`、`tank_death_detail.json`、`verification.json`、`result.json`及`cleanup_summons.json`。CSV秒级墙钟与原生tick存在偏移，本节毫秒级结论使用原生tick和首个主坦UNIT_DIED，未依赖全场最小墙钟偏移做时序归因。
