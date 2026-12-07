@@ -443,3 +443,25 @@ Boss中心近战密格点及仅近身取消角度版本随后完整构建通过�
 本场8143原生成功12次；原生约136.937/138.069/139.159秒三次TREMOR-FEAR时，最近成员帧分别旧283/183/258ms，第一队均fear0，第二队术士/鸟德/防骑/法师fear1。间隔1.132/1.090秒，明确短于3秒脉冲，是跨小队无效重复施法并占用GCD的实证；不能把主坦全部治疗缺口归因于这三次。两条读条预判记录分别remaining458/2499ms、breakDelay2542/501ms，说明预判入口在工作但仍有晚触发。第一队96.591秒fear1、96.857秒首个fear0帧，存在快速解除样本，但缺逐次解控事件，不伪造每次精确解除时刻或来源。
 
 本轮只检查萨满，未改变其生产逻辑；后续最小修复范围是按实际可覆盖的同小队成员触发落地救援，并复用已有图腾/脉冲计时避免保持期重插。晚预判要结合实际治疗/GCD取证，不强行打断治疗。观察者先在副本外完整summon十人两遍，正常leave/remove，最终online0/group0；无第二场、云端操作或push。完整报告及原始证据留在`_agent_tmp/nightbane_followup_20261207/`，尤其`REPORT.md`、`findings.json`、`tremor_pullback_analysis.json`、`combatlog.csv`、`cleanup_summons.json`。
+
+## 战栗同小队救援首测与奶萨读条被通用回位打断（2026-12-07）
+
+本节替代上一节战栗“尚未修复”的状态。站长最终口径为保留落地恐惧救援、收紧至本人及同小队；萨满自身失控或沉默时提前返回。`DpsFsm.cpp → ShUpdateTotemThreat()`的触发和学习两处扫描均要求`SameSubGroup()`，`ShTickFearProtection()`在扫描和解析法术前检查`UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL`及`UNIT_FLAG_SILENCED`，定身仍可施法。保留怪物读条、图腾寿命/下一跳的既有`feartotem::Plan()`；新增`BOT_KARA_AUDIT`下每bot一秒节流的`TREMOR-PLAN`，区分计划与实际施法。没有新增保持期重插规则，不能声称此类重插已全部消除。
+
+重插能否立即救援以实际服务端数据为准：本地有效`spell_template`的8145为`AttributesEx5=512`（额外首次周期）、`EffectAmplitude1=3000`、触发8146，因此`Aura::Aura()/Update()`首次更新立即脉冲、之后三秒一次；原始客户端DBC缺该属性，不能用其否定服务端首次脉冲。8143受沉默限制，8146只覆盖约30码内同小队；本人被恐惧不能再次施法自救。生产抽取29项通过，旧版同用例11项失败；恢复萨图腾24项和FearTotemTiming断言通过。
+
+唯一实战使用战栗修复产物MD5`e1a889b6976fa92523efcae934577b18`，实例12、2坦3治疗5DPS；984刷点、97个id=0槽已核对，清场`players=0 kept=1 removed=0 helpers=6 beforeTeleport=1`。运行器战斗532.535秒、原生有效状态538.844秒（起点不同）；完成两轮空中，全员活过两次降落；主坦490.577秒首死后连续减员受控停止，最后有效Boss血量496296/1327900（37.3745%，非精确终场血量）。脱战后观察者在副本外完整summon自有10人两遍，leave/remove，最终online0/group0、cleanup_complete=true；未追加第二场。
+
+战栗审计25条（keep16/replace9），读条预判实际成功4次，剩余读条1741/302/951/711ms，对应预测解恐延迟1259/2698/2049/2289ms；落地救援成功6次，间隔43.862/39.225/93.212/134.039/142.965秒，未再看到上一场跨小队约一秒连续重插。例：remaining2371、nextPulse2509时保留现有图腾，预测恐惧后138ms解；remaining2400、nextPulse2122时现有下一跳发生在恐惧前、再下一跳需2722ms，新插预测600ms，因此replace。本场萨满fear采样0帧，失控提前返回只有离线验证；缺逐次解控事件，不伪造每次解除时刻或来源。
+
+主坦首死tick625562，伤害前3220血、Boss普攻4207；19ms前牧师492蓝、奶萨8268蓝、奶德4600蓝，三者fear0、tankLos1、plannedCover1，坦位误差0。末60秒原生有效治疗增量分别1958/36056/46724；牧师已有严重缺蓝且17次驱散准入，但未逐条识别驱散光环，不称其为无效驱散。CSV不覆盖所有周期治疗，不能凭直疗条目宣称没人治疗。
+
+奶萨关键失败为**实际起读后被通用回位打断**：主坦死前约6秒，7次`SPELL_CAST_START`治疗链（标称2484ms）、0次成功；末7秒5次通用`PARTY-SLOT-MOVE launched/casting1`朝远处计划槽位发移动，专属策略同期却不断`safe-hold`，站位误差33.739→27.220码。具体620489治疗链准入、620874通用回位启动、620995再次请求；后续重复。`TickMechanic()`返回`ownsPosition/allowsSupport`后，`TickPosition()`把支援许可误当作再次执行公共槽位的许可；`MoveToPartySlotAction::Execute()`移动成功后走`InterruptSlotCast()`，治疗链反复重读。没有PB_CAST_TRACE单次cancel堆栈，结论由真实起读、移动、读条消失/重读及生产执行路径共同定位；`HEAL-PREEMPT allowed=1`不是实际打断证据。
+
+按站长“通用回位对Boss策略提前return”的建议，`EncounterPositioning.h → Result`新增`movementHandled`，仅明确完成本次移动/持位判断的专属执行器设置；Nightbane分支设置后，`DpsFsm.cpp → TickPosition()`在通用回位入口立即返回并写本帧站位回执，防止后续Slot阶段重发移动。保留`allowsSupport`继续治疗；仅提供槽位、依赖公共执行器的Boss继续原流程。复用既有MotionMaster、危险判断和专属走位，不改治疗链法术选择或另造移动执行器。归属为既有通用机制分发与Nightbane专属目录（第四档）。
+
+站长另明确地面副坦与普通成员同治疗优先级。`nightbane.cpp → GroundHealingTank()`只在原生Ground且Boss接战时返回主坦；`HealCollectTargets()`此时仅主坦保留`h.tank`，副坦不再因专精、显式分配或开场记忆享受坦克优先续花，按普通成员的受伤急救处理。空中、起飞、降落及其他遭遇保持原口径。此项直接对应同场奶德多次对满血副坦续生命绽放的证据。
+
+治疗修复后的验证：SlotCastMovement81/81（删除新提前返回的负对照复现读条打断，原有守卫负对照同样失败）、NightbaneHealing44/44、HealerTargetPriority97/97通过；源码同步changed0/new0，WSL Ubuntu-20.04 `/root/nb-build`完整编译链接RC0，最终MD5`3f5a3c0d1369c04731074e7e0b9d5699`。**这些治疗修复发生在唯一实战之后，尚未进游戏测量；没有第二场、再次重启、云端部署或push。**
+
+同场待查项收敛：54次pullback审计拒绝全部指向召唤骷髅entry17261、5个完整GUID，已确认否决怪，未改安全策略；术士和猎人在两次降落后伤害继续增加，未复现永久停摆，不能据此认定旧三处修复的每条分支均已实测。实战/清理证据在`_agent_tmp/nightbane_tremor_cast_20261207/`；治疗定位、回归、构建及完整报告在`_agent_tmp/nightbane_heal_interrupt_20261207/`。
