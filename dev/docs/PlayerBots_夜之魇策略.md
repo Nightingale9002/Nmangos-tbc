@@ -402,3 +402,17 @@ Boss中心近战密格点及仅近身取消角度版本随后完整构建通过�
 现有代码有两处直接相关的限制：`nightbane.cpp → GroundGridSlot()`对所有非近战候选硬性要求距Boss至少18码，治疗实际安全点也被普通回位候选排除；`PointAllowed()/Covered()`在地面DPS选点时仅使用`PlannedHealingSlots()`，该列表只纳入`MakeSlot()`成功的治疗点，未采用实际安全持位的治疗。三治疗没有合法规划槽位时，DPS治疗覆盖列表为空，使通过危险和Boss视野的13个候选全部因coverage拒绝。治疗有安全点、法师仍被判没有可用点的矛盾由此成立；61个hazard的逐点判定仍缺危险源快照，不能把这一规划缺陷当成焦土半径误判已获证实。
 
 本次只核查同一场已有日志与源码，未修改生产代码、未增加实战。对照、核查及限制保存在本轮目录的`healer_safe_point_comparison.json`、`healer_cover_findings.json`和临时进度。
+
+## 危险/安全判断统一与地板 1 码阈值（2026-12-07）
+
+站长本轮决定：地板 AoE 的出口阈值只加一次 1 码；危险判断统一到底有没有危险，然后直接执行躲避；加审计日志再打下一场。模块提交 `762e6f42`。
+
+- `HazardsValue.cpp → Reach()` 对 `HazardKind::GroundAoe` 只返回 `radius + 1.0f`；中心半径仍由 `Hazard::GetCenterRadius()` 加一次 bot 身位（不重复）。其他危险类型保留原有余量。
+- 新增 `HazardsValue.h → hazard::CurrentHazards()`：从同一份 `hazards` 快照返回 `hazard::Hazard` 列表。`nightbane.cpp → EvadeHazards()` 先用 `partypos::SafeFromHazards()` 判断，再用这份列表调用 `EscapeFromHazards()`，不再另建 `RouteHazards` 列表；`Tick()` 在公共逃火返回 blocked 时不再原地返回，继续走普通/紧急座位路线；`GroundGridSlot()` 把 `escaping` 传给 `PointAllowed()`。
+- 审计：`SimMechanicProbe.h` 的 `unsafe` 改为 `SafeFromStoredHazards()`（与策略同一判断），保留 `rawUnsafe`；新增 `[MECHCHECK-HAZARD]` 逐条 kind/spell/中心/中心半径/`Reach`/`HazardBlocks`/`Dodges`/warning；`nightbane.cpp → EvadeHazards()` 在 `BOT_KARA_AUDIT` 下输出 `[NIGHTBANE-HAZARD]` 的 stored/route/escape/moving。
+- 离线：`NightbaneFrontEscapeTest.py` 补齐新入口的替身（`CurrentHazards`/`SafeFromHazards`/审计符号），7 组 Nightbane 生产抽取回归全部通过；WSL 完整构建 MD5 `f611076372ad70050a02241dc776a3f1`。
+- 唯一一场实战：实例 12，清场 `players=0 kept=1 removed=0 helpers=6 beforeTeleport=1`；2 坦 3 治疗 5 DPS；首次准备通过；有效 Boss 状态 238.174 秒，最后 984336/1327900（74.127%）；阶段 1/2/4（地面/起飞/降落），完成一次起飞和降落；受控停止（主坦死亡 + 至少五次减员），共 9 人死亡，74.127% 不是终场血量；脱战后观察者在副本外完整 summon 两遍，最终自有 10 人 online0/group0。
+- 首死为奶德 141.848 秒：起飞集合阶段距 Boss 约 11.5 码，被 Boss 普通攻击 18980 一击击杀。这不是地板危险；`SafeFromHazards()` 只判地板 AoE，`TakeoffSlot()` 的集合点没有避开 Boss 近战范围。随后骷髅 9000810/9000813 先后击杀奶德（172.246）、奶萨（226.969）、戒律牧（243.318）、平衡德（245.354）；主坦 24 于 228.364 秒死于 30129（最后位置距 Boss 约 18.9 码，已不在坦位），防骑 107 于 238.259 秒死于 30131。
+- 审计结果：`[NIGHTBANE-HAZARD]` 0 次（主坦被排除、其余非坦克地板安全，没有触发地面逃火）；`[MECHCHECK]` 790 条，`hazards=0/1/2` 分别为 400/420/10；`unsafe` 与 `rawUnsafe` 各 29 条，其中 11 条是 1 码阈值新增、11 条是坦克 soak/`Dodges` 差异；30129 直接伤害主要落在两名坦克。结论：地板判断与逃火本身已经一致，本场首死和多数减员来自**起飞集合的 Boss 近战范围**与**骷髅接管**，不是地板 AoE；1 码阈值没有造成本场死亡，但边界仍需下一场继续用审计验证。
+- 证据：`_agent_tmp/nightbane_hazardaudit_20261207/` 的 `build_result.txt`、`runtime_identity.json`、`result.json`、`summary.json`、`combatlog.csv`、`native.log`（含 `MECHCHECK-HAZARD`/`NIGHTBANE-HAZARD`）、各分析回执与 `cleanup_summons.json`。未部署云端、未 git push。
+- 下一场优先：① `TakeoffSlot()`/`CanHoldGround()` 的“安全点”必须包含 Boss 近战范围（或集合点按角色保持 25 码外），首死就是起飞集合被 Boss 普攻；② 骷髅 9000810/9000813 的接管与治疗保护；③ 主坦被 30129 击杀（主坦地面逃火仍被 `bot==f.main` 排除，需明确主坦被恐惧/位移后的回位或承伤规则）。
