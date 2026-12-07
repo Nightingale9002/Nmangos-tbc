@@ -485,3 +485,18 @@ Boss中心近战密格点及仅近身取消角度版本随后完整构建通过�
 新增`NightbaneHealingDutyTest.py`抽取真实`HealDutyFor()/HealPrioritizeTanks()/HealLowestCurrent()`串联34项，覆盖地面三治疗、低血宠物/副坦、显式职责/患者、空中与其他遭遇；旧分工负对照按预期失败。NightbaneHealing44、HealerTargetPriority97全部通过；后者脚本原退出判据仍写死91，已修成实际97并重跑RC0。WSL同步后完整编译链接RC0（08:25:44..08:27:31 UTC），最终MD5`f43f74e83f8f8a84f82f6d9bb87e97f3`。**本次职责修复在唯一实战之后，尚未进游戏验收；运行中的本地服仍为本场3f5a版本，没有再次重启、云端部署或push。**
 
 完整报告、职责时序、真实栈、CSV、首死窗口、旧源码负对照、回归/构建与双召回回执保存于`_agent_tmp/nightbane_heal_trial_20261207/`，重点为`REPORT.md`、`healer_stacks_decoded.json`、`chain_cancel_decoded.json`、`healing_aux_window.json`、`tank_death_detail.json`、`verification.json`、`result.json`及`cleanup_summons.json`。CSV秒级墙钟与原生tick存在偏移，本节毫秒级结论使用原生tick和首个主坦UNIT_DIED，未依赖全场最小墙钟偏移做时序归因。
+
+### 主坦回位被自主反应停步、实际龙头偏离规划轴（2026-12-07）
+
+站长收紧范围为“唯一要做的是保证龙头朝向正确”。本节复用本轮唯一一次已完成实战，运行构建MD5为`53002ddba1eb22c069974dec83dbb466`，不追加第二场。
+
+- 奶德356.585秒满血9003被30131顺劈9232一击击杀。死前241毫秒同一快照中，主坦距规划坦位4.656码，Boss实际朝向偏离规划轴44.98°；奶德距Boss中心8.054码，相对规划轴72.87°，相对实际龙头27.90°。`nightbane.cpp → PointAllowed()/CanHoldGround()`按规划轴允许`safe-hold`，实际龙头已转入奶德所在方向。
+- 主坦未归位有真实调用栈：tick506135，`TickBossStrategy → TickPosition → TickMechanic → nightbane::Tick → MoveToPoint → MoveAlongPath → ExecutePath → MoveSplineInit::Launch`；25毫秒后tick506160，`Update → TickRegisteredActions → ReactionEngine::ExecuteAutonomous → PlayerbotAI::StopMoving → Unit::InterruptMoving → MoveSplineInit::Stop`。解码前核对`/proc/134714/exe`仍为本场5300构建，再使用保存的映射计算偏移；具体自主动作名未记录，不推断为某个技能。
+- 缺口为`EncounterPositioning.h → TickMechanic()`只承认夜之魇拥有位置，没有把主坦未完成的回位作为`consumesTick`交给现有提前返回路径；自主反应在动作执行前统一停步。移动权限中`Mechanic`为70、`Reaction`为75，普通主坦机制移动不能阻止这一抢占。
+- 修复归属为第四档既有Nightbane专属目录：`nightbane.cpp → Tick()`增加可选`holdActions`输出，仅地面战斗主坦未到既有径向坦位时占住动作调度，包含寻路延后、路径失败和原生控制受限的帧；抵达既有1.25码容差后释放。公共入口只把结果传给`consumesTick`，复用现有`TickBossStrategy()/Update()`提前返回；寻路、准入与执行仍用公共方法，没有直接设置Boss朝向。
+- 离线：`NightbaneTankFacingTest.py`执行真实Nightbane Tick和公共分流分支，25项通过，三个负对照按预期失败；完整FSM调度97项通过；径向坦位、逃火34项、路径重试、固定站位79项均通过。世界、寻路及技能执行有替身，不能当成游戏实测。
+- 本地WSL仅编译本次暂存的朝向修复，最终构建回执为`head_build_final/build_result.txt`，编译链接RC0，产物MD5`ee6d226ee3b93ad71bf3b53a86cb011c`，模块提交`9d70a425`；此前治疗改动未进入本次构建快照。修复尚未游戏验收，不能宣称“龙头永远正确”已获实测保证。原实战已保存完整双召回及online0/group0回执。
+
+站长进一步确认命令当前没有太大问题：`summon/follow`常用于解卡，`pull`用于战斗。本次撤回命令移动优先级试改，保留既有命令实现。`PlayerbotAI.cpp → dpsfsm::Update()`把既有Boss分流移到公共生存/避险之前；`DpsFsm.cpp → TickBossStrategy()`先接收专属机制的`consumesTick`，再考虑普通救急支持。主坦回位因此不会再让位给公共动作；命令/事件门禁及原生控制检查沿用现有逻辑。97项完整调度测试新增公共避险、公共救急与自主动作同时触发时的互斥检查，以及手动回撤先于Boss回位的检查。
+
+证据归档于`_agent_tmp/healer_triage_handoff_20261207/`：`HEAD_FACING_REPORT.md`、`head_facing_facts.json`、`tank_movement_decoded.json`、`runtime_executable_maps.txt`、`head_facing_tests_staged/REGRESSION.json`、`head_dispatch_tests_staged/`与`head_build_final/`。本次没有修改非坦克扇区判定、地板规则或坦位几何；龙头修复针对真实回位被中止这一已证实原因。
