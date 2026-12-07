@@ -426,3 +426,20 @@ Boss中心近战密格点及仅近身取消角度版本随后完整构建通过�
 - 修复三（持位下界）：`nightbane.cpp → CanHoldGround()`对非治疗远程要求距Boss不少于18码，与选点层下界一致；此前被恐惧推进Boss脚下的猎人可在近战圈`safe-hold`，远程技能全部`TOO_CLOSE`，约50..112秒零输出。
 - 未做：座位选择层不检查`ai::pullback::PathAllowed()`的"空闲怪清场柱体"，而执行层检查，导致同一座位每tick重试并退化为`planning-deferred`（需一次带`FailureDetails`的打点确认否决怪）；`AllowsTarget()`的`d>1.0f`扇形判据是吐息侧翼机制，不按"贴身不能输出"改。
 - 离线：7套Nightbane回归全过（AirSpread79/GroundStability79/EscapeAdmission55/PolarGrid/RadialTank/CollectorMana155/FrontEscape34）；本场改动尚未实战验证。
+
+
+## 三处修复首测、战栗跨小队重插与近战寻路阻塞（2026-12-07）
+
+本轮核对父仓库`146717a0a`和模块`2035786f`，三处修复已落地；该模块提交还包括之前空气两段逻辑：骨雨结束且本轮存活骷髅全部在防骑10码内后放行，放行后不以victim/后续OT重锁。当前治疗覆盖补偿只影响DPS规划，不是主坦专职治疗或至少两治疗保证；本轮没有新增治疗指派。
+
+仅新增`PullbackSafety.cpp → PathAllowed()`审计，复用已有`FailureDetails`，在`BOT_KARA_AUDIT`、map532下按bot两秒节流记录阻挡怪GUID/entry、探测点、距离/半径；不改变原先Clear/RouteSafe判定。七套Nightbane生产抽取回归通过，另有FearTotemTiming原有断言及恢复萨图腾24检查通过。WSL同步changed0/new0、完整编译链接RC0，产物MD5`e1c02b36da76c5a7488dc896b80359f2`；零在线正常更新本地现行8086运行服，同MD5。
+
+唯一一场实际战斗在实例12；核对984刷点、97个id=0槽及实际条目，清场`players=0 kept=1 removed=0 helpers=6 beforeTeleport=1`。有效Boss状态206.155秒，运行器确认战斗后202.789秒（起点不同）；最后1077573/1327900（81.149%，非精确终场血量）。未进空中；主坦187.966秒死于30131顺劈3805，前一帧坦位误差0，随后连续减员触发受控停止。原生CSV有盾墙871、破釜12975成功，不沿用上一场无成功的结论。CSV不记完整周期治疗，不能仅凭直接治疗少断言完全断奶。
+
+术士本场Boss伤害56617、猎人43318；主坦存活期间三治疗及该两DPS的plannedCover未见0。未重现上一场降落后边界停摆或三治疗MakeSlot同时失败，三处修复不能据此全部验收。盗贼整场自身伤害0、战斗期候选navmesh拒绝37832条；本轮新增pullback拒绝审计0条，移动pullback拒绝亦0，不能把这批navmesh失败归为待查的空闲怪柱体或据此豁免怪物。
+
+战栗检查结论为**存在缺陷，尚未修复**：`DpsFsm.cpp → ShUpdateTotemThreat()`的落地恐惧检查扫描全团队、无同小队/30码约束；当前DBC8145每3000ms触发8146，8146的party目标经`Spell.cpp → SetTargetMap()/FillRaidOrPartyTargets()`只作用同小队。`ShTickFearProtection()`落地分支写入shTremorHoldUntil但不检查保持窗口或已有覆盖，因而对无法帮助的第二队恐惧连续重插。
+
+本场8143原生成功12次；原生约136.937/138.069/139.159秒三次TREMOR-FEAR时，最近成员帧分别旧283/183/258ms，第一队均fear0，第二队术士/鸟德/防骑/法师fear1。间隔1.132/1.090秒，明确短于3秒脉冲，是跨小队无效重复施法并占用GCD的实证；不能把主坦全部治疗缺口归因于这三次。两条读条预判记录分别remaining458/2499ms、breakDelay2542/501ms，说明预判入口在工作但仍有晚触发。第一队96.591秒fear1、96.857秒首个fear0帧，存在快速解除样本，但缺逐次解控事件，不伪造每次精确解除时刻或来源。
+
+本轮只检查萨满，未改变其生产逻辑；后续最小修复范围是按实际可覆盖的同小队成员触发落地救援，并复用已有图腾/脉冲计时避免保持期重插。晚预判要结合实际治疗/GCD取证，不强行打断治疗。观察者先在副本外完整summon十人两遍，正常leave/remove，最终online0/group0；无第二场、云端操作或push。完整报告及原始证据留在`_agent_tmp/nightbane_followup_20261207/`，尤其`REPORT.md`、`findings.json`、`tremor_pullback_analysis.json`、`combatlog.csv`、`cleanup_summons.json`。
