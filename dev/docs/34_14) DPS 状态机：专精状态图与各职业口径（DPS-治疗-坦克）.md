@@ -349,6 +349,22 @@ Approach: dist > 30
 | 移动 | `fire blast`（瞬发，不破坏维护节奏） |
 | 法术连击 | 炎爆变瞬发时**不要打断当前火球读条**，读完再打瞬发炎爆 |
 
+**2026-12-06 层数读数修复（`DpsFsm.cpp → SeedFireIds()` / `IdsHealthTick()`）**：火焰易伤 22959 **不在 bot 法术书里**（由“强化灼烧”天赋 aura 触发），而 `IdsHealthTick()` 的判据是“缓存 id 仍满足 `HasSpell()`”⇒ 对 22959 必然为假，每轮体检都会把这条缓存删掉；`SpellId()` 随后重新解析只能得到 **0** 并缓存 0，而 `SeedFireIds()` 旧写法只在“没有这个 key”时播种 ⇒ 灼烧层数读数被钉在 0，FSM 认为永远没叠满、每个 GCD 都去补灼烧（火球填充消失）。一手证据：2026-11-18 Kara 日志 `[DPSFSM-IDS] Dony reparse fire vulnerability` 的下一行就是 `[DPSFSM-FIRE] Dony state=Burn scorch=0`（同一只 bot 此前已 `scorch=5`）。修法：`SeedFireIds()` 每次调用都**强制**覆盖 22959 并把名字登记进 `BotMem::seededIds`，`IdsHealthTick()` 跳过这些人工播种的 id（它们本来就不该被法术书体检）。编译已过；游戏内复测待跑。
+
+**2026-12-06 随机天赋不再保留：登录/重排策略时按 premade 重刷（站长口径）**：站长明确“我们不保留随机天赋的 bot”。线上核对：264 个 70 级法师里只有 **32 个有 premade `specLink`**，其余是随机点出来的混合天赋（Aaraik：**36 奥 / 0 火 / 25 冰 = 61 点**，和配置里任何一套法师 premade 都对不上），所以火法循环拿不到强化灼烧、整场只放火球。修法：`PlayerbotAI::ResetStrategies()` 在重排策略前先调 `BotSpecialization.cpp → RepairPremadeTalents()`：
+- 目标系：有显式专精档（玩家 `.添加` / 固定装备）⇒ 用该专精的 premade；没有 ⇒ 按当前点数最多的天赋页取同系 premade（不改变原本想玩的系）；
+- 复用现成的 `TalentSpec` / `SameTalents()` / `SetExactTalents()`，天赋已经等于 premade 时 `SameTalents` 直接返回（零改动）；
+- 重刷后 `UpdateTalentSpec()` + `InvalidateSpecialization()` + `SaveToDB()`，日志 `[BOTSPEC] <name>(guid=N) 天赋重刷为 premade：<premade> <a/b/c>`；失败 60 秒节流一条。
+因为重刷发生在 `AiFactory` 加专精策略之前，后续策略和 DPS FSM 的 spec 判定都基于正确天赋。编译已过；游戏内复测待跑（本地实例被其它测试占用）。
+
+**2026-12-06 专精误判导致“只打火球、不补灼烧”（线上 Aaraik 案例）**：线上日志里当时唯一的“火法”是 Aaraik（guid 11779）：整场 `state=Burn scorch=0`，首条就是 `[DPSFSM-FIRE] Aaraik 灼烧轴关闭：Improved Scorch=0 … ⇒ 改纯火球填充`，之后每 10 秒一条 `scorch=0`、`sinceFb` 一路涨到 55+。核对结果：
+- 线上角色库：Aaraik 是 70 级法师，`character_spell` 里**没有** 11095/12872/12873（强化灼烧），也没有 11129（燃烧）/11113/11119/11124；有 12042（奥术强化）/12472（冰冷血脉）/11958（急速冷却）；
+- 按该份记录已识别的天赋法术计算，读到**火 0 点 / 奥 21 点 / 冰 25 点**；这不是对完整分配的独立核验，不据此替代上段 61 点记录，两份读数差异未定。`ai_playerbot_bot_profile.spec_tab=0`（奥）。
+
+⇒ 它**不是火法**。真正的缺陷在 `DpsFsm.cpp → DetectSpec()`：①"只开了一个专精策略就信它"这条路直接放行（当时策略是 fire），而策略集合是 AI 建引擎时按天赋页生成的快照，之后不跟随天赋变化；②天赋标志技能扫描（`DetectSpecByTalents`）也会因缓存/加载时序解析不到；③最后的兜底是**按职业写死的默认专精**（法师默认 Fire）——三条叠在一起，就把一个 0 火天赋的奥/冰法套进了火法循环：火球能放（法师通用），灼烧叠层永远不会发生（没天赋），于是表现为“总是打火球、不补灼烧”。
+
+修法：新增 `SpecFromTalentTabs()`（按 `AiFactory::GetPlayerSpecTabs()` 的实际天赋页判专精，60 秒缓存），作为策略/标志技能都判不出时的兜底；并在**法师**上做“策略专精 ≠ 天赋页时以天赋页为准”的覆盖（法师三系都是 DPS，覆盖安全；日志 `[DPSFSM-SPEC]` 留证）。其它职业的“强制单专精策略”（假人/副本点名）仍按策略走。编译已过，游戏内复测待跑。
+
 **爆发（按战斗时长分三种，这是火法的核心决策）**：
 
 | 战斗时长 | 打法 |
@@ -773,8 +789,8 @@ Approach: dist > 30
 ### 11.1 状态
 ```
 Idle → Prep(自身 buff/油)
-  → Dispel   (分配的驱散职责，优先级最高)
-  → Emergency(有人 < emergency_hp，开大 CD，不省蓝)
+  → Emergency(坦克 < 50% 先于其他队员 < 50%；自然迅捷仅限坦克)
+  → Dispel   (普通驱散让位于当前救急)
   → Tank     (主坦维护：预读 / HoT / 续盾)
   → Raid     (团队补血，选血最少的)
   → Recover  (蓝 < recover_mana，只放最省的)
@@ -785,15 +801,19 @@ Idle → Prep(自身 buff/油)
 |---|---|
 | **预读（pre-cast）** | 用目标**最近 N 秒的受伤速率**外推：`预计落地时血量 = hp - rate × castTime`；若落地时会低于阈值 ⇒ **现在起手**，让它正好在伤害到达时落地。速率用滑动窗口（`heal_rate_window_ms` 默认 3000）估算，读不到就退化为"掉血才加" |
 | **治疗术降级（rank）** | 按缺口选等级：从**最小的能覆盖缺口的等级**开始往上试（超大缺口才用顶级）；用 `SpellIdAtRank` + 每等级的实际治疗量（`spell_template` 的 EffectBasePoints × 系数）。参数 `rank_safety`（默认 1.0，留多少余量） |
-| **职责分配** | 2026-11-29 修正旧描述：消费现有 `heal_role`（0自动、1坦克、2团队、3驱散）和场景显式分配；至少三名可用机器人治疗且没有场景名单覆盖时，`DpsFsm.cpp → HealDutyFor()` 自动留一名主看团队，其余优先分别照看存活坦克；显式职责优先。旧 `ai_playerbot_heal_assignment` 表及“自动按专精已经生效”的描述不再作为实现依据。 |
+| **职责分配** | 2026-12-07 替代原三治疗分工口径：消费现有 `heal_role`（0自动、1坦克、2团队、3驱散）和场景显式分配；同战斗组至少两名可用机器人治疗时，自动留一名看团，其余固定主刷分配的存活坦克；低蓝主刷按现有 `recover_mana` 阈值交接。显式患者名单与驱散职责不参与自动交接。旧 `ai_playerbot_heal_assignment` 表不作为实现依据。 |
 
 2026-11-29 加亚莱续测后的治疗分工（通用默认设置，十人三治疗夹具42项通过）：`DpsFsm.cpp → HealDutyFor()/HealCollectTargets()/HealPrioritizeTanks()` 把实际职责用于目标排序、开场照看对象、HoT 和直疗分支。当前十人队由奶萨844主看大团、奶骑1078优先看熊坦185、戒律牧1036优先看防骑2138；保留急救互补、射程/LOS、原血线和蓝量规则，不按地图限制。`ReactionEngine.cpp → CancelReaction()` 只清理名为 `use bandage` 的动作，`PlayerbotAI.cpp → dpsfsm::Update()` 在满血绷带取消后同时释放八秒动作等待，保留无关反应/事件。相关源码夹具检查通过，attempt8短窗已记录三项治疗分工及多目标治疗；该场服务器空目标崩溃中断，满血绷带与全场存活仍未验收；上一场7383ef0b清完40只幼龙前已有4人阵亡，不能称全员通过。完整证据保留 `_agent_tmp/janalai_continue_20261129/RESULT.md`。
 
+**2026-12-07 通用治疗优先级与低蓝交接（替代上段的急救互补及原血线口径）**：`DpsFsm.cpp → HealAssignedDutyFor()/HealDutyFor()` 按当前战斗组分配职责；主刷仅治疗自己负责的坦克。看团治疗的顺序统一为：**坦克救急（血量严格低于50%）→其他队员救急（严格低于50%）→坦克常规治疗→其他常规治疗**；同档按当前血量选择，宠物不占玩家救急档。`HealCollectTargets()/HealPrioritizeTanks()/HealLowestCurrent()/DiscMostLethal()/HealRescueOther()/HealInstantMayPreempt()` 使用同一顺序，HoT 与直疗只消费当前最高档患者；驱散和正在读条的覆盖判断保留原始患者集合。夜之魇地面副坦继续按普通队员处理，由既有阶段分类决定，不再另加地面专属救急优先级。
+
+主刷蓝量**低于其自身 `recover_mana`**（默认20%）时，交给同一战斗组内蓝量达到自身恢复阈值的治疗：优先蓝量最高、同蓝量按GUID稳定选择；负责另一坦克的主刷不能被挪用，原主刷转看团。没有合格接替者时不虚构交接；原主刷恢复到阈值后回归原分工。`HealEmergencyCooldown()` 限制奶萨/奶德自然迅捷只为坦克启用和兑现；`HealPrioritizeTanks()` 在增益存续时仍只选坦克，阻止下一tick改刷队员或宠物消耗迅捷。自然迅捷原有20%启用血线、真实冷却、蓝耗、形态和施法准入继续生效；50%救急不表示立即交所有大技能。
+
 ### 11.3 判据与参数
-- `emergency_hp`（默认 35%）、`tank_hp`（默认 85%）、`raid_hp`（默认 80%）
+- 玩家救急固定50%；`emergency_hp`（默认35%）保留为宠物等其他患者的回退血线；常规治疗为 `heal_tank_target`（默认85%）、`heal_target`（默认80%）
 - `recover_mana`（默认 20%）
 - `rank_safety`、`heal_rate_window_ms`、`precast_lead_ms`（起手提前量）
-- 驱散：只要**我负责的 debuff 类型**存在就排最前（占一个 GCD，但不能拖过 `dispel_delay_ms` 默认 500ms）
+- 驱散：普通防御驱散在当前救急后处理；`dispel_delay_ms`（默认 500ms）保留为调度目标，不作为超过救急的硬时限保证。
 
 ### 11.4 验收指标（与 dps 那套对应）
 | 指标 | 目标 |
@@ -869,7 +889,7 @@ HealCore（共用，只写一次）
 | 手段 | 规则 |
 |---|---|
 | **迅捷治愈**（小迅捷） | **消耗目标身上的回春/愈合 HoT** 换取瞬抬 ⇒ 不是随时可用的瞬发，而是"对已有 HoT 的兑现"；**留给血线正在快速下降的目标**；HoT 将自然结束时用它"兑现"最划算 |
-| **自然迅捷 + 治疗之触**（大迅捷） | 真正的最后一口气：必须**切出树形态**才能放治疗之触，放完切回（切换有成本）⇒ 只在"下一个伤害事件就会死"时交 |
+| **自然迅捷 + 治疗之触**（大迅捷） | 2026-12-07起仅为坦克使用；必须**切出树形态**才能放治疗之触，放完切回；沿用 `hot_ns_hp` 默认20%的启用线及真实准入 |
 | **宁静** | 唯一引导式团队爆发，CD 长；**在可预见的持续团队伤害窗口内提前引导**，不要等全团残血 |
 
 #### 续航
