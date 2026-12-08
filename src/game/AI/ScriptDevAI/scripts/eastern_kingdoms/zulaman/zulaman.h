@@ -220,6 +220,7 @@ class instance_zulaman : public ScriptedInstance
         void OnCreatureCreate(Creature* creature) override;
         void OnObjectCreate(GameObject* pGo) override;
         void OnCreatureDeath(Creature* creature) override;
+        void OnCreatureDespawn(Creature* creature) override;
         void OnCreatureEvade(Creature* creature) override;
 		void OnCreatureRespawn(Creature* creature) override;
 
@@ -235,6 +236,7 @@ class instance_zulaman : public ScriptedInstance
 
         bool IsAkilzonGauntletSpawning() const { return m_auiEncounter[TYPE_AKILZON_GAUNTLET] == IN_PROGRESS; }
         bool IsAkilzonGauntletInProgress() const { return m_auiEncounter[TYPE_AKILZON_GAUNTLET] != NOT_STARTED; }
+        void RegisterAkilzonGauntletSummon(ObjectGuid guid) { m_akilzonGauntletSummons.insert(guid); }
 
         bool CheckConditionCriteriaMeet(Player const* player, uint32 instanceConditionId, WorldObject const* conditionSource, uint32 conditionSourceType) const override;
 
@@ -300,6 +302,8 @@ class instance_zulaman : public ScriptedInstance
         void PrepareBearWave();
         bool CanStartBearWave() const;
         bool SendNextBearWave();
+        void ResetAkilzonGauntlet();
+        void CheckAkilzonGauntletEvade();
 
         std::string m_strInstData;
         uint32 m_auiEncounter[MAX_ZULAMAN_ENCOUNTERS];
@@ -333,6 +337,8 @@ class instance_zulaman : public ScriptedInstance
         uint32 m_janalaiHatcherWaves = 0;
 
         GuidSet sAkilzonTrashGuidSet;
+        GuidSet m_akilzonGauntletSummons;
+        bool m_akilzonGauntletResetPending = false;
 
         uint32 m_spiritFadeTimer;
 

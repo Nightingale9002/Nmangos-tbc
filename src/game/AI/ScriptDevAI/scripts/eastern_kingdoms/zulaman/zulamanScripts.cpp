@@ -579,6 +579,9 @@ struct npc_amanishi_lookoutAI : public ScriptedAI
 
     void MoveInLineOfSight(Unit* who) override
     {
+        if (!who->IsAlive())
+            return;
+
         ScriptedAI::MoveInLineOfSight(who);
 
         if (!m_instance || m_instance->IsAkilzonGauntletInProgress())
@@ -660,6 +663,8 @@ struct npc_amanishi_tempestAI : public ScriptedAI
 
     void JustSummoned(Creature* summoned) override
     {
+        if (m_instance)
+            m_instance->RegisterAkilzonGauntletSummon(summoned->GetObjectGuid());
         summoned->SetWalk(false);
     }
 
@@ -2247,7 +2252,7 @@ struct npc_eagle_trash_aggro_triggerAI : public ScriptedAI
             return;
 
         Player* player = static_cast<Player*>(who);
-        if (player->IsGameMaster())
+        if (player->IsGameMaster() || !player->IsAlive())
             return;
 
         if (m_instance->IsAkilzonGauntletInProgress())

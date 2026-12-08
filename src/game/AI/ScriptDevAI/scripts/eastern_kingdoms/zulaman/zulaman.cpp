@@ -23,6 +23,7 @@ EndScriptData */
 
 #include "AI/ScriptDevAI/include/sc_common.h"
 #include "zulaman.h"
+#include "Entities/Pet.h"
 #include "Movement/MoveSpline.h"
 #include "MotionGenerators/WaypointManager.h"
 #include "Globals/ObjectMgr.h"
@@ -169,8 +170,13 @@ void instance_zulaman::OnCreatureCreate(Creature* creature)
 
 void instance_zulaman::OnCreatureDeath(Creature* creature)
 {
+    m_akilzonGauntletSummons.erase(creature->GetObjectGuid());
     switch (creature->GetEntry())
     {
+        case NPC_TEMPEST:
+            if (sAkilzonTrashGuidSet.count(creature->GetObjectGuid()))
+                SetData(TYPE_AKILZON_GAUNTLET, DONE);
+            break;
         case NPC_MEDICINE_MAN:
         case NPC_TRIBES_MAN:
         case NPC_WARBRINGER:
@@ -204,8 +210,71 @@ void instance_zulaman::OnCreatureDeath(Creature* creature)
     }
 }
 
+void instance_zulaman::ResetAkilzonGauntlet()
+{
+    // Stop spawning before cleanup: evade/despawn callbacks may reenter this instance.
+    m_auiEncounter[TYPE_AKILZON_GAUNTLET] = NOT_STARTED;
+    m_akilzonGauntletResetPending = false;
+    GuidSet summons;
+    summons.swap(m_akilzonGauntletSummons);
+
+    for (ObjectGuid guid : summons)
+        if (Creature* creature = instance->GetAnyTypeCreature(guid))
+        {
+            if (creature->IsPet())
+                static_cast<Pet*>(creature)->Unsummon(PET_SAVE_AS_DELETED);
+            else
+                creature->ForcedDespawn();
+        }
+
+    for (ObjectGuid guid : sAkilzonTrashGuidSet)
+    {
+        Creature* creature = instance->GetCreature(guid);
+        if (!creature)
+            continue;
+
+        if (!creature->IsAlive())
+            creature->Respawn();
+        else
+            creature->AI()->EnterEvadeMode(); // Also resets Tempest timers/guardians and returns the lookout home.
+    }
+}
+
+void instance_zulaman::CheckAkilzonGauntletEvade()
+{
+    if (!m_akilzonGauntletResetPending)
+        return;
+
+    m_akilzonGauntletResetPending = false;
+    if (GetData(TYPE_AKILZON_GAUNTLET) != IN_PROGRESS && GetData(TYPE_AKILZON_GAUNTLET) != SPECIAL)
+        return;
+
+    // A single mob leashing must not reset the encounter while the party is still fighting it.
+    for (ObjectGuid guid : sAkilzonTrashGuidSet)
+        if (Creature* creature = instance->GetCreature(guid))
+            if (creature->IsAlive() && creature->IsInCombat())
+                return;
+
+    for (ObjectGuid guid : m_akilzonGauntletSummons)
+        if (Creature* creature = instance->GetAnyTypeCreature(guid))
+            if (creature->IsAlive() && creature->IsInCombat())
+                return;
+
+    SetData(TYPE_AKILZON_GAUNTLET, NOT_STARTED);
+}
+
+void instance_zulaman::OnCreatureDespawn(Creature* creature)
+{
+    m_akilzonGauntletSummons.erase(creature->GetObjectGuid());
+}
+
 void instance_zulaman::OnCreatureEvade(Creature* creature)
 {
+    // Defer until the other mobs have also processed their combat exits this update.
+    if ((GetData(TYPE_AKILZON_GAUNTLET) == IN_PROGRESS || GetData(TYPE_AKILZON_GAUNTLET) == SPECIAL) &&
+        (sAkilzonTrashGuidSet.count(creature->GetObjectGuid()) || m_akilzonGauntletSummons.count(creature->GetObjectGuid())))
+        m_akilzonGauntletResetPending = true;
+
     switch (creature->GetEntry())
     {
         case NPC_MEDICINE_MAN:
@@ -223,24 +292,6 @@ void instance_zulaman::OnCreatureEvade(Creature* creature)
             m_bearWaveResetPending = true;
             m_bearEventResetCooldown = BearWaveResetDelay;
             sLog.outString("[ZA] Bear wave %u reset queued after evade of entry %u", m_uiBearEventPhase, creature->GetEntry());
-            break;
-        case NPC_TEMPEST:
-        case NPC_PROTECTOR:
-        case NPC_WIND_WALKER:
-            if (sAkilzonTrashGuidSet.find(creature->GetObjectGuid()) != sAkilzonTrashGuidSet.end())
-            {
-                SetData(TYPE_AKILZON_GAUNTLET, NOT_STARTED);
-                for (auto itr : sAkilzonTrashGuidSet)
-                {
-                    Creature* pTemp = instance->GetCreature(itr);
-
-                    if (!pTemp)
-                        break;
-
-                    if (!pTemp->IsAlive())
-                        pTemp->Respawn();
-                }
-            }
             break;
         case NPC_REINFORCEMENT:
             creature->ForcedDespawn(10000);
@@ -518,6 +569,11 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             instance->GetVariableManager().SetVariable(WORLD_STATE_ZUL_AMAN_TIME_COUNTER, data);
             break;
         case TYPE_AKILZON_GAUNTLET:
+            if (data == NOT_STARTED && (m_auiEncounter[type] == IN_PROGRESS || m_auiEncounter[type] == SPECIAL))
+            {
+                ResetAkilzonGauntlet();
+                return;
+            }
             m_auiEncounter[type] = data;
             return;
         case TYPE_RAND_VENDOR_1:
@@ -888,6 +944,8 @@ void instance_zulaman::StartSpiritTimer()
 
 void instance_zulaman::Update(uint32 diff)
 {
+    CheckAkilzonGauntletEvade();
+
     // [2026-11-23] 熊事件小怪重置闸（见 OnCreatureEvade）。放在最前面，任何 return 都不会漏减。
     if (m_bearEventResetCooldown > diff)
         m_bearEventResetCooldown -= diff;

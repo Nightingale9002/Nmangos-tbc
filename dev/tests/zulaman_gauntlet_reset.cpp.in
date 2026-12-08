@@ -1,0 +1,165 @@
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <set>
+using uint8=uint8_t; using uint32=uint32_t;
+using ObjectGuid=uint32; using GuidSet=std::set<ObjectGuid>;
+enum {NOT_STARTED, IN_PROGRESS, FAIL, DONE, SPECIAL};
+enum {TYPEID_UNIT, TYPEID_PLAYER, PET_SAVE_AS_DELETED, CAST_OK, REACT_PASSIVE,
+      EXTERNAL_WAYPOINT_MOVE, PATH_FROM_EXTERNAL};
+enum AIEventType {AI_EVENT_CUSTOM_A};
+@CONSTANTS@
+static int checks=0;
+#define CHECK(x) do { ++checks; if(!(x)){std::cerr<<"FAILED line "<<__LINE__<<": "<<#x<<'\n';std::exit(1);} } while(false)
+struct instance_zulaman; struct Creature; struct Map;
+struct Unit {
+    uint32 type=TYPEID_UNIT; bool alive=true;
+    virtual ~Unit()=default;
+    uint32 GetTypeId() const {return type;}
+    bool IsAlive() const {return alive;}
+};
+struct Player:Unit {Player(){type=TYPEID_PLAYER;} bool gm=false; bool IsGameMaster() const{return gm;}};
+struct MotionMaster {int home=0, waypoint=0; void MoveWaypoint(uint32,uint32,uint32){++waypoint;}};
+struct CreatureAI {
+    virtual ~CreatureAI()=default;
+    virtual void Reset(){} virtual void EnterEvadeMode(){}
+    virtual void MoveInLineOfSight(Unit*){} virtual void Aggro(Unit*){}
+    virtual void ReceiveAIEvent(AIEventType,Unit*,Unit*,uint32){}
+    virtual void MovementInform(uint32,uint32){} virtual void JustSummoned(Creature*){}
+    virtual void UpdateAI(uint32){}
+};
+struct Creature:Unit {
+    ObjectGuid guid; uint32 entry; Map* map; CreatureAI* brain=nullptr;
+    bool combat=false, world=true, pet=false, walk=true; uint32 dbguid=0;
+    int respawns=0, despawns=0, casts=0, guardianResets=0; MotionMaster motion;
+    Creature(Map* m,ObjectGuid g,uint32 e):guid(g),entry(e),map(m){}
+    ObjectGuid GetObjectGuid()const{return guid;} uint32 GetEntry()const{return entry;}
+    uint32 GetDbGuid()const{return dbguid;} bool IsInCombat()const{return combat;}
+    bool IsPet()const{return pet;} CreatureAI* AI(){return brain;}
+    Map* GetMap(){return map;} instance_zulaman* GetInstanceData();
+    MotionMaster* GetMotionMaster(){return &motion;}
+    bool IsWithinLOSInMap(Unit*)const{return true;} bool IsWithinDistInMap(Unit*,float)const{return true;}
+    void SetWalk(bool b){walk=b;} void SetCanEnterCombat(bool){}
+    void RemoveGuardians(){++guardianResets;}
+    bool SelectHostileTarget(){return combat;} Unit* GetVictim(){return combat?this:nullptr;}
+    void Respawn(){++respawns;alive=true;world=true;combat=false; if(brain)brain->Reset();}
+    void ForcedDespawn(uint32 delay=0);
+};
+struct Pet:Creature {
+    using Creature::Creature;
+    int unsummons=0;
+    void Unsummon(uint32){CHECK(pet);++unsummons;ForcedDespawn();}
+};
+struct Map {
+    instance_zulaman* instance=nullptr; std::map<ObjectGuid,Creature*> actors; uint32 lookups=0;
+    Creature* GetAnyTypeCreature(ObjectGuid g){++lookups;auto i=actors.find(g);return i==actors.end()?nullptr:i->second;}
+    Creature* GetCreature(ObjectGuid g){Creature* c=GetAnyTypeCreature(g);return c&&!c->pet?c:nullptr;}
+    instance_zulaman* GetInstanceData(){return instance;}
+};
+struct ScriptedAI:CreatureAI {
+    Creature* m_creature;
+    explicit ScriptedAI(Creature* c):m_creature(c){}
+    void SetReactState(uint32){} void SetCombatMovement(bool){}
+    void EnterEvadeMode() override;
+    int DoCastSpellIfCan(Creature*,uint32){++m_creature->casts;return CAST_OK;}
+    void DoMeleeAttackIfReady(){}
+    void SendAIEvent(AIEventType e,Creature* sender,Creature* receiver){receiver->AI()->ReceiveAIEvent(e,sender,sender,0);}
+};
+static uint32 urand(uint32 a,uint32){return a;}
+static void DoScriptText(int,Creature*){}
+struct Logger {template<class... T> void outString(const char*,T...) {}} sLog;
+struct instance_zulaman {
+    Map* instance; uint32 m_auiEncounter[32]={};
+    GuidSet sAkilzonTrashGuidSet, m_akilzonGauntletSummons;
+    bool m_akilzonGauntletResetPending=false;
+    std::set<uint32> m_bearWaveSpawns[MAX_BEAR_WAVES],m_bearWaveKills;
+    uint8 m_uiBearEventPhase=0; bool m_isBearPhaseInProgress=false,m_bearWavePrepared=false;
+    bool m_bearWavePreparePending=false,m_bearWaveResetPending=false; uint32 m_bearEventResetCooldown=0;
+    static constexpr uint32 BearWaveResetDelay=5000;
+    explicit instance_zulaman(Map* m):instance(m){m->instance=this;}
+    uint32 GetData(uint32 t)const{return m_auiEncounter[t];}
+    @HELPERS@
+    Creature* GetSingleCreatureFromStorage(uint32 entry){for(auto const& a:instance->actors)if(a.second->entry==entry)return a.second;return nullptr;}
+    void SetData(uint32,uint32); void OnCreatureDeath(Creature*); void OnCreatureDespawn(Creature*);
+    void OnCreatureEvade(Creature*); void Update(uint32);
+    void ResetAkilzonGauntlet(); void CheckAkilzonGauntletEvade();
+};
+instance_zulaman* Creature::GetInstanceData(){return map->instance;}
+void Creature::ForcedDespawn(uint32 delay){if(delay)return; ++despawns;combat=false;world=false;alive=false;map->instance->OnCreatureDespawn(this);map->actors.erase(guid);}
+void ScriptedAI::EnterEvadeMode(){m_creature->combat=false;++m_creature->motion.home;m_creature->map->instance->OnCreatureEvade(m_creature);Reset();}
+@METHODS@
+@CLASSES@
+struct Scene {
+    Map map; instance_zulaman instance{&map};
+    Creature lookout{&map,2,NPC_LOOKOUT}, road{&map,3,NPC_WIND_WALKER}, tempest{&map,4,NPC_TEMPEST};
+    // Actual local Spell.dbc: 43486 -> 24225; 43487 -> 24159. 23587 is a different reinforcement.
+    Creature warrior{&map,6,24225}, stranger{&map,7,NPC_REINFORCEMENT}, trigger{&map,8,0};
+    Pet eagle{&map,5,24159};
+    npc_amanishi_lookoutAI lookoutAI{&lookout}; ScriptedAI roadAI{&road},warriorAI{&warrior},eagleAI{&eagle};
+    npc_amanishi_tempestAI tempestAI{&tempest}; npc_eagle_trash_aggro_triggerAI triggerAI{&trigger};
+    Scene(){
+        lookout.brain=&lookoutAI; road.brain=&roadAI; tempest.brain=&tempestAI;
+        warrior.brain=&warriorAI; eagle.brain=&eagleAI; trigger.brain=&triggerAI;
+        eagle.pet=true;
+        for(Creature* c:{&lookout,&road,&tempest,&warrior,&stranger,&trigger,static_cast<Creature*>(&eagle)})map.actors[c->guid]=c;
+        instance.sAkilzonTrashGuidSet={1,2,3,4}; // First GUID deliberately unloaded: must not skip the others.
+        tempestAI.JustSummoned(&warrior);tempestAI.JustSummoned(&eagle);
+    }
+    uint32 state(){return instance.GetData(TYPE_AKILZON_GAUNTLET);}
+    void start(){instance.SetData(TYPE_AKILZON_GAUNTLET,IN_PROGRESS);}
+};
+int main(){
+    {
+        Scene s;s.start();s.tempestAI.UpdateAI(24000);
+        CHECK(s.tempestAI.m_uiSummonEagleTimer==1000);
+        s.road.alive=false;s.warriorAI.EnterEvadeMode();s.instance.Update(1);
+        CHECK(s.state()==NOT_STARTED);CHECK(s.road.respawns==1);CHECK(s.lookout.motion.home==1);
+        CHECK(s.eagle.unsummons==1);CHECK(s.warrior.despawns==1);CHECK(s.stranger.despawns==0);
+        CHECK(s.instance.m_akilzonGauntletSummons.empty());CHECK(!s.instance.m_akilzonGauntletResetPending);
+        CHECK(s.tempestAI.m_uiSummonEagleTimer==25000);CHECK(s.tempestAI.m_uiSummonWarriorTimer==40000);
+        int const before=s.tempest.casts;s.tempestAI.UpdateAI(120000);CHECK(s.tempest.casts==before);
+        Player p;s.lookoutAI.MoveInLineOfSight(&p);CHECK(s.state()==IN_PROGRESS);
+        s.tempestAI.UpdateAI(24999);CHECK(s.tempest.casts==before);
+        s.tempestAI.UpdateAI(1);CHECK(s.tempest.casts==before+5);
+    }
+    {
+        Scene s;s.start();s.road.combat=true;s.warriorAI.EnterEvadeMode();s.instance.Update(1);
+        CHECK(s.state()==IN_PROGRESS);CHECK(s.warrior.despawns==0);
+        s.roadAI.EnterEvadeMode();s.instance.Update(1);CHECK(s.state()==NOT_STARTED);
+    }
+    {
+        Scene s;s.start();s.eagle.combat=true;s.warriorAI.EnterEvadeMode();s.instance.Update(1);
+        CHECK(s.state()==IN_PROGRESS);s.eagleAI.EnterEvadeMode();s.instance.Update(1);CHECK(s.state()==NOT_STARTED);
+    }
+    {
+        Scene s;s.start();s.tempestAI.Aggro(&s.road);CHECK(s.state()==SPECIAL);
+        s.tempestAI.EnterEvadeMode();s.instance.Update(1);CHECK(s.state()==NOT_STARTED);
+    }
+    {
+        Scene s;s.start();s.tempest.alive=false;s.instance.OnCreatureDeath(&s.tempest);CHECK(s.state()==DONE);
+        s.warriorAI.EnterEvadeMode();s.instance.Update(1);CHECK(s.state()==DONE);CHECK(s.tempest.respawns==0);
+    }
+    {
+        Scene s;s.start();s.instance.OnCreatureEvade(&s.stranger);s.instance.Update(1);CHECK(s.state()==IN_PROGRESS);
+        s.stranger.entry=NPC_TEMPEST;s.instance.OnCreatureDeath(&s.stranger);CHECK(s.state()==IN_PROGRESS);
+    }
+    {
+        Scene s;Player p;p.alive=false;
+        s.lookoutAI.MoveInLineOfSight(&p);CHECK(s.state()==NOT_STARTED);
+        s.triggerAI.MoveInLineOfSight(&p);CHECK(s.state()==NOT_STARTED);
+        p.alive=true;p.gm=true;s.lookoutAI.MoveInLineOfSight(&p);s.triggerAI.MoveInLineOfSight(&p);CHECK(s.state()==NOT_STARTED);
+        p.gm=false;s.triggerAI.MoveInLineOfSight(&p);CHECK(s.state()==IN_PROGRESS);
+    }
+    {
+        Scene s;s.start();
+        for(uint32 i=0;i<10000;++i){s.instance.RegisterAkilzonGauntletSummon(100+i);Creature c{&s.map,100+i,24159};
+            if(i%2)s.instance.OnCreatureDeath(&c);else s.instance.OnCreatureDespawn(&c);}
+        CHECK(s.instance.m_akilzonGauntletSummons.size()==2);
+        s.map.lookups=0;for(int i=0;i<10000;++i)s.instance.Update(1);CHECK(s.map.lookups==0);
+        s.instance.OnCreatureEvade(&s.warrior);s.instance.Update(1);
+        CHECK(s.map.lookups<=16);CHECK(s.state()==NOT_STARTED);
+        std::cout<<"idle_updates=10000 idle_guid_lookups=0 reset_guid_lookups="<<s.map.lookups<<'\n';
+    }
+    std::cout<<"PASS checks="<<checks<<'\n';
+}
