@@ -355,16 +355,16 @@ schema(JSON) ──生成采样空间──▶ Optuna study (每专精一个 / �
 
 源码清理后离线回归通过；Ubuntu-20.04 WSL 构建 `mangosd` 退出码 0，产物 MD5 `9afd1a77b98aa8300fc0f4a9206d7acc`，大小 56,689,672 bytes。未运行服务器实战，未部署、未改云端配置或重启服务。
 
-#### 7.0 当前策略收敛方案（2026-12-08，入口审查与迁移规划）
+#### 7.0 当前策略收敛（2026-12-08，入口审查与已覆盖规则退役）
 
-站长反馈旧Strategy与新FSM/遭遇策略互抢，要求整理成同一条决策链。本节修正下文历史记录对当前入口的描述；**以下区分已存在的隔离与尚未实施的收敛，不把目录里仍有旧策略等同于两套完整战斗引擎同时运行。**
+站长反馈旧Strategy与新FSM/遭遇策略互抢，要求整理成同一条决策链。本节修正下文历史记录对当前入口的描述；**以下区分已有隔离、本轮旧规则删除和仍待迁移的能力，不把目录里仍有旧策略等同于两套完整战斗引擎同时运行。**
 
 当前源码事实：
 
 - `PlayerbotAI.cpp → UpdateAI()` 进入 `ai::dpsfsm::Update()`；后者调用FSM后，只有非战斗状态且FSM未处理时才调用普通 `DoNextAction()`。因此普通战斗Decline不恢复旧Engine输出队列，不能用旧职业Trigger阈值解释当前FSM的输出。
 - `FsmStrategyActions.cpp → TickRegisteredActions()` 已是Boss、Support、Autonomous三个阶段共同的旧规则桥接执行器。它保留实际挂载的Trigger/Action/Multiplier、前置与替代链的准入，以及真实Execute回执；Boss来源按`custom::boss_`识别，普通输出默认动作和continuers不由该桥执行。命令、数据包及生命周期仍走事件协议。
 - `DpsFsm.cpp → BeginFrame()/TickBossStrategy()` 已维护逐帧机制检查、站位尝试、施法和持位状态；并非完全没有仲裁。`PlayerbotAI.cpp → ai::dpsfsm::Update()` 同时还有直接的遭遇/回位/生存入口，其生命周期也需要纳入收敛范围。
-- 重复决策也存在于FSM内部：冰法AoE可从 `TryDamageLayers() → TryThreatAllowedAoe() → TryRotationAoe()` 和 `TickFrostFsm()` 的AoE状态进入，两处均依赖 `AoeWantBlizzard()`。应收成一份选择，不能只删除旧FrostMageAoeStrategy就认定问题解决。Boss策略会话本轮独占远程AoE工作距离与夜之魇离堆修改，尚未由本节宣称完成或实战通过。
+- 入口审查时，冰法AoE在 `TryDamageLayers() → TryThreatAllowedAoe() → TryRotationAoe()` 和 `TickFrostFsm()` 的AoE状态中重复选择。2026-12-08模块 `3116c19f` 已将其收至 `TryRotationAoe()`，并以 `aoeLayerChecked` 限制帧内选择一次；`DamageRange` 与 `RangedDamageRange()` 统一职业与夜之魇的工作距离。该会话完成离线和完整构建，本轮退役直接复用，不恢复旧15码硬拒绝，也不把构建通过当实战通过。
 - `PlayerbotAI.cpp → IsTank()/IsHeal()/IsRanged()` 仍读取Strategy类型；旧Strategy既承载行为，也承载职责信息。删普通规则、退役注册、删除类文件必须分开，删除前先保留对应职责来源。旧Action/Trigger还服务非战斗、事件及支持能力，不能整目录删除。
 
 站长补充并明确更正（2026-12-08）：**以FSM为主，发生冲突以FSM为准；Strategy只保留职责识别等确有用途的标签，具体战斗动作由FSM完成；清除已经被FSM接手和覆盖的旧规则。** 清理依据是“接手和覆盖”，不是规则曾经被接受或批准。
@@ -394,7 +394,33 @@ schema(JSON) ──生成采样空间──▶ Optuna study (每专精一个 / �
 
 后续实现验收复用 `FsmDispatchTest`、`FsmStrategyActionsTest`、`EngineStrategyTypesTest` 与既有移动/职业测试，重点验证：战斗不回落普通旧队列；Boss优先且支持能力不丢；同类请求不重复提交；旧请求结束不取消新路线；角色判定及命令、死亡/复活协议保留。涉及行为变化时再按单Boss流程取实际战斗数据。
 
-本轮仅完成源码入口审查、双方写者协调和迁移规划，未改生产源码，未运行构建或游戏实测，也未查询实际数据库中所有自定义规则。不能据此宣称所有互抢已消除。与Boss策略会话约定其独占 `DpsFsm.cpp/.h` 和 `nightbane.cpp` 的本轮行为修复，本会话先整理架构正文，避免同文件双写。
+入口审查和规划最初未改生产源码；站长随后明确“可以开始”。Boss策略会话提交并释放上述三个文件和构建树后，本会话完成以下退役，不双写其行为修复。
+
+##### 7.0.1 已覆盖的职业输出规则退役（2026-12-08，本地实现及验证）
+
+模块 `31634c3e` 删除九职业28个Strategy源码中的 **374处普通输出/AoE触发注册、60份默认输出函数**，以及19个头文件中的20个对应默认动作声明，共47个生产文件、1405行旧代码。434处统计包含Vanilla/TBC/WotLK条件分支，不是434个独立实战场景；本服编译与注册回归只验证TBC。没有用禁用开关保留另一份普通输出决策。
+
+| 旧Strategy所属职业 | 删除触发/默认函数数 | FSM接手入口（`DpsFsm.cpp`） |
+| --- | ---: | --- |
+| 德鲁伊 | 61 / 12 | `TickDruidFsm()/TickFeralFsm()/TickBalanceFsm()/TickTankFsm()` |
+| 猎人 | 24 / 3 | `TickHunterFsm()/TickHunterMaintain()` |
+| 法师 | 45 / 9 | `TickFrostFsm()/TickArcaneFsm()/TickFireFsm()` |
+| 圣骑士 | 61 / 6 | `TickRetFsm()/TickTankFsm()` |
+| 牧师 | 30 / 3 | `TickShadowFsm()/TickShadowBeat()` |
+| 盗贼 | 27 / 3 | `TickRogueFsm()/TickRogueMaintain()` |
+| 萨满 | 9 / 6 | `TickShamanFsm()` |
+| 术士 | 50 / 9 | `TickWarlockFsmCore()/TickWarlockDotsMaintain()` |
+| 战士 | 67 / 9 | `TickWarriorFsm()/TickWarriorMaintain()/TickTankFsm()` |
+
+AoE均复用 `TryRotationAoe()`。例如旧 `FrostMageAoeStrategy → ranged high aoe → blizzard`、`WarlockAoeStrategy → seed of corruption on attacker/rain of fire` 和各专精默认输出已实际删除，不再向桥接注册旧选择。Action、Trigger和公共施法/移动执行方法仍可被FSM、命令及非战斗消费者复用；移除旧规则不等于删除这些执行能力。
+
+职责类型、配置名称和其他成员保持；逐文件比对确认2840个非战斗、反应及死亡注册函数原文保留。尚依赖旧注册提供目标、时机的打断、驱散、控制、战复、急救等规则保留在现有受限桥接中，待FSM真正接手时同步删除；没有以同名技能存在作为支持能力已覆盖的证据。自定义数据库规则未逐条核验，不能宣称全部Strategy仅剩标签或所有互抢都已消除。
+
+验证：新增 `tests/LegacyStrategyRetirementTest.py` 提取并编译1001个真实TBC职业战斗注册函数和28份职责表达式，2049项通过；通用基类注册和世界接口为显式测试替身。注回旧暴风雪规则、破坏冰法DPS标签两项负对照均按预期失败。复用 `FsmStrategyActionsTest.py` 2289项、`FsmDispatchTest.py` 100项及 `EngineStrategyTypesTest.py` 并发职责查询回归，全部通过ASan/UBSan；调度夹具补齐新 `aoeLayerChecked` 字段并纳入逐帧清理检查。
+
+接收前一会话正式释放后，同步全树源码，在Ubuntu-20.04 `/root/nb-build` 完整构建 `mangosd`，退出码0，MD5 **`e711d6adc650256b8d08c5812a268c5a`**。构建身份记录逐文件核对47份变更源、全树2178份生产源镜像，并确认三份Boss生产文件与 `3116c19f` 一致。既有OpenSSL链接版本警告仍存在。本轮没有重启、登录、实际开战、云端部署或push，不替代游戏验收，也不复用上一场实战宣称本次退役已通过实测。
+
+逐条旧规则/FSM接手清单、原文保留审计、四组回归与负对照、源码身份及构建日志位于工作区 `_agent_tmp/strategy_unification_20261208/`。测试和文档不改变生产构建身份。
 
 #### 7.0 历史：FSM 与策略行为交接、能源舰微动跟随（2026-11-09，本地修改，未实战验收）
 
