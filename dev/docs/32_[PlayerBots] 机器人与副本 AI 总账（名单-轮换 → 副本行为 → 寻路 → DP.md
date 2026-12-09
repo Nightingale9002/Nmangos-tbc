@@ -4479,3 +4479,5 @@ WSL `Ubuntu-20.04` 从 Windows 规范源码同步后构建 `mangosd` 退出0，�
 - 新增日志覆盖：每个被拒的移动/目标/施法都落到一条含`layer/rule/tick/point`的`[ADMIT]`；所有owner变更与抢占都有`[MOVE-OWNER]`。
 - 度量：单场内`range/layout/coverage/heading`拒绝次数、`planning-deferred`次数、`pullback`次数、每个bot"有合法点却零输出"的累计时长（目标<2秒）。
 - 本轮改动（治疗覆盖、目标准入margin、持位下界）仍未经实战验证，下一场同时测量主坦承伤/治疗覆盖率与术士、猎人的恢复情况。
+
+**2026-12-09 20:3x 团队统一分配治疗量（v1 计划与派单，未改施法选择）**：站长口径——“在团队中统一分配治疗量，然后分发给治疗 bot”“10 人团全走默认、不按看 T 看团分配”“同意互相兜底”。新增 playerbot/HealingPlan.h：主治疗（团队内 guid 最小的活治疗）每 200ms 用全团缺口重算一次，按 priority = 缺失×(1+(80-hp%)/40) + 坦克1500 排序；每个目标最多派 缺失×1.1 的治疗量（按单次 2500 估算），每名治疗拿 1 个目标；[HEAL-ASSIGN] 变化即打、[HEAL-PLAN] 每 10 秒一条，均常开。DpsFsm.cpp → HealCollectTargets() 在收集完团队单位后喂计划，施法选择暂不变（v2 再切执行器）。顺带确认：TP() 是返回默认值的空实现、heal_role 恒为 0，过去“看 T/看团”完全由 HealAssignedDutyFor() 的 aidHealing 与职业排序推导。构建 RC0，full e9dfe939626d78c054a95f122665e9de；HealerDutyTest 38 项通过；HealerTargetPriorityTest 因夹具缺 kilzon 桩编译失败（既有漂移）、TankPullHealerTest 2 项旧期望失败，均非本轮引入。未部署、未重启。
