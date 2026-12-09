@@ -2112,6 +2112,8 @@ shamanistic rage / bloodlust / use trinket` —— 这些跳过 `Ready()` 的 GC
 
 **同日 18:2x 站长批准增量同步 ignore 位并回拉本地**：只补本地有、云端缺的位，云端已有位不删——24159 `16→528`、24225 新增 `512`、17261 `64→320`、24664/24761 `0→4`、190014 新增 `4`；SQL 见 `sql/characters/20261209_gauntlet_ignore_merge_cloud.sql`，语句带位判断、复跑零变更，281行中其余275行逐字段不变（两次执行同一结果）。本地开发库随后按云端回拉281行，六列零差异。`PossibleAttackTargetsValue.cpp → LoadPriorityTargets()` 每300秒重读，改数据无需重启或reload。
 
+**同日站长补充「0 不得覆盖非零」（双向）**：回拉曾用云端 priority 0 覆盖本地非零，逐列复查只有两处——17261（本地5/320，云端0/320）与23580 Amani'shi Warbringer（本地1/0，云端0/0）。17261 按站长「改回5」在云端执行 `20261208_nightbane_skeleton_priority.sql`，读回 `prio5/ignore320`，其余280行不变、复跑幂等；本地同步为 5。23580 保留本地 `priority 1`，云端仍 0，作为已记录差异，未擅自上云。今后回拉按 `IF(VALUES(列)=0, 列, VALUES(列))` 处理优先级、ignore 与攻击未接战三个标量列，来源与原因仍以云端为准。
+
 
 **2026-11-28 普通OT／被追移动修正（本地整服构建通过，鹰道实测未通过）**：`MovementActions.cpp → Flee()` 的自动追击分支及 `MeleeTargetEscape.h → Tick()` 共用 `FleeManager.cpp → CalculatePursuitPath()`，回正在接该追击怪的活坦；有坦克本人施放、未过期且仍罩住坦克的真实奉献则回该圈，进圈或坦克附近就停止普通逃跑。没有可接怪坦时，首次自动逃跑起点固定为本轮局部边界，完整路径保持8码内，不随追击者更新向外漂移；脱战、清理、地图／实例变化重置。自动追击使用既有 `MeleeEscape` owner49，低于机制位置和地板逃生，仍走现有地形、LOS和 `MoveAllowed()`；没有NPC避让距离表。182项生产源码抽取检查通过，不等同真实地图或地板游戏验收。本轮鹰道术士在开战前经FOLLOW→原生FALL下坠至地下，后续回坦路线被拒、治疗LOS失败并首死；因此完整回圈闭环没有通过，不能把RETURN日志计数当作到达。地形高度与核心落地查询的后续定位另记本轮临时记录。
 
