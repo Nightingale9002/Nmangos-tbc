@@ -2110,6 +2110,8 @@ shamanistic rage / bloodlust / use trinket` —— 这些跳过 `Ready()` 的 GC
 
 **2026-12-09 鹰道计划内前两组不再生成闲置危险圈（离线与完整构建通过，未新增实战）**：`PullbackSafety.cpp → AdmittedEncounterApproach()` 抽出“当前阶段计划接战且通过原目标许可”的公共判断，`LiveObstacles()` 与 `HazardsValue.cpp → IdleMobHazard()` 共用同一查询；计划内的前两组不再产生 `IdleMobCircle`，第三组与普通闲怪仍按原规则成为路线障碍，控制／保护／攻击许可仍各自生效。`tests/test_eagle_gauntlet_stages.py` 131项通过（新增3项：计划组放行、第三组仍拦、被控计划组不放行），并静态校验 `IdleMobHazard` 复用公共查询；相关 `BotHazardPathTest` 328项、`HazardCostTest` 45项、`HazardStorageUpdateTest` 202项、`PullbackEscapeAdmissionTest` 7项、`FloorHazardPriorityTest` 27项通过，负对照按预期失败。WSL Ubuntu-20.04 完整构建 RC0，full MD5 `2b7f0e8ec22b02bae97a586d1cc433cc`（60657664字节），2188份生产源与镜像一致、构建中及构建后漂移为空。未修改任何本地或云端 `ignore`/`prio` 行，未重启／登录／发服务命令／新增实战；前两组在游戏内的推进效果仍待实战验收。
 
+**同日 18:2x 站长批准增量同步 ignore 位并回拉本地**：只补本地有、云端缺的位，云端已有位不删——24159 `16→528`、24225 新增 `512`、17261 `64→320`、24664/24761 `0→4`、190014 新增 `4`；SQL 见 `sql/characters/20261209_gauntlet_ignore_merge_cloud.sql`，语句带位判断、复跑零变更，281行中其余275行逐字段不变（两次执行同一结果）。本地开发库随后按云端回拉281行，六列零差异。`PossibleAttackTargetsValue.cpp → LoadPriorityTargets()` 每300秒重读，改数据无需重启或reload。
+
 
 **2026-11-28 普通OT／被追移动修正（本地整服构建通过，鹰道实测未通过）**：`MovementActions.cpp → Flee()` 的自动追击分支及 `MeleeTargetEscape.h → Tick()` 共用 `FleeManager.cpp → CalculatePursuitPath()`，回正在接该追击怪的活坦；有坦克本人施放、未过期且仍罩住坦克的真实奉献则回该圈，进圈或坦克附近就停止普通逃跑。没有可接怪坦时，首次自动逃跑起点固定为本轮局部边界，完整路径保持8码内，不随追击者更新向外漂移；脱战、清理、地图／实例变化重置。自动追击使用既有 `MeleeEscape` owner49，低于机制位置和地板逃生，仍走现有地形、LOS和 `MoveAllowed()`；没有NPC避让距离表。182项生产源码抽取检查通过，不等同真实地图或地板游戏验收。本轮鹰道术士在开战前经FOLLOW→原生FALL下坠至地下，后续回坦路线被拒、治疗LOS失败并首死；因此完整回圈闭环没有通过，不能把RETURN日志计数当作到达。地形高度与核心落地查询的后续定位另记本轮临时记录。
 
