@@ -161,7 +161,10 @@ namespace Movement
             void ClearPlayerMovement() { playerMovement = false; }
             bool PlayerMovementSyncDue()
             {
-                if (time_passed - playerMovementSyncTime < 100) return false;
+                // [2026-12-10 站长口径] 位置校正不要每 tick 发：玩家协议下 100ms 一包
+                //   会把客户端预测的位置不断硬拉回服务器位置，反而打断走路动画。
+                //   500ms 一次足够纠正漂移，且每个移动 bot 的包量降到原来的 1/5。
+                if (time_passed - playerMovementSyncTime < 500) return false;
                 playerMovementSyncTime = time_passed;
                 return true;
             }

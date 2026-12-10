@@ -6,6 +6,7 @@
 #include <Detour/Include/DetourCommon.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -27,6 +28,26 @@ namespace Movement
         struct Statistics { unsigned traces = 0, expanded = 0; };
         Statistics const& GetStatistics() const { return m_statistics; }
 
+        // [2026-12-10 站长口径] 单条路径的硬预算。格鲁尔洞穴这类大 WMO 里，
+        //   直连被挡后的局部格搜索会在每个节点上做 vmap 胶囊扫掠，
+        //   512 节点可以吃掉数秒（实测单 bot AI 7–10 秒）。预算用完就接受
+        //   已经证明的前缀，调用方据此切回原生 navmesh 路径并冷却。
+        void SetBudgetUs(unsigned long long us) const
+        {
+            m_deadlineUs = us ? NowUs() + us : 0;
+            m_budgetChecks = 0;
+            m_budgetSpent = false;
+        }
+        bool BudgetExhausted() const
+        {
+            if (!m_deadlineUs) return false;
+            if ((++m_budgetChecks & 7u) != 0) return false;
+            if (NowUs() <= m_deadlineUs) return false;
+            m_budgetSpent = true;
+            return true;
+        }
+        bool BudgetWasSpent() const { return m_budgetSpent; }
+
         GroundPathQuery(dtNavMesh const& mesh, dtNavMeshQuery const& query, dtQueryFilter const& filter,
                         float height, float radius, Sweep dynamicSweep, Sweep staticSweep)
             : m_mesh(mesh), m_query(query), m_filter(filter), m_height(height), m_radius(radius),
@@ -37,6 +58,8 @@ namespace Movement
         // On obstruction 'end' is the safe contact point, not the requested end.
         bool Trace(Vertex const& start, Point const& target, Vertex& end, std::vector<Vertex>* surfacePath = nullptr) const
         {
+            if (BudgetExhausted())
+                return false;
             ++m_statistics.traces;
             end = start;
             auto const* header = Header(start.ref);
@@ -157,6 +180,8 @@ namespace Movement
             bool complete = false;
             while (!open.empty())
             {
+                if (BudgetExhausted())
+                    break;
                 unsigned const current = open.top().index;
                 open.pop();
                 if (nodes[current].closed)
@@ -355,6 +380,14 @@ namespace Movement
         float m_height, m_radius;
         Sweep m_dynamicSweep, m_staticSweep;
         mutable Statistics m_statistics;
+        mutable unsigned long long m_deadlineUs = 0;
+        mutable unsigned m_budgetChecks = 0;
+        mutable bool m_budgetSpent = false;
+        static unsigned long long NowUs()
+        {
+            return (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
     };
 }
 #endif

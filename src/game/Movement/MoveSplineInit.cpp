@@ -603,10 +603,25 @@ namespace Movement
 
         args.splineId = splineCounter++;
 
+        // [2026-12-10 站长口径] 玩家协议下**不要每 tick 重发同一条路线**：
+        //   端点（1.5 码内）、速度、到达朝向都没变时，这次只是把同一条路重算了一遍。
+        //   以前这里每次都会先发 STOP 再发 START，观察者客户端每 100–250ms 被打断一次，
+        //   表现就是"位置一直在更新，但走路动画没有"。续跑时既不发 STOP，也不再重发位置，
+        //   位置校正交给 `PlayerMovementSyncDue()` 的低频心跳。
+        bool const continuingRoute = args.playerMovement && move_spline.UsesPlayerMovement()
+            && !move_spline.Finalized()
+            && (move_spline.FinalDestination() - args.path.back()).squaredLength() <= 2.25f
+            && std::fabs(move_spline.Speed() - args.velocity) <= 0.10f * std::max(1.0f, args.velocity)
+            && ((!args.flags.final_angle && !move_spline.isFacingAngle())
+                || (args.flags.final_angle && move_spline.isFacingAngle()
+                    && std::fabs(G3D::wrap(args.facing.angle - move_spline.GetFacing().angle,
+                        -M_PI_F, M_PI_F)) <= 0.15f));
+
         if (move_spline.UsesPlayerMovement() && !move_spline.Finalized())
         {
             unit.UpdateSplinePosition();
-            SendPlayerMovement(unit, true);
+            if (!continuingRoute)
+                SendPlayerMovement(unit, true);
         }
 
         unit.m_movementInfo.SetMovementFlags(MovementFlags(moveFlags));
@@ -616,7 +631,8 @@ namespace Movement
         if (args.playerMovement)
         {
             unit.UpdateSplinePosition();
-            SendPlayerMovement(unit);
+            if (!continuingRoute)
+                SendPlayerMovement(unit);
             if (previousActive && previousSplineAge < 300)
                 BotMoveTrace(unit, "replace", "player", move_spline.GetId(), previousSplineId, previousSplineAge,
                     args.path.size(), unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(),

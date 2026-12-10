@@ -37,6 +37,8 @@
 #endif
 
 #include <limits>
+#include <map>
+#include <mutex>
 #include <set>
 ////////////////// PathFinder //////////////////
 PathFinder::PathFinder(const Unit* owner, bool ignoreNormalization) :
@@ -1338,6 +1340,22 @@ bool PathFinder::UsesGroundClearance() const
         !m_sourceUnit->IsInSwimmableWater();
 }
 
+namespace
+{
+    // [2026-12-10 站长口径] 地面胶囊约束的每 bot 冷却：预算是硬上限，
+    //   冷却保证同一 bot 不会在紧随其后的 tick 里反复触发同一次昂贵搜索。
+    std::mutex& GroundBudgetMutex()
+    {
+        static std::mutex mutex;
+        return mutex;
+    }
+    std::map<uint32, uint32>& GroundBudgetUntil()
+    {
+        static std::map<uint32, uint32> until;
+        return until;
+    }
+}
+
 void PathFinder::ConstrainGroundPath()
 {
     m_pathExecutable = false;
@@ -1354,6 +1372,27 @@ void PathFinder::ConstrainGroundPath()
     {
         m_pathExecutable = true;
         return;
+    }
+
+    // [2026-12-10 站长口径] 大型 WMO 场地（格鲁尔洞穴）里，直连被挡后的 512 节点局部格搜索
+    //   会在每个节点上做多次 vmap 胶囊扫掠，单次 PathFinder 可吃掉数秒
+    //   （实测 [SLOW-PLAYER] bot_ai 7–10 秒，整张图一起卡住）。
+    //   现在每条路径最多 20ms；超预算就接受已证明的前缀或退回 navmesh 路径，
+    //   并让该 bot 冷却 1 秒，避免后续寻路重复烧同样的钱。
+    uint32 const nowMs = WorldTimer::getMSTime() ? WorldTimer::getMSTime() : 1;
+    uint32 const budgetGuid = m_sourceUnit->GetGUIDLow();
+    {
+        std::lock_guard<std::mutex> lock(GroundBudgetMutex());
+        auto const it = GroundBudgetUntil().find(budgetGuid);
+        if (it != GroundBudgetUntil().end())
+        {
+            if (nowMs < it->second)
+            {
+                m_pathExecutable = true;
+                return;
+            }
+            GroundBudgetUntil().erase(it);
+        }
     }
 
     using Query = Movement::GroundPathQuery;
@@ -1380,6 +1419,7 @@ void PathFinder::ConstrainGroundPath()
             { return sweep(false, a, b, bottom, top, radius); });
     auto detour = [](Vector3 const& p) { return Query::Point{{p.y, p.z, p.x}}; };
     auto world = [](Query::Point const& p) { return Vector3(p[2], p[0], p[1]); };
+    query.SetBudgetUs(20000);
     Query::Vertex cursor{detour(m_pathPoints.front()), m_pathPolyRefs[0]};
     PointsArray constrained;
     constrained.push_back(m_pathPoints.front());
@@ -1403,6 +1443,21 @@ void PathFinder::ConstrainGroundPath()
         if (constrained.size() == 1 && dtVdistSqr(cursor.point.data(), end.point.data()) > 1e-8f)
             constrained.push_back(world(end.point));
         break;
+    }
+    if (query.BudgetWasSpent())
+    {
+        {
+            std::lock_guard<std::mutex> lock(GroundBudgetMutex());
+            GroundBudgetUntil()[budgetGuid] = nowMs + 1000;
+        }
+        if (constrained.size() < 2)
+        {
+            // 连一步都没证明：保留原生 navmesh 路径，本 tick 不再重烧。
+            m_pathExecutable = true;
+            m_type = PathType(m_type | PATHFIND_INCOMPLETE);
+            return;
+        }
+        complete = false;
     }
     if (constrained.size() > m_pointPathLimit)
     {
