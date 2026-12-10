@@ -21,6 +21,7 @@
 */
 
 #include "World/World.h"
+#include "Maps/UpdateStallProbe.h"
 #include "Database/DatabaseEnv.h"
 #include "Config/Config.h"
 #include "Platform/Define.h"
@@ -1789,6 +1790,33 @@ void World::Update(uint32 diff)
             uint32(preMapsMs - preSessionsMs), uint32(postMapsMs - preMapsMs),
             uint32(preCleanupMs - postMapsMs), uint32(preTerrainMs - preCleanupMs),
             uint32(updateEndMs - preTerrainMs));
+    // [STALL 2026-12-10 站长口径] **一次性停顿探针**：记录两次 World::Update 结束之间的真实间隔。
+    //   `[SLOW-WORLD]` 只看"本轮自身耗时"；玩家感知的"卡一下"也可能落在 tick 之间的空档
+    //   （DB 查询、线程调度、批量释放），那时上一条不会打印、也就查不出卡在哪。
+    //   预期间隔 ≈ WORLD_SLEEP_CONST(50ms)；>=500ms 时打一行现场：本轮耗时 + 停顿瞬间地图线程
+    //   停在哪张图/哪个玩家/哪个阶段及该阶段已跑了多久（上下文见 Maps/UpdateStallProbe.h）。
+    //   正常时不打印、不分配；同进程 60 秒最多一条（防刷屏）。
+    {
+        static uint32 s_lastEndMs = 0;
+        static uint32 s_lastLogMs = 0;
+        if (s_lastEndMs)
+        {
+            uint32 const intervalMs = WorldTimer::getMSTimeDiff(s_lastEndMs, updateEndMs);
+            if (intervalMs >= 500 && (!s_lastLogMs || WorldTimer::getMSTimeDiff(s_lastLogMs, updateEndMs) >= 60000))
+            {
+                s_lastLogMs = updateEndMs;
+                stallprobe::Context& ctx = stallprobe::Get();
+                unsigned long long const phaseStart = ctx.phaseStartMs.load(std::memory_order_relaxed);
+                char const* const phase = ctx.phase.load(std::memory_order_relaxed);
+                sLog.outError("[STALL] interval_ms=%u tick_ms=%u map=%u inst=%u phase=%s phase_ms=%u guid=%u class=%u",
+                    intervalMs, uint32(updateEndMs - m_currentMSTime),
+                    ctx.mapId.load(std::memory_order_relaxed), ctx.instanceId.load(std::memory_order_relaxed),
+                    phase ? phase : "-", phaseStart ? uint32(updateEndMs - uint32(phaseStart)) : 0u,
+                    ctx.playerGuid.load(std::memory_order_relaxed), ctx.playerClass.load(std::memory_order_relaxed));
+            }
+        }
+        s_lastEndMs = updateEndMs;
+    }
 #ifdef BUILD_METRICS
     auto updateEndTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
     long long total = (updateEndTime - m_currentTime).count();

@@ -17,6 +17,7 @@
  */
 
 #include "Maps/Map.h"
+#include "Maps/UpdateStallProbe.h"
 #include "Util/CallerAddress.h"
 #include "Maps/MapManager.h"
 #include "Entities/Player.h"
@@ -960,6 +961,9 @@ void Map::VisitNearbyCellsOf(WorldObject* obj, TypeContainerVisitor<MaNGOS::Obje
 void Map::Update(const uint32& t_diff)
 {
     uint32 const updateBeginMs = WorldTimer::getMSTime();
+    // [STALL 2026-12-10] 停顿探针上下文：本图的 id/实例 + 当前阶段（见 Maps/UpdateStallProbe.h）
+    stallprobe::SetMap(i_id, i_InstanceId);
+    stallprobe::SetPhase("map", 0, 0, updateBeginMs);
     m_currentUpdateDiff = t_diff;
 #ifdef BUILD_METRICS
     metric::duration<std::chrono::milliseconds> meas("map.update", {
@@ -1036,6 +1040,7 @@ void Map::Update(const uint32& t_diff)
             uint32 const playerGuid = player->GetGUIDLow();
             uint32 const playerClass = uint32(player->getClass());
             uint32 const sessionBeginMs = WorldTimer::getMSTime();
+            stallprobe::SetPhase("session", playerGuid, playerClass, sessionBeginMs);
             pSession->UpdateMap(t_diff);
             logSlowPlayerUpdate(playerGuid, playerClass, "session", sessionBeginMs);
 #ifdef BUILD_METRICS
@@ -1158,11 +1163,13 @@ void Map::Update(const uint32& t_diff)
             uint32 const playerGuid = plr->GetGUIDLow();
             uint32 const playerClass = uint32(plr->getClass());
             uint32 const playerBeginMs = WorldTimer::getMSTime();
+            stallprobe::SetPhase("player", playerGuid, playerClass, playerBeginMs);
             plr->Update(t_diff);
             logSlowPlayerUpdate(playerGuid, playerClass, "player", playerBeginMs);
 
 #ifdef ENABLE_PLAYERBOTS
             uint32 const botAiBeginMs = WorldTimer::getMSTime();
+            stallprobe::SetPhase("bot_ai", playerGuid, playerClass, botAiBeginMs);
             if (sPlayerbotAIConfig.disableBotOptimizations)
             {
                 plr->UpdateAI(t_diff, false);
