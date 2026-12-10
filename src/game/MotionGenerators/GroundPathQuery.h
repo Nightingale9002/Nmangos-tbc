@@ -56,12 +56,16 @@ namespace Movement
         // Every accepted edge has a real connected navmesh ray, additional
         // radius clearance, and clearance against currently present obstacles.
         // On obstruction 'end' is the safe contact point, not the requested end.
+        // [2026-12-11 修复] 出参必须在**任何** false 之前写成"一步未走"的起点：
+        //   以前预算检查在 `end = start` 之前，超时返回 false 时出参完全没写，
+        //   `FindRoute()` 与 `PathFinder::ConstrainGroundPath()` 的局部 `Vertex` 没初始化，
+        //   读出来是栈垃圾、会被当成路径终点（离线复现：end 仍是调用方的旧值）。
         bool Trace(Vertex const& start, Point const& target, Vertex& end, std::vector<Vertex>* surfacePath = nullptr) const
         {
+            end = start;
             if (BudgetExhausted())
                 return false;
             ++m_statistics.traces;
-            end = start;
             auto const* header = Header(start.ref);
             if (!header)
                 return false;
