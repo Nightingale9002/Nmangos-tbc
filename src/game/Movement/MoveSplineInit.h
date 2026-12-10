@@ -62,7 +62,7 @@ namespace Movement
             // Ground bot carry only: use player movement packets for visible
             // strafe/backpedal while the server retains its checked spline.
             void SetPlayerMovement() { args.playerMovement = true; }
-            static void SendPlayerMovement(Unit& unit, bool stop = false);
+            static void SendPlayerMovement(Unit& unit, bool stop = false, bool sendHeartbeat = true);
 
             /* Initializes movement by path
              * @param path - array of points, shouldn't be empty

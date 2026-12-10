@@ -159,14 +159,21 @@ namespace Movement
             bool isFacingAngle() const { return splineflags.final_angle; }
             bool UsesPlayerMovement() const { return playerMovement; }
             void ClearPlayerMovement() { playerMovement = false; }
-            bool PlayerMovementSyncDue()
+            bool PlayerMovementSyncDue(uint32 diff)
             {
-                // [2026-12-10 站长口径] 位置校正不要每 tick 发：玩家协议下 100ms 一包
-                //   会把客户端预测的位置不断硬拉回服务器位置，反而打断走路动画。
-                //   500ms 一次足够纠正漂移，且每个移动 bot 的包量降到原来的 1/5。
-                if (time_passed - playerMovementSyncTime < 500) return false;
-                playerMovementSyncTime = time_passed;
-                return true;
+                // [2026-12-10 站长口径] Keep a route-independent timer: replanning resets
+                //   time_passed, but must not postpone the 500ms client position correction.
+                if (!playerMovement || diff >= 500 || playerMovementSyncTime + diff >= 500)
+                {
+                    playerMovementSyncTime = 0;
+                    return playerMovement;
+                }
+                playerMovementSyncTime += diff;
+                return false;
+            }
+            void ResetPlayerMovementSyncTimer()
+            {
+                playerMovementSyncTime = 0;
             }
             const Vector3 FinalDestination() const;
             const Vector3 CurrentDestination() const { return Initialized() ? spline.getPoint(point_Idx + 1) : Vector3();}

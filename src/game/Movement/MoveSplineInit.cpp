@@ -624,6 +624,13 @@ namespace Movement
                 SendPlayerMovement(unit, true);
         }
 
+        if (continuingRoute)
+        {
+            uint32 const directionMask = MOVEFLAG_FORWARD | MOVEFLAG_BACKWARD |
+                MOVEFLAG_STRAFE_LEFT | MOVEFLAG_STRAFE_RIGHT;
+            moveFlags = (moveFlags & ~directionMask) |
+                (unit.m_movementInfo.GetMovementFlags() & directionMask);
+        }
         unit.m_movementInfo.SetMovementFlags(MovementFlags(moveFlags));
         move_spline.Initialize(args);
         trace("initialized");
@@ -633,6 +640,8 @@ namespace Movement
             unit.UpdateSplinePosition();
             if (!continuingRoute)
                 SendPlayerMovement(unit);
+            else
+                SendPlayerMovement(unit, false, false);
             if (previousActive && previousSplineAge < 300)
                 BotMoveTrace(unit, "replace", "player", move_spline.GetId(), previousSplineId, previousSplineAge,
                     args.path.size(), unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(),
@@ -757,8 +766,10 @@ namespace Movement
         unit.SendMessageToAllWhoSeeMeMove(data, ObjectGuid());
     }
 
-    void MoveSplineInit::SendPlayerMovement(Unit& unit, bool stop)
+    void MoveSplineInit::SendPlayerMovement(Unit& unit, bool stop, bool sendHeartbeat)
     {
+        bool const orientationChanged = std::fabs(std::remainder(unit.GetOrientation() -
+            unit.m_movementInfo.pos.o, 2.f * M_PI_F)) > 0.001f;
         MovementFlags const mask = MovementFlags(MOVEFLAG_FORWARD | MOVEFLAG_BACKWARD |
             MOVEFLAG_STRAFE_LEFT | MOVEFLAG_STRAFE_RIGHT);
         uint32 const previous = unit.m_movementInfo.GetMovementFlags() & mask;
@@ -769,7 +780,8 @@ namespace Movement
                 Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ());
             float const relative = std::remainder(std::atan2(delta.y, delta.x) - unit.GetOrientation(), 2.f * M_PI_F);
             // Player movement has eight directions; the checked server spline
-            // remains authoritative and sends position corrections every 100 ms.
+            // remains authoritative and sends position corrections every 500 ms
+            // and at path turns.
             unsigned const octant = unsigned(int(std::floor(relative / (M_PI_F / 4.f) + 0.5f)) + 8) % 8;
             uint32 const directions[] = { MOVEFLAG_FORWARD, MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_LEFT,
                 MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD,
@@ -781,12 +793,14 @@ namespace Movement
         unit.m_movementInfo.AddMovementFlag(MovementFlags(direction));
         unit.m_movementInfo.ChangePosition(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(), unit.GetOrientation());
         unit.m_movementInfo.stime = World::GetCurrentMSTime();
+        bool sentPacket = false;
         auto send = [&](Opcodes opcode)
         {
             WorldPacket packet(opcode, 64);
             packet << unit.GetPackGUID();
             packet << unit.m_movementInfo;
             unit.SendMessageToAllWhoSeeMeMove(packet, ObjectGuid());
+            sentPacket = true;
         };
         uint32 const side = MOVEFLAG_STRAFE_LEFT | MOVEFLAG_STRAFE_RIGHT;
         uint32 const longitudinal = MOVEFLAG_FORWARD | MOVEFLAG_BACKWARD;
@@ -804,8 +818,10 @@ namespace Movement
             if (direction & side)
                 send(direction & MOVEFLAG_STRAFE_LEFT ? MSG_MOVE_START_STRAFE_LEFT : MSG_MOVE_START_STRAFE_RIGHT);
         }
-        else
-            send(MSG_MOVE_HEARTBEAT);
+        else if (sendHeartbeat || orientationChanged)
+            send(orientationChanged ? MSG_MOVE_SET_FACING : MSG_MOVE_HEARTBEAT);
+        if (sentPacket)
+            unit.movespline->ResetPlayerMovementSyncTimer();
     }
 
     MoveSplineInit::MoveSplineInit(Unit& m) : unit(m), m_pathRejected(false)

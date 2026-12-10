@@ -141,12 +141,14 @@ namespace Movement
 
     void MoveSpline::Initialize(const MoveSplineInitArgs& args)
     {
+        bool const continuingPlayerMovement = playerMovement && args.playerMovement;
         splineflags = args.flags;
         facing = args.facing;
         m_Id = args.splineId;
         point_Idx_offset = args.path_Idx_offset;
         playerMovement = args.playerMovement;
-        playerMovementSyncTime = 0;
+        if (!continuingPlayerMovement)
+            playerMovementSyncTime = 0;
         pathComplete = args.pathComplete;
         pathOrigin = args.pathOrigin;
         pathPointIds = args.pathPointIds;

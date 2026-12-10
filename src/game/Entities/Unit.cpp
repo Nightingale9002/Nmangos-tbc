@@ -12193,6 +12193,7 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
     }
 #endif
     bool const playerMovement = movespline->UsesPlayerMovement();
+    int32 const previousPathIndex = movespline->GetRawPathIndex();
     bool const broadcastPosition = serverBotKnockback || serverBotFall;
 #ifdef BUILD_METRICS
     metric::duration<std::chrono::microseconds> meas("unit.updatesplinemovement", {
@@ -12244,7 +12245,8 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         DisableSpline();
 
     m_movesplineTimer.Update(t_diff);
-    if ((playerMovement ? movespline->PlayerMovementSyncDue() : m_movesplineTimer.Passed()) || arrived)
+    bool const routeTurn = playerMovement && previousPathIndex != movespline->GetRawPathIndex();
+    if ((playerMovement ? movespline->PlayerMovementSyncDue(t_diff) : m_movesplineTimer.Passed()) || routeTurn || arrived)
     {
         m_movesplineTimer.Reset(broadcastPosition ? 100 : POSITION_UPDATE_DELAY);
         UpdateSplinePosition();
@@ -12363,6 +12365,8 @@ void Unit::DisableSpline()
 {
     if (movespline->UsesPlayerMovement())
     {
+        if (!movespline->Finalized())
+            UpdateSplinePosition();
         Movement::MoveSplineInit::SendPlayerMovement(*this, true);
         movespline->ClearPlayerMovement();
     }
