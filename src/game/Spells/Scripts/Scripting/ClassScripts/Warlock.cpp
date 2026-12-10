@@ -395,6 +395,19 @@ enum
 // 27243 - Seed of Corruption
 struct SeedOfCorruption : public AuraScript
 {
+    // [2026-12-10 站长口径] **爆炸要有视觉/音效**：以前带 `TRIGGERED_HIDE_CAST_IN_COMBAT_LOG`，
+    //   它会让 `Spell::SendSpellGo()` 给 `SMSG_SPELL_GO` 打上 `CAST_FLAG_HIDDEN_COMBATLOG`
+    //   （客户端按"隐藏施法"处理，不播爆炸的视觉/音效；真人术士同样无声）。
+    //   这里去掉该标记，其余 triggered 语义（忽略 GCD / 当前读条 / 施法者光环状态）保持不变。
+    static void CastSeedDamage(Unit* caster, Unit* target)
+    {
+        if (!caster || !target)
+            return;
+        caster->CastSpell(target, SPELL_SEED_DAMAGE,
+            TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_CURRENT_CASTED_SPELL
+            | TRIGGERED_IGNORE_CASTER_AURA_STATE);
+    }
+
     void OnApply(Aura* aura, bool apply) const override
     {
         if (apply)
@@ -405,8 +418,7 @@ struct SeedOfCorruption : public AuraScript
             return;
         }
         if (aura->GetRemoveMode() == AURA_REMOVE_BY_DEATH)
-            if (Unit* caster = aura->GetCaster())
-                caster->CastSpell(aura->GetTarget(), SPELL_SEED_DAMAGE, TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_CURRENT_CASTED_SPELL | TRIGGERED_IGNORE_CASTER_AURA_STATE | TRIGGERED_HIDE_CAST_IN_COMBAT_LOG);
+            CastSeedDamage(aura->GetCaster(), aura->GetTarget());
     }
 
     SpellAuraProcResult OnProc(Aura* aura, ProcExecutionData& procData) const override
@@ -424,8 +436,7 @@ struct SeedOfCorruption : public AuraScript
             procData.victim->RemoveAurasByCasterSpell(procData.triggeredByAura->GetId(), procData.triggeredByAura->GetCasterGuid());
 
             // Cast finish spell (triggeredByAura already not exist!)
-            if (Unit* caster = procData.triggeredByAura->GetCaster())
-                caster->CastSpell(procData.victim, SPELL_SEED_DAMAGE, TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_CURRENT_CASTED_SPELL | TRIGGERED_IGNORE_CASTER_AURA_STATE | TRIGGERED_HIDE_CAST_IN_COMBAT_LOG);
+            CastSeedDamage(procData.triggeredByAura->GetCaster(), procData.victim);
             return SPELL_AURA_PROC_OK;              // no hidden cooldown
         }
 
