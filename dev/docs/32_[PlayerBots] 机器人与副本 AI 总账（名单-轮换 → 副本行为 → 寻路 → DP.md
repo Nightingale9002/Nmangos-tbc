@@ -4211,7 +4211,7 @@ dps=820.9  casts=34  top=27209:32(暗影箭) 712:1(召唤魅魔) 18788:1(恶魔�
 | 5 | 仇恨门要停手，但不能打断治疗 | `TickInner()` 早退门 + `AttackAction` + `DungeonDpsHoldFireAction` 都用 `AttackStop(false, true)`：无差别 `InterruptNonMeleeSpells()`，并清 `m_attacking`（`GetVictim()` 变空 ⇒ 门自己失效/引擎重新 Attack 抖动） | 新增 `ai::dpsfsm::SuspendOffense(Player*)`：`Unit::MeleeAttackStop()`（本体+宠物，只清 `UNIT_STAT_MELEE_ATTACKING`，`Player::Update`/`UnitAI::DoMeleeAttackIfReady` 的挥砍入口）+ 只对"当前法术单位目标是敌方"的那一条 `InterruptNonMeleeSpells(false, id)`；**保留 victim**。早退门删除，收手点回到专精派发之后那一份门 |
 | 6 | prio≥5 非精英立即集火豁免（站长明确选择） | （上一轮已加，本轮只核）`ThreatTier>=5 且 Rank==NORMAL` ⇒ 不等坦克仇恨 | `AttackAction::WaitingForTankThreat()`：`tier>=5` 且 `Rank < CREATURE_ELITE_ELITE` ⇒ 直接放行；精英/稀有精英/首领/稀有继续走坦克仇恨门。`EvalThreat()` 同一档置 `Open` |
 | 7 | 腐蚀之种要算爆炸仇恨 | `WarlockSeedThreatSafe()` 只扫 bot 周围 15 码、拿既有仇恨乘 1.5（既不是爆炸中心也不是真实数值）；`WarlockThreatOk()` 的 `CountEngagedHostilesNear(ai,bot,30)` 返回值被丢 ⇒ `engaged` 恒空 ⇒ 恒 true | `WarlockThreatOk()`：当前目标沿用原判据，另外只审"已进战且**我已有仇恨**"的怪。`WarlockSeedThreatSafe(ai,m,s)`：27285 的 effect0/半径/基础伤害/威胁倍率全部从 `SpellEntry`+`spellradius.dbc`+`SpellMgr::GetSpellThreatMultiplier()` 读，伤害加成走核心 `Unit::SpellDamageBonusDone()`（与落地同一条路径），逐目标按"新种子 + 已挂种子的链爆次数"累加上界，要求 `tankThreat >= (myThreat + dmg×mul×n) × threat_target_ratio`。**2026-11-08 更正**：上面这段描述的是"应该是什么"；当时代码实际用的是 27243 的 Effect0，恒 false。现按 27243 学会 + 27285 爆炸 + effect 扫描 + crit/modifier 上界 + `predicted <= tankThreat×ratio` 重写，见 §五-2 |
-| 8 | 毁灭 0/21/40 会牺牲 + 补宠不抵消 | 牺牲只在恶魔系触发；牺牲后 `Prep` 看到"没宠物"立刻召唤 ⇒ 驱散 18788 的增益 | 牺牲改为**任何学会该天赋的术士**都可交（`WarlockCanSacrifice()` 不再看 spec）；新增 `WarlockSacrificeActive()`，`EvalWarlock()`/`EvalWarlockDots()`/`TickPrepCore()` 不再把"无宠"当缺项，`SummonPetIfNeeded()` 在增益在身时**直接不召**（唯一召唤入口，猎人宠物不受影响）。**2026-11-08 更正**：`WarlockSacrificeActive()` 当时用 `AuraStacks("demonic sacrifice")` 查 18788（施法）⇒ 恒 false。现统一按 18789/18790/18791/18792/35701 实际光环；牺牲移到状态选择之前 + Prep，不再只挂在 Burst，见 §五-3 |
+| 8 | 毁灭 0/21/40 会牺牲 + 补宠不抵消 | 牺牲只在恶魔系触发；牺牲后 `Prep` 看到"没宠物"立刻召唤 ⇒ 驱散 18788 的增益 | 牺牲改为**任何学会该天赋的术士**都可交（`WarlockCanSacrifice()` 不再看 spec）；新增 `WarlockSacrificeActive()`，`EvalWarlock()`/`EvalWarlockDots()`/`TickPrepCore()` 不再把"无宠"当缺项，`SummonPetIfNeeded()` 在增益在身时**直接不召**（唯一召唤入口，猎人宠物不受影响）。**2026-11-08 更正**：`WarlockSacrificeActive()` 当时用 `AuraStacks("demonic sacrifice")` 查 18788（施法）⇒ 恒 false。现统一按 18789/18790/18791/18792/35701 实际光环；牺牲移到状态选择之前 + Prep，不再只挂在 Burst，见 §五-3。**2026-12-10 部分推翻**：本行"任何学会该天赋的术士都可交"已改为"**恶魔术不交**"（其余专精不变），见 §五-3 同日条目 |
 | 9 | 治疗掉血速率排除治疗抵消 | 旧口径用净血量差 ⇒ 采样间被奶回来就把速率抹成 0 | 核心新增单调累计 `Player::damageTakenTotal`；`HealSampleRate()` 只读它的增量（治疗不减计数器），重登/重置走"计数器回退 ⇒ 重开窗口" |
 
 #### 二、核心承伤计数的落点（关键，别改回去）
@@ -4334,6 +4334,22 @@ dps=820.9  casts=34  top=27209:32(暗影箭) 712:1(召唤魅魔) 18788:1(恶魔�
 - 牺牲不再只挂 `State::Burst`：`TickWarlockFsmCore()` 在**状态选择之前**交一次（群怪走 Aoe
   也能交），`TickPrepCore()` 在脱战准备阶段也交一次；`WarlockCanSacrifice()` 自己初始化
   `demoPetAt`，宠物在场满 `demo_pet_min_ms`(8s) 才交。0/21/40 毁灭开怪前即可正常牺牲。
+- **[2026-12-10 站长口径，推翻本节 11-08 的"任何学会该天赋的术士都可交"] 恶魔术不牺牲恶魔**：
+  恶魔系的输出就是宠物本身（恶魔守卫/小鬼），把宠物交给 Demonic Sacrifice 等于拿主力换 30 分钟
+  增益；本服重新召唤会驱散该增益 ⇒ 一旦牺牲，整场大概率无宠。落地：
+  - `WarlockCanSacrifice()` 开头按 `BotMem::spec == Spec::Demonology` 直接返回 false，
+    Prep / 状态选择前 / Burst 三个调用点共用同一判据，不再各写 spec 条件；
+  - 新增 `WarlockKeepsPet()` 统一"要不要宠物"：恶魔术恒为 true，其余专精仍是
+    `!WarlockSacrificeActive()`；`EvalWarlock()`、`EvalWarlockDots()`、`TickPrepCore()` 三处
+    `needPet`/补宠门改用它；
+  - `SummonPetIfNeeded()` 的"牺牲增益在身不补宠"对恶魔术例外：残留增益只可能来自换天赋前的旧
+    状态，补宠驱散掉、把宠物拿回来才是对的（其余专精行为不变）。
+  - 未改：旧策略引擎的 `DemonologyWarlockStrategy.cpp → DemonologyWarlockBuffRaidStrategy`
+    非战斗触发器仍挂着 `demonic sacrifice`/`demonic sacrifice raid`。战斗内引擎不跑（`PlayerbotAI.cpp →
+    dpsfsm::Update()` 只在非战斗状态回落到 `DoNextAction()`），所以不影响 FSM 战斗循环；
+    要彻底封死脱战旧引擎这条也要按 spec 拒，需另开一轮并单独验证。
+  证据边界：本轮只做本地构建验证，**没有**游戏内/假人实测；0/21/40 毁灭等非恶魔天赋的交牺牲
+  路径一个字节未改。
 
 **4. 仇恨门收手（early effective Hold + 宠物暂停/恢复）**
 
