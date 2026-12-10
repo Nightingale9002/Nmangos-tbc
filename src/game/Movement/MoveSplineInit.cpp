@@ -30,11 +30,38 @@
 #include "MotionGenerators/PfProbe.h"
 #include "Maps/TransportSystem.h"
 #include "Entities/Transports.h"
+#include "Util/Timer.h"
 #include <cstdlib>
+#include <cstring>
+#include <map>
 
 namespace Movement
 {
     static thread_local uint32 splineCounter = 1;
+
+    // [2026-12-10 站长口径] bot 移动下发诊断（常开，代码内节流）。
+    //   现象："走位没动画、然后突然出现在落点"，且有些移动会卡住、有些正常。
+    //   三类嫌疑逐一留痕，不必开环境变量：
+    //     reject-*  —— 这次移动**根本没有下发**（移动锁/非法参数/root/玩家协议条件不满足/寻路拒绝）⇒ bot 卡住
+    //     replace   —— 上一条样条还没走完就被新样条替换（客户端重启动画）⇒ 观感像原地不动/瞬移
+    //   正常起步不记，避免刷屏；每个 bot 每 2~5 秒最多一条。
+    static inline void BotMoveTrace(Unit& unit, char const* stage, char const* proto,
+        uint32 splineId, uint32 previousId, uint32 previousAge, size_t points,
+        float fromX, float fromY, float fromZ, float toX, float toY, float toZ)
+    {
+        if (!unit.IsPlayer() || !IsServerDrivenMover(unit) || !unit.GetMap()) return;
+        static thread_local std::map<uint32, std::pair<uint32, uint32>> lastLog;   // guid -> (ms, suppressed)
+        uint32 const now = WorldTimer::getMSTime() ? WorldTimer::getMSTime() : 1;
+        auto& slot = lastLog[unit.GetGUIDLow()];
+        uint32 const minGap = strncmp(stage, "reject", 6) == 0 ? 2000u : 5000u;
+        if (slot.first && WorldTimer::getMSTimeDiff(slot.first, now) < minGap) { ++slot.second; return; }
+        sLog.outError("[BOTMOVE] %s guid=%u map=%u inst=%u stage=%s proto=%s spline=%u prev=%u prevAge=%u "
+            "points=%zu seen=%zu from=%.2f,%.2f,%.2f to=%.2f,%.2f,%.2f suppressed=%u",
+            unit.GetName(), unit.GetGUIDLow(), unit.GetMapId(), unit.GetInstanceId(), stage, proto,
+            splineId, previousId, previousAge, points, unit.GetClientGuidsIAmAt().size(),
+            fromX, fromY, fromZ, toX, toY, toZ, slot.second);
+        slot = std::make_pair(now, 0u);
+    }
 
     void MoveSplineInit::MovebyPath(PathFinder const& path, int32 path_offset)
     {
@@ -90,6 +117,17 @@ namespace Movement
                 args.velocity, uint32(unit.m_movementInfo.GetMovementFlags()));
         };
         trace("enter");
+        bool const previousActive = !unit.movespline->Finalized();
+        uint32 const previousSplineId = unit.movespline->GetId();
+        uint32 const previousSplineAge = previousActive
+            ? uint32(double(unit.movespline->GetElapsedValue()) * double(unit.movespline->Duration())) : 0;
+        auto botMoveTrace = [&](char const* stage, char const* proto)
+        {
+            Vector3 const dest = args.path.empty()
+                ? Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ()) : args.path.back();
+            BotMoveTrace(unit, stage, proto, 0, previousSplineId, previousSplineAge, args.path.size(),
+                unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(), dest.x, dest.y, dest.z);
+        };
         // A facing-only request has no displacement for a movement policy to
         // forbid. Requests with a path remain subject to the movement lock.
         bool const facingOnly = args.path.empty() && args.flags.isFacing();
@@ -99,17 +137,20 @@ namespace Movement
             && !unit.movespline->Finalized())
         {
             trace("active-movement-facing");
+            botMoveTrace("reject-facing-turn", "monster");
             return 0;
         }
         if (!facingOnly && !unit.GetMotionMaster()->IsNativeMovementRequest()
             && unit.GetMotionMaster()->IsBotMovementLocked())
         {
             trace("movement-lock");
+            botMoveTrace("reject-lock", "monster");
             return 0;
         }
         if (m_pathRejected)
         {
             trace("path-rejected");
+            botMoveTrace("reject-path", "monster");
             return 0;
         }
         // show path in the client if need
@@ -362,6 +403,52 @@ namespace Movement
         }
 
         args.flags.enter_cycle = args.flags.cyclic;
+        // [2026-12-10 站长口径] **bot 地面移动统一走 player 协议**。
+        //   现象：bot 走位时客户端没有走路动画，然后模型突然出现在落点。原因：bot 是 Player GUID，
+        //   默认走 `SMSG_MONSTER_MOVE`；起步包一旦没被客户端采用，模型就原地不动，只有停步包
+        //   (`MoveSplineInit::Stop()`，自带当前位置) 生效 ⇒ 停在终点。player 协议发的是
+        //   `MSG_MOVE_START_*` + 每 100ms `MSG_MOVE_HEARTBEAT` 位置校正（`Unit::UpdateSplineMovement()`），
+        //   客户端按玩家移动渲染；服务器样条仍是权威，停步是 `MSG_MOVE_STOP`。
+        //   只接管地面折线：飞行/下落/游泳/挂载/击退/循环样条照旧 monster spline。
+        if (!args.playerMovement && !pathEmpty && args.path.size() >= 2
+            && unit.IsPlayer() && IsServerDrivenMover(unit)
+            && !args.flags.cyclic && !args.flags.flying && !args.flags.falling
+            && !transport && !transportInfo
+            && !unit.IsFlying() && !unit.IsLevitating() && !unit.IsHovering()
+            && !unit.m_movementInfo.HasMovementFlag(MOVEFLAG_WATERWALKING)
+            && !unit.IsInWater() && !unit.GetMotionMaster()->IsBotKnockback())
+        {
+            Vector3 const& last = args.path.back();
+            Vector3 const& prev = args.path[args.path.size() - 2];
+            float facingAngle = 0.0f;
+            bool haveFacing = true;
+            if (args.flags.final_angle)
+                facingAngle = args.facing.angle;
+            else if (args.flags.final_target)
+            {
+                // 追击在到达时要面向目标：换算成 final_angle（player 协议只认角度）。
+                WorldObject* facingTarget = unit.GetMap()
+                    ? unit.GetMap()->GetWorldObject(ObjectGuid(args.facing.target)) : nullptr;
+                haveFacing = facingTarget != nullptr;
+                if (facingTarget)
+                    facingAngle = std::atan2(facingTarget->GetPositionY() - last.y,
+                        facingTarget->GetPositionX() - last.x);
+            }
+            else if (args.flags.final_point)
+                facingAngle = std::atan2(args.facing.f.y - last.y, args.facing.f.x - last.x);
+            else
+            {
+                float const dx = last.x - prev.x, dy = last.y - prev.y;
+                haveFacing = dx * dx + dy * dy > 0.0001f;
+                facingAngle = std::atan2(dy, dx);
+            }
+            if (haveFacing)
+            {
+                // player 协议门槛要求 final_angle；这一步把"到达朝向"统一成角度。
+                SetFacing(facingAngle);
+                args.playerMovement = true;
+            }
+        }
         // Check after terrain processing, which may enable flying. This protocol
         // is opt-in; NPCs, real players and ordinary splines keep monster-move.
         if (args.playerMovement && (!unit.IsPlayer() || !IsServerDrivenMover(unit) ||
@@ -369,6 +456,7 @@ namespace Movement
             args.flags.cyclic || transportInfo || transport))
         {
             trace("player-protocol");
+            botMoveTrace("reject-proto", "player");
             return 0;
         }
 
@@ -396,6 +484,7 @@ namespace Movement
         if (!args.Validate(&unit))
         {
             trace("invalid-args");
+            botMoveTrace("reject-args", args.playerMovement ? "player" : "monster");
             // [PFDBG] spline not launched at all (aura 10909 gated): probe the
             // destination that was rejected.
             PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: args.Validate failed, spline dropped, pathPoints=%zu", args.path.size());
@@ -407,6 +496,7 @@ namespace Movement
         if (moveFlags & MOVEFLAG_ROOT && !pathEmpty)
         {
             trace("root");
+            botMoveTrace("reject-root", "monster");
             sLog.outCustomLog("Invalid movement during root. Entry: %u IsImmobilized %s, moveflags %u", unit.GetEntry(), unit.IsImmobilizedState() ? "true" : "false", moveFlags);
             sLog.traceLog();
             return 0;
@@ -483,6 +573,7 @@ namespace Movement
             if (!BotGroundRoutePlannerProvider()(unit, args) || !args.Validate(&unit))
             {
                 trace("bot-ground-route");
+                botMoveTrace("reject-ground-route", "monster");
                 return 0;
             }
         }
@@ -499,6 +590,7 @@ namespace Movement
         if (rejectedRoute)
         {
             trace(rejectedRoute);
+            botMoveTrace("reject-collision", "monster");
             PFDBG_MSG(&unit, "MoveSplineInit LAUNCH-FAIL: unverified route collision, pathPoints=%zu", args.path.size());
             return 0;
         }
@@ -525,6 +617,10 @@ namespace Movement
         {
             unit.UpdateSplinePosition();
             SendPlayerMovement(unit);
+            if (previousActive && previousSplineAge < 300)
+                BotMoveTrace(unit, "replace", "player", move_spline.GetId(), previousSplineId, previousSplineAge,
+                    args.path.size(), unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(),
+                    args.path.back().x, args.path.back().y, args.path.back().z);
             return move_spline.Duration();
         }
 
@@ -542,6 +638,11 @@ namespace Movement
 
         PacketBuilder::WriteMonsterMove(move_spline, data);
         unit.SendMessageToAllWhoSeeMeMove(data, ObjectGuid());
+
+        if (previousActive && previousSplineAge < 300)
+            BotMoveTrace(unit, "replace", "monster", move_spline.GetId(), previousSplineId, previousSplineAge,
+                args.path.size(), unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ(),
+                args.path.back().x, args.path.back().y, args.path.back().z);
 
         return move_spline.Duration();
     }
