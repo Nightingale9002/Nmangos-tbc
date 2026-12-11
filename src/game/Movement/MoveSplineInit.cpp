@@ -474,7 +474,7 @@ namespace Movement
         else
             moveFlags |= MOVEFLAG_FORWARD;
 
-        if (args.velocity == 0.f) // Explicit scripted velocities still take precedence.
+        if (args.velocity == 0.f) // Explicit scripted velocities still take precedence for native splines.
         {
             args.velocity = unit.GetSpeed(MovementInfo::GetSpeedType(MovementFlags(moveFlags & ~MOVEFLAG_FLYING)));
             if (args.slowed != 0.f) // when set always > 0.5
@@ -601,21 +601,22 @@ namespace Movement
             args.flags.enter_cycle = false;
         }
 
+        if (args.playerMovement)
+        {
+            // Observers extrapolate MSG_MOVE_* with the mover's advertised speed.
+            // Follow and pullback may supply a forward velocity before promotion.
+            // Use the admitted first leg, including any ground-route detour.
+            MovementFlags const direction = PlayerMovementDirection(args.path.front(), args.path[1], args.facing.angle);
+            MovementFlags const speedFlags = MovementFlags(direction | (moveFlags & MOVEFLAG_WALK_MODE));
+            args.velocity = unit.GetSpeed(MovementInfo::GetSpeedType(speedFlags));
+        }
         args.splineId = splineCounter++;
 
-        // [2026-12-10 站长口径] 玩家协议下**不要每 tick 重发同一条路线**：
-        //   端点（1.5 码内）、速度、到达朝向都没变时，这次只是把同一条路重算了一遍。
-        //   以前这里每次都会先发 STOP 再发 START，观察者客户端每 100–250ms 被打断一次，
-        //   表现就是"位置一直在更新，但走路动画没有"。续跑时既不发 STOP，也不再重发位置，
-        //   位置校正交给 `PlayerMovementSyncDue()` 的低频心跳。
+        // A moving leader changes the follow endpoint by more than 1.5 yards
+        // between polls. Replanning that route is still continuous movement:
+        // SendPlayerMovement handles direction/facing changes without STOP/START.
         bool const continuingRoute = args.playerMovement && move_spline.UsesPlayerMovement()
-            && !move_spline.Finalized()
-            && (move_spline.FinalDestination() - args.path.back()).squaredLength() <= 2.25f
-            && std::fabs(move_spline.Speed() - args.velocity) <= 0.10f * std::max(1.0f, args.velocity)
-            && ((!args.flags.final_angle && !move_spline.isFacingAngle())
-                || (args.flags.final_angle && move_spline.isFacingAngle()
-                    && std::fabs(G3D::wrap(args.facing.angle - move_spline.GetFacing().angle,
-                        -M_PI_F, M_PI_F)) <= 0.15f));
+            && !move_spline.Finalized();
 
         if (move_spline.UsesPlayerMovement() && !move_spline.Finalized())
         {
@@ -766,6 +767,18 @@ namespace Movement
         unit.SendMessageToAllWhoSeeMeMove(data, ObjectGuid());
     }
 
+    MovementFlags MoveSplineInit::PlayerMovementDirection(Vector3 const& from, Vector3 const& to, float facing)
+    {
+        Vector3 const delta = to - from;
+        float const relative = std::remainder(std::atan2(delta.y, delta.x) - facing, 2.f * M_PI_F);
+        unsigned const octant = unsigned(int(std::floor(relative / (M_PI_F / 4.f) + 0.5f)) + 8) % 8;
+        uint32 const directions[] = { MOVEFLAG_FORWARD, MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_LEFT,
+            MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD,
+            MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_RIGHT, MOVEFLAG_STRAFE_RIGHT,
+            MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_RIGHT };
+        return MovementFlags(directions[octant]);
+    }
+
     void MoveSplineInit::SendPlayerMovement(Unit& unit, bool stop, bool sendHeartbeat)
     {
         bool const orientationChanged = std::fabs(std::remainder(unit.GetOrientation() -
@@ -776,18 +789,11 @@ namespace Movement
         uint32 direction = 0;
         if (!stop)
         {
-            Vector3 const delta = unit.movespline->CurrentDestination() -
-                Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ());
-            float const relative = std::remainder(std::atan2(delta.y, delta.x) - unit.GetOrientation(), 2.f * M_PI_F);
             // Player movement has eight directions; the checked server spline
             // remains authoritative and sends position corrections every 500 ms
             // and at path turns.
-            unsigned const octant = unsigned(int(std::floor(relative / (M_PI_F / 4.f) + 0.5f)) + 8) % 8;
-            uint32 const directions[] = { MOVEFLAG_FORWARD, MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_LEFT,
-                MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_LEFT, MOVEFLAG_BACKWARD,
-                MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_RIGHT, MOVEFLAG_STRAFE_RIGHT,
-                MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_RIGHT };
-            direction = directions[octant];
+            direction = PlayerMovementDirection(Vector3(unit.GetPositionX(), unit.GetPositionY(), unit.GetPositionZ()),
+                unit.movespline->CurrentDestination(), unit.GetOrientation());
         }
         unit.m_movementInfo.RemoveMovementFlag(MovementFlags(mask | MOVEFLAG_SPLINE_ENABLED));
         unit.m_movementInfo.AddMovementFlag(MovementFlags(direction));

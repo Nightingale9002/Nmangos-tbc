@@ -12343,7 +12343,10 @@ void Unit::UpdateSplinePosition(bool relocateOnly)
         // would teleport the unit back there).
         m_movementInfo.ChangePosition(pos.x, pos.y, pos.z, pos.o);
     }
-    if (settledGroundBot)
+    // Player-protocol routes publish the corrected position through their timed
+    // SendPlayerMovement update. Repeating a floor correction here can otherwise
+    // send a heartbeat every AI poll with an old movement timestamp.
+    if (settledGroundBot && !movespline->UsesPlayerMovement())
     {
         m_movementInfo.ChangePosition(pos.x, pos.y, pos.z, pos.o);
         SendHeartBeat();

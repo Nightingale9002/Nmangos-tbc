@@ -63,6 +63,7 @@ namespace Movement
             // strafe/backpedal while the server retains its checked spline.
             void SetPlayerMovement() { args.playerMovement = true; }
             static void SendPlayerMovement(Unit& unit, bool stop = false, bool sendHeartbeat = true);
+            static MovementFlags PlayerMovementDirection(Vector3 const& from, Vector3 const& to, float facing);
 
             /* Initializes movement by path
              * @param path - array of points, shouldn't be empty
