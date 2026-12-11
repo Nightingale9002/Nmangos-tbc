@@ -57,6 +57,10 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 
 过载复用 `AuraHazardRules` 的既有参数表，`AuraHazardRules.cpp → TickSeparation()` 调用公共 `EscapeFromHazards()`；删除 FSM 中 `SeparateOverload()` 的独立半径与环形搜索。六个遭遇焦点布尔合并为 `EncounterTactics.cpp → UpdateFocus()` 的决策结果；Aran 的远程恢复判据继续使用 `CombatRules()`，无需另建重复策略。
 
+2026-12-12 验证：完整 Windows 工作区冻结后同步到 WSL `Ubuntu-20.04`，`/root/nb-build` 完成编译和链接，源码前后校验一致；full MD5 `19708c78d4a702b22f2541e507420185`，strip MD5 `1804619da7545a360cc9a7d7ed403b35`。公共危险寻路、战斗分层、移动锁、优先焦点、Boss 爆发策略、共享状态及对应仇恨/急救回归通过；不是整个历史夹具集全绿，旧文本抽取夹具仍有漂移。
+
+同轮仅执行一次实际馆长战斗：10 人原生起手，无强制仇恨/攻击；战前复核含随机刷怪组与巡逻怪的清场，实例仅保留馆长。战斗约 190 秒，Boss 最低血量 28.49%，最终团灭；取得 24 个唤醒快照、10 次爆发成功日志，包含急速射击、狂野怒火、冲动、冰冷血脉等。脱战后观察者回副本外，两遍完整召回，再退组下线，最终自有 11 角色 `online0/group0`。这证明迁移后的爆发路径实际执行，不代表稳定击杀；既有 `SPREAD-CONFIG` 参数告警仍在。原始日志与回执保存在 `_agent_tmp/dpsfsm_migration_20261212/curator_trial_2/`、`CURATOR_ACCEPTANCE.json`。
+
 本轮已完成 WSL 完整编译链接及公共危险寻路、爆发策略、目标选择、AOE 准入等离线回归。游戏实战尚待共享本地服测试窗口；不能把离线结果记作副本实测。
 
 ## 四、移动、危险与所有权（禁止重复造轮子）
@@ -71,6 +75,9 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 - 新 boss 不新增 `TickMechanic()` 的 switch 分支；走统一分发（现有 `mechanics::` 分发或注册表）。
 - 机制函数统一返回 `ownsPosition / allowsSupport / consumesTick`（或等价 `Result`），语义与现有 `TickMechanic` 保持一致。
 - 不在战斗热路径里查 DB/加载 SQL；表在启动或 5 秒级缓存里读（参考 `EncounterAddRange.h` 的缓存写法）。
+
+
+2026-12-12 06:21 完整同步云端：沿用既有零真人队列，旧二进制已备份，进程/磁盘/候选 strip MD5 均为 `1804619da7545a360cc9a7d7ed403b35`；3724 与 8086 握手正常，队列清空、watchdog 恢复，新启动日志未检出崩溃或 SQL 错误。过载表行 `532/16485/29768 → 29766` 已用 `INSERT IGNORE` 补齐并验证重放幂等；原 299 条 ignore/prio 标记、配置及维护计划校验不变。工作区其余待交付战斗改动随完整源码一起编译，模块已提交 `51e71bd1`；只同步产物，不向云端复制源码或构建树，未 git push。
 
 ## 六、迁移顺序（子模块未提交改动释放后执行）
 
@@ -118,3 +125,30 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 - 其余 `Nalorakk`/`Nightbane` 已是 `*.h + *.cpp` 成对结构，已符合本规范，目录化留到各自下次改动时顺带做。
 - **整服构建（2026-12-06 11:47，已通过）**：把 Windows 树 `src/modules/PlayerBots` 同步到 WSL `/root/Nmangos-tbc` 后，在 `/root/nb-build` 执行增量 `make -j8`，`BUILD_RC=0`，`mangosd` 链接成功（仅既有 `libssl.so.1.1` 与 `libssl.so.3` 冲突告警，与本迁移无关）；产物 `mangosd` md5 `d07a66f3c8aa6fafd1545df511c0719c`。构建暴露并修复了 `encounters/janalai/janalai.h` 的相对 include（`PlayerbotAI.h` 等改为 `playerbot/` 前缀，commit `3129fdfe`）——这说明 `-fsyntax-only` 不能替代真实构建。
 - 注意：以上只证明“编译 + 链接通过”，**不代表游戏内行为实测通过**；云端部署仍需按发布队列单独授权。
+
+## 六、反例：改写通用决策数据来表达单个 boss 的意图（2026-12-11 事故）
+
+**禁止**在 `DpsFsm.cpp` 这类通用决策流里，用下面两种手段表达“某个 boss 该怎样”：
+
+1. 改写 `Snapshot` 的通用计数（`pack10/pack30/engaged10/engaged30/aoe10/aoe30`）——它们由 `BuildSnapshot()` 按真实半径每 tick 重算，是全职业共用的输入；一旦伪造，日志里看不出来，症状是“某个职业整体不放 AoE”。
+2. 加 `s.singleTargetOnly` 这类**全局**开关——它在 `TryRotationAoe()`/`TryAreaRotation()` 首行就 `return false`，等于对该路径所有专精关掉 AoE。
+
+事故经过（均无口径注释、无出处、无测试）：
+
+| 提交 | 日期 | 行为 |
+|---|---|---|
+| `6443872f` | 2026-11-22 | 目标为 15688（邪蹄）/17248（恶魔之链）时把四个 pack 计数压成 1 |
+| `4a70b616` | 2026-11-28 | 无条件 `s.singleTargetOnly = true;`（mode=5 全体专精） |
+| 2026-12-11 修复 | — | 两处连同馆长燃烧期的 pack 压制全部删除；馆长燃烧期由 `ai::bossburst::CuratorBurnPhase()` 自身判据（打得着的星火为 0）保证，无需伪造计数 |
+
+**正确做法**：需要“只打单体/只打小怪/不许 AoE”时，写进 boss 策略数据（参数表/`EncounterSpreadPolicy`）或在 `encounters/<boss>/` 里给出有名字的机制函数，并按 §五 的目录化方式落地。
+
+## 十、历史待整合台账（2026-12-11 清点）
+
+2026-12-12 替代说明：以下是迁移前清点，不能再作为当前文件分布。Curator/Prince 爆发、既有目录中的 Kaelthas/Vexallus/Maulgar 爆发、共享焦点/过载、邪蹄命名判据与 `singleTargetOnly` 清理已实施，现行归属见上文。Aran 继续复用参数表与通用机制，没有另建重复目录。其余未涉及的旧机制仍按档位逐项处理，不宣称整个 FSM 已无任何遭遇代码。
+
+`DpsFsm.cpp` 现存 13 个 boss/add entry / 32 行，另有 25 个 boss 前缀 `Tick*/Try*` 函数。同一 boss 散在 ≥3 文件的：邪蹄 15688、馆长 15691、圣女 16457、埃兰 16524、王子 15690、格鲁尔/议会（18831~18836/19044）、夜之魇 17225/17261、凯尔萨斯 24664/24674、阿基尔宗 24858。
+
+迁移顺序（每步先跑对应回归）：① 纯数据落 SQL/规则表（`EncounterMovementLockTest`/`ThreatWaitMovementTest`/`RaidCursePolicyTest`）；② 王子/埃兰/圣女改查表；③ `encounters/illhoof/`；④ `encounters/curator/`；⑤ maulgar/gruul 收进现有目录；⑥ nightbane/akilzon 收尾；⑦ 删死字段 `singleTargetOnly`（`DpsFsm.h:127` + 7 个读点）。
+
+风险：测试按函数签名做**文本抽取**（`TryEncounterAddAoe(` 19 refs、`TryDamageLayers(` 26、`CuratorBurnPhase` 4 等），改名/搬家会直接解析失败；用有界查询替换 `GetObjectsStore()` 时必须保留“最低 GUID/最近者”语义（§三）。

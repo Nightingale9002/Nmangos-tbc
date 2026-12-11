@@ -873,8 +873,16 @@ git sync 段全是 `if false`，实际只做"md5 比对 → 需要才装 → 起
 
 - 用法：**选中一只怪**后 `.bot prio`（查询：表档位 + 威胁等级）或 `.bot prio <0-5>`（改档，`0` = 清除）。
   不用写 bot 名字（holder 级命令，走 `PlayerbotMgr.cpp → m_holderHandlers["prio"]`）。
-- 档位语义同 `ai_playerbot_priority_target`：`1`=只打断、`2`=没有对应驱散才优先、`3`=优先击杀、
-  `4`=**优先控制、最后击杀**、`5`=任何情况立刻转火击杀。
+- 档位语义（2026-12-11 站长口径）：**prio 只是手动标注的参数，和怪有什么技能没有关系**。
+  它是"优先级 + 标识符"：优先级决定击杀顺序（数字越大越靠前），标识符标记这只怪归哪一类处理
+  （控制资格读它：prio 3/4 = 可开控）；不从技能、模板或运行期观察反推。
+  旧的"1=只打断、2=没有对应驱散才优先、3=优先击杀、4=优先控制最后击杀、5=任何情况立刻转火"档位表已删除，
+  要追溯看 git 历史。
+- 2026-12-11 同日落地：**"按读条观测自动改 prio" 那一层已从代码整层删除**
+  （`PossibleAttackTargetsValue::ObservePriorityCast()` / `ObservedPriorityRank()` / `FlushPriorityObs()`、
+  `TargetValue.cpp` 的三处观测挂点、`EnemyCastingTargetValue` 里的顺手记录、以及启动回读）。
+  角色库的 `ai_playerbot_priority_obs` 表自此**不再读也不再写**，存量行留着无害，要清理需单独写静态 SQL。
+  `[PRIO-CHANGE]` 日志与 `.bot prio` 命令保持不变。
 - 权限：**GM 与非 GM 都能用**。`prio` 已加进 `PlayerbotAIConfig.cpp → PlayerbotAIConfig::Initialize()` 的**非 GM 默认白名单**
   （否则会被 2026-10-17 的 `.bot` 命令闸门 `PlayerbotHolder::CheckPlayerBotCommand()` 直接拒掉；云端 live `aiplayerbot.conf`
   没写 `AiPlayerbot.PlayerCommandWhitelist` ⇒ 吃代码默认值，改代码即生效）。
@@ -4496,7 +4504,8 @@ WSL `Ubuntu-20.04` 从 Windows 规范源码同步后构建 `mangosd` 退出0，�
 - 度量：单场内`range/layout/coverage/heading`拒绝次数、`planning-deferred`次数、`pullback`次数、每个bot"有合法点却零输出"的累计时长（目标<2秒）。
 - 本轮改动（治疗覆盖、目标准入margin、持位下界）仍未经实战验证，下一场同时测量主坦承伤/治疗覆盖率与术士、猎人的恢复情况。
 
-**2026-12-09 20:3x 团队统一分配治疗量（v1 计划与派单，未改施法选择）**：站长口径——“在团队中统一分配治疗量，然后分发给治疗 bot”“10 人团全走默认、不按看 T 看团分配”“同意互相兜底”。新增 playerbot/HealingPlan.h：主治疗（团队内 guid 最小的活治疗）每 200ms 用全团缺口重算一次，按 priority = 缺失×(1+(80-hp%)/40) + 坦克1500 排序；每个目标最多派 缺失×1.1 的治疗量（按单次 2500 估算），每名治疗拿 1 个目标；[HEAL-ASSIGN] 变化即打、[HEAL-PLAN] 每 10 秒一条，均常开。DpsFsm.cpp → HealCollectTargets() 在收集完团队单位后喂计划，施法选择暂不变（v2 再切执行器）。顺带确认：TP() 是返回默认值的空实现、heal_role 恒为 0，过去“看 T/看团”完全由 HealAssignedDutyFor() 的 aidHealing 与职业排序推导。构建 RC0，full e9dfe939626d78c054a95f122665e9de；HealerDutyTest 38 项通过；HealerTargetPriorityTest 因夹具缺 kilzon 桩编译失败（既有漂移）、TankPullHealerTest 2 项旧期望失败，均非本轮引入。未部署、未重启。
+**2026-12-09 20:3x 团队统一分配治疗量（v1 计划与派单，未改施法选择）**：站长口径——“在团队中统一分配治疗量，然后分发给治疗 bot”“10 人团全走默认、不按看 T 看团分配”“同意互相兜底”。新增 playerbot/HealingPlan.h：主治疗（团队内 guid 最小的活治疗）每 200ms 用全团缺口重算一次，按 priority = 缺失×(1+(80-hp%)/40) + 坦克1500 排序；每个目标最多派 缺失×1.1 的治疗量（按单次 2500 估算），每名治疗拿 1 个目标；[HEAL-ASSIGN] 变化即打、[HEAL-PLAN] 每 10 秒一条，均常开。DpsFsm.cpp → HealCollectTargets() 在收集完团队单位后喂计划，施法选择暂不变（v2 再切执行器）。顺带确认：TP() 是返回默认值的空实现、heal_role 恒为 0，过去“看 T/看团”完全由 HealAssignedDutyFor() 的
+raidHealing 与职业排序推导。构建 RC0，full e9dfe939626d78c054a95f122665e9de；HealerDutyTest 38 项通过；HealerTargetPriorityTest 因夹具缺 akilzon 桩编译失败（既有漂移）、TankPullHealerTest 2 项旧期望失败，均非本轮引入。未部署、未重启。
 
 ## 2026-12-11 固定配装规则与当前工作区收尾
 
@@ -4532,3 +4541,14 @@ WSL `Ubuntu-20.04` 从 Windows 规范源码同步后构建 `mangosd` 退出0，�
 验证：WSL Ubuntu-20.04 `/root/nb-build` configure/build均0；冻结core4e0ee63ee、PlayerBots e19d3fdb及本轮5个覆盖文件，共6007文件构建前后零差异，未混入并行DpsFsm迁移。协议回归105/0；恢复旧跟随门槛、旧速度、旧地面心跳的负向控制分别7/4/4项失败。现行本地8086服户外实包：跟随24.2876码，队长移动期间START_FORWARD1、心跳6、STOP0；后退28.2876码，START_BACKWARD1、移动心跳12，12个持续移动区间4.4863–4.50013码/秒（广播4.5），两段均无瞬移、无旧时间戳移动心跳。两次summon与observer14792/bot59最终online0/group0回执齐全。原采集脚本将最终STOP区间也当恒速采样而误报，原false结果保留；同一原包的独立复算仅取两端均移动的区间，未重跑充数。没有图形客户端画面或战斗pull/pullback实测；后退验证覆盖共用方向/速度入口，不冒充战斗业务验收。
 
 北京时间05:29经现有零真人队列连续确认people0后发布，05:30:12完成；05:30:59独立验收唯一mangosd PID6587，运行/安装/候选MD5均`7a14ed7c753e6ba48d0c7b28d789ebaf`，3724/8086及世界握手正常，pending已清、新日志无崩溃/SQL错误；配置、root cron和既定维护任务hash未变，无SQL/reload。旧云二进制`d38a25441601b43023a671c8c07a8f96`保存在发布包的`mangosd.previous.20261212_052922.d38a25441601b43023a671c8c07a8f96`，可经同一零真人队列回退。完整证据在工作区`_agent_tmp/20261212_movement_delivery/`（NATIVE_ACCEPTANCE.json、build-final/BUILD_RECEIPT.json、cloud_check_result.json）；未剥离本地产物MD5`30f25ab8b7bd4305ea82dbb49c67514a`。实现commit5c711c6ad、回归commit443b449a；未git push。
+
+
+## 2026-12-12 DPS 特例迁移、完整工作区收尾与云端同步
+
+按站长要求优先复用已有表和逻辑：删除 `DpsFsm.cpp → SeparateOverload()` 及 29768 裸 gate，统一走 `AuraHazardRules` 和公共危险区逃离；Boss 爆发分别归 Curator/Prince/Kaelthas/Vexallus/Maulgar 目录，共享入口仅调度和通用施法准入。六遭遇焦点布尔合并为共享决策结果，Aran 复用现有规则，Boss/Add 查询保留每 tick 重评分并使用已知 GUID/有界空间查询。公共光环与饮食谓词去重；爆炸范围 Boss 查询也替换为共享有界查找。模块迁移 `51889886`，幂等过载增量 `4cf5929d`，其余既有待交付战斗改动和夹具整合 `51e71bd1`。
+
+完整冻结源码共 6024 文件，WSL Ubuntu-20.04 `/root/nb-build` 编译链接通过，构建前后源码校验一致；整理换行/尾随空白后再次增量构建，二进制与实际战斗使用版本完全一致：full `19708c78d4a702b22f2541e507420185`，strip `1804619da7545a360cc9a7d7ed403b35`。公共危险寻路、战斗分层、焦点、爆发、共享状态等相关回归通过；补齐旧 doubles 后招募50项（含500随机名册）、治疗急救、剩余血量仇恨254项、急救规划1835008个计划、爆炸移动4932项通过。历史文本抽取夹具仍有漂移，未声称全套绿。
+
+仅一场实际馆长战斗：10人原生拉怪，无强制仇恨/攻击，开战前完成含 id=0 随机组/巡逻的清场与回执；战斗189.8秒、最低Boss血量28.49%，最终团灭。唤醒快照24个、爆发成功10次，证明归属迁移后的执行路径生效，不代表稳定击杀；既有站位参数告警未在本轮追加修复或重测。脱战后观察者在副本外完整召回两遍，退组移除并正常登出，最终本轮11角色 online0/group0。准备失败的名册/专精锁冲突单独留证，不算实际测试次数。
+
+06:21 已按零真人队列完成云端发布并验收：进程/磁盘/候选MD5一致，3724/8086与握手正常，旧产物备份校验成功，队列清空、watchdog恢复。只增补缺失过载绑定（静态INSERT IGNORE，首写/重放验证），原299条ignore/prio、配置、root cron与既定维护均不变。未reload、未git push。原始构建、实战、SQL和发布回执保留 `_agent_tmp/dpsfsm_migration_20261212/`。
