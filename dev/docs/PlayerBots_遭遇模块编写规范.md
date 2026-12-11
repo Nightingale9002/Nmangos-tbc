@@ -51,6 +51,14 @@
 - 参考实现：`JanalaiTactics.h → ArenaCreatures()`（2026-12-05 用该模式替换了 4 处全图遍历）、`EncounterGroupRuntime.cpp → EnsureCombatReady()`（已知 GUID → 队友交战对象 → 120 码有界扫描）。
 - 多候选取“最低 GUID/最近者”的语义要保留，不能改成“第一个命中”。
 
+### Boss 爆发的归属（2026-12-12）
+
+Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放在对应 `encounters/<boss>/<boss>.cpp`。共享 `BossBurstControl` 只负责调用顺序和通用准入；`DpsFsm` 只传入既有职业动作与施法能力，不保存 Boss 身份或阶段判据。Curator、Prince、Kaelthas、Vexallus、Maulgar 已按此拆分。
+
+过载复用 `AuraHazardRules` 的既有参数表，`AuraHazardRules.cpp → TickSeparation()` 调用公共 `EscapeFromHazards()`；删除 FSM 中 `SeparateOverload()` 的独立半径与环形搜索。六个遭遇焦点布尔合并为 `EncounterTactics.cpp → UpdateFocus()` 的决策结果；Aran 的远程恢复判据继续使用 `CombatRules()`，无需另建重复策略。
+
+本轮已完成 WSL 完整编译链接及公共危险寻路、爆发策略、目标选择、AOE 准入等离线回归。游戏实战尚待共享本地服测试窗口；不能把离线结果记作副本实测。
+
 ## 四、移动、危险与所有权（禁止重复造轮子）
 
 - 走位/追击/回位/跳跃/脱困/击退/下落：复用 `BotMovement.h`、`BotMovementPrimitives.h`、`JumpAction`、`MotionMaster`。

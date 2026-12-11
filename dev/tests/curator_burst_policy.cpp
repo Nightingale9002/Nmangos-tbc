@@ -1,4 +1,5 @@
 #include "playerbot/BossBurstPolicy.h"
+#include "playerbot/encounters/prince/prince.h"
 #include <cassert>
 #include <iostream>
 int main() {
@@ -6,7 +7,7 @@ int main() {
     unsigned checks = 0;
     for (auto const hp : { 60.01f, 60.0f, 59.99f, 30.0f })
     {
-        assert(PrinceBurstReady(hp) == (hp != 60.01f));
+        assert(ai::prince::BurstReady(hp) == (hp != 60.01f));
         ++checks;
     }
     for (bool encounter : {false, true}) for (bool alive : {false, true})
