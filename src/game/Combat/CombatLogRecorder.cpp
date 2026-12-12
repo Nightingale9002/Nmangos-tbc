@@ -6,6 +6,7 @@
 #include "Combat/CombatLogRecorder.h"
 #ifdef ENABLE_PLAYERBOTS
 #include "playerbot/strategy/DpsFsm.h"
+#include "playerbot/CombatCooldowns.h"
 #endif
 
 #include "Config/Config.h"
@@ -193,6 +194,10 @@ namespace combatlog
         if (!damage || !victim)
             return;
 
+#ifdef ENABLE_PLAYERBOTS
+        ai::combatcooldowns::ObserveDamage(dealer, victim, damage, type == DOT);
+#endif
+
         // [仿真 2026-10-19] 只记"玩家/宠物/图腾 打 敌对单位"的时间戳（不受日志开关影响）
         if (AsPlayer(dealer) && victim->GetTypeId() == TYPEID_UNIT)
         {
@@ -235,6 +240,7 @@ namespace combatlog
 
 #ifdef ENABLE_PLAYERBOTS
         ai::dpsfsm::ObserveHealCastSuccess(caster, spell->Id);
+        ai::combatcooldowns::ObserveCast(caster, spell);
 #endif
         WriteLine("SPELL_CAST_SUCCESS", caster, target, spell->Id, 0, 0, 0);
     }
