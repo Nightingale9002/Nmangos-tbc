@@ -7,7 +7,7 @@
 
 enum
 {
-    MAX_ENCOUNTER                   = 2,
+    MAX_GRUUL_ENCOUNTERS            = 2,
     MAX_COUNCIL                     = 5,
 
     // Encounter Status
@@ -43,7 +43,7 @@ class instance_gruuls_lair : public ScriptedInstance
         void Load(const char* chrIn) override;
 
     private:
-        uint32 m_auiEncounter[MAX_ENCOUNTER];
+        uint32 m_auiEncounter[MAX_GRUUL_ENCOUNTERS];
         std::string m_strSaveData;
 };
 
