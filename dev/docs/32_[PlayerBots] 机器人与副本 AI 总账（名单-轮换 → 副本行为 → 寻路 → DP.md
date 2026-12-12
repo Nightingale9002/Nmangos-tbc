@@ -14,6 +14,16 @@
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
+### 2026-12-12 顺劈死亡学习
+
+`CombatLogRecorder.cpp → OnDeath()` 在原生致死事件中调用 `CleaveLearning.cpp → ObserveDeath()`；真人或bot被未由玩家控制的怪物顺劈击杀即可学习，不要求队内有萨满或观察bot，也不依赖副本战斗日志开关。技能名含Cleave/顺劈，且具有伤害效果和原生正面锥/近战顺劈选敌属性才纳入；同名纯破甲、普通平砍、其他链式伤害及非正面圆形AOE不误学。
+
+新增模块角色库迁移 `sql/characters/20261212_cleave_learning.sql`，空表 `ai_playerbot_cleave(map,entry,spell)`；`map=0` 精确表示东部王国，不作通配。`PlayerbotAIConfig.cpp → Initialize()` 在启动时载入，运行时对相同地图/怪物模板/技能共享去重、`INSERT IGNORE`保留已有行；一次真实死亡后同图其他bot立即可用，下次开服继续保留，不改ignore/prio。
+
+`HazardsValue.cpp → FrontConeHazard()/HazardsValue::Calculate()` 将学习得到的法术范围接进公共FrontCone及既有危险快照，覆盖非坦克近战、远程、治疗。维持既有正面半平面，半径取法术原生范围加双方combat reach及原有1码余量，不小于默认近战包络；只在附近40码有界空间查询中找已交战的活怪。`FrontConeBlocks()`按实时怪物坐标/朝向复核，死亡、脱战或改打本人时不保留过期危险；被直接追击者继续使用现有逃向坦克流程。站桩施法也经原有生存层退出危险，路线及执行复用公共Hazard/MotionMaster，不增加移动执行器或Boss专属分支。
+
+离线验证：顺劈生产函数40项（含重启载入、地图0、同模板跨实例、重复/并发死亡去重、实时朝向及危险快照）、原有正面豁免6项、公共危险路线328项及9个负对照通过；世界/SQL/导航接口为显式替身，不当作实战。旧绕背抽取夹具因缺少近期公共接口替身不能编译，未扩修、未记为通过。本地建表及复跑完成，0条学习数据；WSL Ubuntu-20.04完整构建及链接RC0，6045份冻结输入前后0差异、无额外编译输入，full MD5 `1f4ae5ec3a68e629de2daa2262d3d05b`、strip `2c60e0b4942398cbf04556dd08ae15dc`。回执在工作区 `_agent_tmp/20261212_cleave_learning/`。本轮属于通用学习/公共危险模型，没有副本专属策略改动，未做副本实战、未部署云端。
+
 ### 2026-12-12 坦克控怪间距与旧法师补学传送门
 
 `PartyControl.h → IsTankSeparationControl()/HasTankSeparationControl()` 为坦克拉离控怪单独筛选控制类型，`PossibleAttackTargetsValue.cpp → ShouldKeepCrowdControlDistance()` 与 `EncounterPositioning.h → TankCrowdControlPoint()` 复用该判据。恐惧、放逐及其读条/短恢复窗口不再要求拉开怪群；变羊、闷棍、睡眠、冰冻、束缚等仍按原规则保持间距。伤害保护继续使用原有长控制判据，不能借此向恐惧或放逐目标放开输出。仅已落地的相关控制触发整包拉离，公共移动及空间查询范围沿用既有实现。

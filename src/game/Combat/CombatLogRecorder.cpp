@@ -7,6 +7,7 @@
 #ifdef ENABLE_PLAYERBOTS
 #include "playerbot/strategy/DpsFsm.h"
 #include "playerbot/CombatCooldowns.h"
+#include "playerbot/CleaveLearning.h"
 #endif
 
 #include "Config/Config.h"
@@ -250,6 +251,9 @@ namespace combatlog
         if (!victim)
             return;
 
+#ifdef ENABLE_PLAYERBOTS
+        ai::cleave::ObserveDeath(killer, victim, spell);
+#endif
         WriteLine("UNIT_DIED", killer, victim, spell ? spell->Id : 0, 0, 0, 0);
     }
 
