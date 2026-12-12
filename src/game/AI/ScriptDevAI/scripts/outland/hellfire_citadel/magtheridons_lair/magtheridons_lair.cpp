@@ -57,12 +57,27 @@ void instance_magtheridons_lair::OnCreatureCreate(Creature* pCreature)
             m_npcEntryGuidStore[NPC_MAGTHERIDON] = pCreature->GetObjectGuid();
             break;
         case NPC_CHANNELER:
-            m_lChannelerGuidList.push_back(pCreature->GetDbGuid());
-            break;
+            if (std::find(m_lChannelerGuidList.begin(), m_lChannelerGuidList.end(), pCreature->GetDbGuid()) == m_lChannelerGuidList.end())
+                m_lChannelerGuidList.push_back(pCreature->GetDbGuid());
+            [[fallthrough]];
         case NPC_BURNING_ABYSSAL:
-            m_abyssalTemporaryGuids.push_back(pCreature->GetObjectGuid());
+        case NPC_QUAKE_TRIGGER:
+        case NPC_DEBRIS_TRIGGER:
+        {
+            auto& guids = m_npcEntryGuidCollection[pCreature->GetEntry()];
+            if (std::find(guids.begin(), guids.end(), pCreature->GetObjectGuid()) == guids.end())
+                guids.push_back(pCreature->GetObjectGuid());
             break;
+        }
     }
+}
+
+void instance_magtheridons_lair::OnCreatureDespawn(Creature* creature)
+{
+    if (creature->GetEntry() != NPC_BURNING_ABYSSAL && creature->GetEntry() != NPC_DEBRIS_TRIGGER)
+        return;
+    auto& guids = m_npcEntryGuidCollection[creature->GetEntry()];
+    guids.erase(std::remove(guids.begin(), guids.end(), creature->GetObjectGuid()), guids.end());
 }
 
 void instance_magtheridons_lair::OnCreatureGroupDespawn(CreatureGroup* pGroup, Creature* /*pCreature*/)
@@ -95,13 +110,35 @@ void instance_magtheridons_lair::OnObjectCreate(GameObject* pGo)
             m_lColumnGuidList.push_back(pGo->GetObjectGuid());
             break;
         case GO_MANTICRON_CUBE:
-            m_lCubeGuidList.push_back(pGo->GetObjectGuid());
-            break;
+            pGo->ApplyModFlag(GAMEOBJECT_FLAGS, GO_FLAG_NO_INTERACT, GetData(TYPE_MAGTHERIDON_EVENT) != IN_PROGRESS);
+            [[fallthrough]];
         case GO_MAGHERIDON_BLAZE:
-            m_lBlazeGuidList.push_back(pGo->GetObjectGuid());
+        {
+            auto& guids = m_goEntryGuidCollection[pGo->GetEntry()];
+            if (std::find(guids.begin(), guids.end(), pGo->GetObjectGuid()) == guids.end())
+                guids.push_back(pGo->GetObjectGuid());
             break;
-
+        }
     }
+}
+
+void instance_magtheridons_lair::OnObjectDespawn(GameObject* go)
+{
+    if (go->GetEntry() != GO_MAGHERIDON_BLAZE)
+        return;
+    auto& guids = m_goEntryGuidCollection[GO_MAGHERIDON_BLAZE];
+    guids.erase(std::remove(guids.begin(), guids.end(), go->GetObjectGuid()), guids.end());
+}
+
+void instance_magtheridons_lair::SetData64(uint32 cubeGuidLow, uint64 playerGuid)
+{
+    m_cubeUsers[cubeGuidLow] = playerGuid;
+}
+
+uint64 instance_magtheridons_lair::GetData64(uint32 cubeGuidLow) const
+{
+    auto const it = m_cubeUsers.find(cubeGuidLow);
+    return it == m_cubeUsers.end() ? 0 : it->second;
 }
 
 void instance_magtheridons_lair::SetData(uint32 uiType, uint32 uiData)
@@ -120,13 +157,16 @@ void instance_magtheridons_lair::SetData(uint32 uiType, uint32 uiData)
                     SetData(TYPE_CHANNELER_EVENT, DONE);
                     break;
                 case IN_PROGRESS:
+                    if (m_auiEncounter[uiType] == IN_PROGRESS)
+                        return;
+                    m_auiEncounter[uiType] = IN_PROGRESS;
                     // Set boss in combat
                     if (Creature* pMagtheridon = GetSingleCreatureFromStorage(NPC_MAGTHERIDON))
                         if (pMagtheridon->IsAlive())
                             pMagtheridon->AI()->SendAIEvent(AI_EVENT_CUSTOM_A, pMagtheridon, pMagtheridon);
                     // Enable cubes
-                    for (GuidList::const_iterator itr = m_lCubeGuidList.begin(); itr != m_lCubeGuidList.end(); ++itr)
-                        DoToggleGameObjectFlags(*itr, GO_FLAG_NO_INTERACT, false);
+                    for (ObjectGuid guid : m_goEntryGuidCollection[GO_MANTICRON_CUBE])
+                        DoToggleGameObjectFlags(guid, GO_FLAG_NO_INTERACT, false);
                     break;
                 case SPECIAL:
                     // Collapse the hall - don't store this value
@@ -206,6 +246,7 @@ void instance_magtheridons_lair::FailBoss()
     // Reset Timers and stages
     m_uiCageBreakTimer = 0;
     m_uiCageBreakStage = 0;
+    m_auiEncounter[TYPE_MAGTHERIDON_EVENT] = NOT_STARTED;
     SetData(TYPE_CHANNELER_EVENT, NOT_STARTED);
 
     // Reset door on Fail
@@ -218,24 +259,26 @@ void instance_magtheridons_lair::FailBoss()
     }
 
     // Reset cubes
-    for (GuidList::const_iterator itr = m_lCubeGuidList.begin(); itr != m_lCubeGuidList.end(); ++itr)
-        DoToggleGameObjectFlags(*itr, GO_FLAG_NO_INTERACT, true);
+    for (ObjectGuid guid : m_goEntryGuidCollection[GO_MANTICRON_CUBE])
+        DoToggleGameObjectFlags(guid, GO_FLAG_NO_INTERACT, true);
+    m_cubeUsers.clear();
 
     // Despawn all Blaze objects
-    for (GuidList::const_iterator itr = m_lBlazeGuidList.begin(); itr != m_lBlazeGuidList.end(); ++itr)
+    auto const blazes = m_goEntryGuidCollection[GO_MAGHERIDON_BLAZE];
+    for (ObjectGuid guid : blazes)
     {
-        if (GameObject* pBlaze = instance->GetGameObject(*itr))
+        if (GameObject* pBlaze = instance->GetGameObject(guid))
             pBlaze->AddObjectToRemoveList();
     }
 
     // Despawn all abyssals
-    for (ObjectGuid& guid : m_abyssalTemporaryGuids)
+    auto const abyssals = m_npcEntryGuidCollection[NPC_BURNING_ABYSSAL];
+    for (ObjectGuid guid : abyssals)
         if (Creature* creature = instance->GetCreature(guid))
             creature->ForcedDespawn();
 
     // Despawn and Respawn all Channelers for 30 seconds
     RespawnDbGuids(m_lChannelerGuidList, 30);
-    m_lChannelerGuidList.clear();
 
     if (Creature* pMagtheridon = GetSingleCreatureFromStorage(NPC_MAGTHERIDON))
     {

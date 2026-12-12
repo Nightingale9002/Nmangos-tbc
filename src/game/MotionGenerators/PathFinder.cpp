@@ -292,6 +292,40 @@ bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool force
     return true;
 }
 
+bool PathFinder::CalculateAvoiding(Vector3 const& start, Vector3 const& dest, std::vector<Obstacle> const& obstacles)
+{
+    if (obstacles.empty())
+        return calculate(start, dest);
+
+    auto blocked = [&](Vector3 const& point)
+    {
+        for (Obstacle const& obstacle : obstacles)
+        {
+            float const x = point.x - obstacle.center.x, y = point.y - obstacle.center.y;
+            if (x * x + y * y <= obstacle.radius * obstacle.radius)
+                return true;
+        }
+        return false;
+    };
+    clear();
+    m_pathExecutable = false;
+    m_type = PATHFIND_NOPATH;
+    if (!m_sourceUnit || m_sourceUnit->GetTransport() || !UsesGroundClearance() || blocked(dest))
+        return false;
+
+    m_obstacles = &obstacles;
+    bool const calculated = calculate(start, dest);
+    m_obstacles = nullptr;
+    m_polyLength = 0;
+    if (calculated && IsPathExecutable() && (!IsPathComplete() || !blocked(getActualEndPosition())))
+        return true;
+
+    clear();
+    m_type = PATHFIND_NOPATH;
+    m_pathExecutable = false;
+    return false;
+}
+
 #ifdef ENABLE_PLAYERBOTS
 void PathFinder::setArea(uint32 mapId, float x, float y, float z, uint32 area, float range)
 {
@@ -1381,6 +1415,7 @@ void PathFinder::ConstrainGroundPath()
     //   并让该 bot 冷却 1 秒，避免后续寻路重复烧同样的钱。
     uint32 const nowMs = WorldTimer::getMSTime() ? WorldTimer::getMSTime() : 1;
     uint32 const budgetGuid = m_sourceUnit->GetGUIDLow();
+    if (!m_obstacles)
     {
         std::lock_guard<std::mutex> lock(GroundBudgetMutex());
         auto const it = GroundBudgetUntil().find(budgetGuid);
@@ -1412,11 +1447,15 @@ void PathFinder::ConstrainGroundPath()
             {to[2] - from[2], to[0] - from[0], to[1] - from[1]}, radius, verticalRadius / radius};
         return dynamicOnly ? map->SweepCapsuleDynamic(capsule) : map->SweepCapsule(capsule);
     };
+    std::vector<Query::Obstacle> obstacles;
+    if (m_obstacles)
+        for (Obstacle const& obstacle : *m_obstacles)
+            obstacles.push_back({{obstacle.center.y, obstacle.center.z, obstacle.center.x}, obstacle.radius});
     Query query(*m_navMesh, *m_navMeshQuery, m_filter, body.height, body.width * 0.5f,
         [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
             { return sweep(true, a, b, bottom, top, radius); },
         [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
-            { return sweep(false, a, b, bottom, top, radius); });
+            { return sweep(false, a, b, bottom, top, radius); }, &obstacles);
     auto detour = [](Vector3 const& p) { return Query::Point{{p.y, p.z, p.x}}; };
     auto world = [](Query::Point const& p) { return Vector3(p[2], p[0], p[1]); };
     query.SetBudgetUs(20000);
@@ -1446,11 +1485,12 @@ void PathFinder::ConstrainGroundPath()
     }
     if (query.BudgetWasSpent())
     {
+        if (!m_obstacles)
         {
             std::lock_guard<std::mutex> lock(GroundBudgetMutex());
             GroundBudgetUntil()[budgetGuid] = nowMs + 1000;
         }
-        if (constrained.size() < 2)
+        if (!m_obstacles && constrained.size() < 2)
         {
             // 连一步都没证明：保留原生 navmesh 路径，本 tick 不再重烧。
             m_pathExecutable = true;

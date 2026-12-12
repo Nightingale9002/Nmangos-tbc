@@ -7,14 +7,14 @@
 
 enum
 {
-    MAX_ENCOUNTER               = 2,
-
     TYPE_MAGTHERIDON_EVENT      = 0,
     TYPE_CHANNELER_EVENT        = 1,
 
     NPC_MAGTHERIDON             = 17257,
     NPC_CHANNELER               = 17256,
     NPC_BURNING_ABYSSAL         = 17454,
+    NPC_QUAKE_TRIGGER           = 17474,
+    NPC_DEBRIS_TRIGGER          = 17516,
 
     GO_MANTICRON_CUBE           = 181713,
     GO_DOODAD_HF_MAG_DOOR01     = 183847,
@@ -44,23 +44,25 @@ class instance_magtheridons_lair : public ScriptedInstance
         void FailBoss();
 
         void OnCreatureCreate(Creature* pCreature) override;
+        void OnCreatureDespawn(Creature* creature) override;
         void OnObjectCreate(GameObject* pGo) override;
+        void OnObjectDespawn(GameObject* go) override;
         void OnCreatureGroupDespawn(CreatureGroup* pGroup, Creature* pCreature) override;
 
         void SetData(uint32 uiType, uint32 uiData) override;
         uint32 GetData(uint32 uiType) const override;
+        void SetData64(uint32 cubeGuidLow, uint64 playerGuid) override;
+        uint64 GetData64(uint32 cubeGuidLow) const override;
 
         void Update(const uint32 diff) override;
 
     private:
+        static constexpr uint32 MAX_ENCOUNTER = 2;
         uint32 m_auiEncounter[MAX_ENCOUNTER];
 
         std::vector<uint32> m_lChannelerGuidList;
-        GuidVector m_abyssalTemporaryGuids;
-
         GuidList m_lColumnGuidList;
-        GuidList m_lCubeGuidList;
-        GuidList m_lBlazeGuidList;
+        std::map<uint32, uint64> m_cubeUsers;
 
         uint32 m_uiRandYellTimer;
         uint32 m_uiCageBreakTimer;

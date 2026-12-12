@@ -215,6 +215,20 @@ struct boss_magtheridonAI : public CombatAI
         SetCombatScriptStatus(false);
     }
 
+    bool GetSpellCastForecast(uint32 spell, uint32& remaining) const override
+    {
+        if (spell != SPELL_BLASTNOVA || !m_creature->IsInCombat() || HasReactState(REACT_PASSIVE))
+            return false;
+        SpellEntry const* info = sSpellTemplate.LookupEntry<SpellEntry>(spell);
+        if (!info)
+            return false;
+        uint32 category, gcd;
+        bool permanent;
+        m_creature->GetCooldownRemainingMs(*info, remaining, category, gcd, permanent);
+        remaining = std::max({remaining, category, gcd});
+        return !permanent;
+    }
+
     void HandlePhaseTransition()
     {
         uint32 timer = 0;
@@ -343,34 +357,21 @@ struct mob_hellfire_channelerAI : public CombatAI
 /*######
 ## go_manticron_cube
 ######*/
-struct go_manticron_cubeAI : public GameObjectAI
-{
-    go_manticron_cubeAI(GameObject* go) : GameObjectAI(go), m_lastUser(ObjectGuid()) {}
-
-    ObjectGuid m_lastUser;
-
-    void SetManticronCubeUser(ObjectGuid user) { m_lastUser = user; }
-    Player* GetManticronCubeLastUser() const { return m_go->GetMap()->GetPlayer(m_lastUser); }
-};
-
 bool GOUse_go_manticron_cube(Player* player, GameObject* go)
 {
     // already exhausted: cannot use the cube again
     if (player->HasAura(SPELL_MIND_EXHAUSTION))
         return true;
 
-    go_manticron_cubeAI* ai = static_cast<go_manticron_cubeAI*>(go->AI());
-    Player* lastUser = ai->GetManticronCubeLastUser();
-
-    // cube busy (someone else or self still channeling): failed click also applies exhaustion
-    if (lastUser && lastUser->HasAura(SPELL_SHADOW_GRASP))
+    if (auto* pInstance = static_cast<ScriptedInstance*>(go->GetInstanceData()))
     {
-        player->CastSpell(nullptr, SPELL_MIND_EXHAUSTION, TRIGGERED_OLD_TRIGGERED);
-        return true;
-    }
-
-    if (ScriptedInstance* pInstance = (ScriptedInstance*)go->GetInstanceData())
-    {
+        Player* lastUser = go->GetMap()->GetPlayer(pInstance->GetGuid(go->GetGUIDLow()));
+        // A second use while the native channel is active incurs exhaustion.
+        if (lastUser && lastUser->HasAura(SPELL_SHADOW_GRASP))
+        {
+            player->CastSpell(nullptr, SPELL_MIND_EXHAUSTION, TRIGGERED_OLD_TRIGGERED);
+            return true;
+        }
         if (pInstance->GetData(TYPE_MAGTHERIDON_EVENT) != IN_PROGRESS)
             return true;
 
@@ -381,7 +382,7 @@ bool GOUse_go_manticron_cube(Player* player, GameObject* go)
 
             // the real spell is cast by player - casts SPELL_SHADOW_GRASP_VISUAL
             player->CastSpell(nullptr, SPELL_SHADOW_GRASP, TRIGGERED_NONE);
-            ai->SetManticronCubeUser(player->GetObjectGuid());
+            pInstance->SetGuid(go->GetGUIDLow(), player->GetObjectGuid());
         }
     }
 
@@ -465,7 +466,6 @@ void AddSC_boss_magtheridon()
     pNewScript = new Script;
     pNewScript->Name = "go_manticron_cube";
     pNewScript->pGOUse = &GOUse_go_manticron_cube;
-    pNewScript->GetGameObjectAI = &GetNewAIInstance<go_manticron_cubeAI>;
     pNewScript->RegisterSelf();
 
     RegisterSpellScript<ShadowGraspCube>("spell_shadow_grasp_cube");

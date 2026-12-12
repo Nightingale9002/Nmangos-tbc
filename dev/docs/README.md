@@ -62,5 +62,6 @@
 - [PlayerBots_邪蹄策略.md](<PlayerBots_邪蹄策略.md>) - 邪蹄职责口径（术士撒种只打小怪、坦克聚怪放奉献）、现状缺口与云端基线
 - [PlayerBots_埃兰策略.md](<PlayerBots_埃兰策略.md>) - 埃兰水元素交给术士放逐、未被控照常打；控制层被 add 焦点旁路的现状与待验收
 - [PlayerBots_王子策略.md](<PlayerBots_王子策略.md>) - 王子现有机制覆盖、地狱火/虚弱缺口，以及全图扫描与实测性能数据
+- [PlayerBots_马瑟里顿策略.md](<PlayerBots_马瑟里顿策略.md>) - 三坦导魔者分工、魔方轮换、火区与击退路线
 - [movement_ownership_refactor.md](<movement_ownership_refactor.md>) - Boss 移动意图、公共座位执行接口与所有权迁移及验证
 - [提交审查_20261209起.md](<提交审查_20261209起.md>) - 从 PlayerBots f2c4d7b 起的两天提交意图、实现、发现与审查进度

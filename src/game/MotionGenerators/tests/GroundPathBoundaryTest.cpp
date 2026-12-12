@@ -91,6 +91,28 @@ int main()
     check(tallClear.Trace(start, target, end, &surface), "surface-following trace remains executable");
     check(surface.size() > 2 && dynamicSweeps > 1 && staticSweeps > 1,
         "surface-following trace retains per-step sweeps");
+
+    std::vector<Q::Obstacle> fire{{{{7, 0, 10}}, 2.5f}};
+    auto clear = [](auto const&, auto const&, float, float, float) { return 1.f; };
+    Q avoiding(*mesh, query, filter, 1.95f, .3f, clear, clear, &fire);
+    check(!avoiding.Trace(start, target, end) && end.point[0] < 4.5f, "fire stops a direct trace before contact");
+    check(avoiding.FindRoute(start, target, route), "native search routes around fire inside a single polygon");
+    check(route.size() >= 3 && route.back().point == target, "fire detour reaches the original destination");
+    for (size_t i = 1; i < route.size(); ++i)
+        check(avoiding.Trace(route[i - 1], route[i].point, end), "smoothing keeps fire detour edges clear");
+    check(ground.Trace(start, target, end), "query-local fire does not alter shared navigation");
+    Q::Vertex inFire{{{7.9f, 0, 10}}, start.ref};
+    check(!avoiding.Trace(inFire, start.point, end) && end.point == inFire.point, "escape does not go deeper into fire");
+    check(avoiding.FindRoute(inFire, target, route), "mover already in fire can leave it");
+    Q::Vertex west{{{1, 0, 10}}, start.ref};
+    target = {{19.5f, 0, 10}};
+    fire[0].center = {{10.25f, 0, 10}};
+    fire[0].radius = 9.1f;
+    fire.push_back({{{10.25f, 0, 1}}, 8.5f});
+    fire.push_back({{{10.25f, 0, 19}}, 8.5f});
+    check(!avoiding.FindRoute(west, target, route), "overlapping fire can fully divide a floor");
+    for (size_t i = 1; i < route.size(); ++i)
+        check(avoiding.Trace(route[i - 1], route[i].point, end), "blocked fire route returns a proved prefix");
     dtFreeNavMesh(mesh);
     std::printf("GroundPathBoundary checks=%u\n", checks);
 }

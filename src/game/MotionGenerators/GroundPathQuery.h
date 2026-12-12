@@ -24,6 +24,7 @@ namespace Movement
     public:
         using Point = std::array<float, 3>;
         struct Vertex { Point point; dtPolyRef ref; };
+        struct Obstacle { Point center; float radius; };
         using Sweep = std::function<float(Point const&, Point const&, float, float, float)>;
         struct Statistics { unsigned traces = 0, expanded = 0; };
         Statistics const& GetStatistics() const { return m_statistics; }
@@ -49,9 +50,10 @@ namespace Movement
         bool BudgetWasSpent() const { return m_budgetSpent; }
 
         GroundPathQuery(dtNavMesh const& mesh, dtNavMeshQuery const& query, dtQueryFilter const& filter,
-                        float height, float radius, Sweep dynamicSweep, Sweep staticSweep)
+                        float height, float radius, Sweep dynamicSweep, Sweep staticSweep,
+                        std::vector<Obstacle> const* obstacles = nullptr)
             : m_mesh(mesh), m_query(query), m_filter(filter), m_height(height), m_radius(radius),
-              m_dynamicSweep(dynamicSweep), m_staticSweep(staticSweep) {}
+              m_dynamicSweep(dynamicSweep), m_staticSweep(staticSweep), m_obstacles(obstacles) {}
 
         // Every accepted edge has a real connected navmesh ray, additional
         // radius clearance, and clearance against currently present obstacles.
@@ -118,9 +120,11 @@ namespace Movement
                 float const bakedRadius = std::min(header->walkableRadius, nextHeader->walkableRadius);
                 if (!RadiusClear(end, next, std::max(0.f, m_radius - bakedRadius)))
                     return false;
-                float fraction = dynamicClear ? 1.f : m_dynamicSweep(end.point, next, m_height * 0.5f, m_height, m_radius);
+                float fraction = ObstacleContact(end.point, next);
+                if (fraction > 0.f && !dynamicClear)
+                    fraction = std::min(fraction, m_dynamicSweep(end.point, next, m_height * 0.5f, m_height, m_radius));
                 float const bakedHeight = std::min(header->walkableHeight, nextHeader->walkableHeight);
-                if (m_height > bakedHeight && !(staticClear && bakedHeight >= clearBottom))
+                if (fraction > 0.f && m_height > bakedHeight && !(staticClear && bakedHeight >= clearBottom))
                     fraction = std::min(fraction, m_staticSweep(end.point, next, bakedHeight, m_height, m_radius));
                 fraction = std::clamp(fraction, 0.f, 1.f);
                 if (fraction < 1.f)
@@ -182,6 +186,7 @@ namespace Movement
             std::vector<Vertex> bestTail;
             float bestDistance = dtVdist2D(start.point.data(), target.data());
             bool complete = false;
+            unsigned obstacleConnections = 0;
             while (!open.empty())
             {
                 if (BudgetExhausted())
@@ -198,8 +203,14 @@ namespace Movement
                 // Long visibility tests at every expanded lattice node turn a
                 // closed doorway into thousands of redundant long sweeps.
                 // Probe once at the start, then connect only near the goal.
-                bool const connected = (current == 0 || dtVdist2D(node.vertex.point.data(), target.data()) <= step * 1.5f) &&
-                    Trace(node.vertex, target, reachable, &tail);
+                bool tryConnection = current == 0 || dtVdist2D(node.vertex.point.data(), target.data()) <= step * 1.5f;
+                if (!tryConnection && m_obstacles && !m_obstacles->empty() && obstacleConnections < 6
+                    && ObstacleContact(node.vertex.point, target) >= 1.f)
+                {
+                    ++obstacleConnections;
+                    tryConnection = true;
+                }
+                bool const connected = tryConnection && Trace(node.vertex, target, reachable, &tail);
                 float const distance = dtVdist2D(reachable.point.data(), target.data());
                 if (distance < bestDistance || connected)
                 {
@@ -224,6 +235,8 @@ namespace Movement
                         int const nx = node.x + x, ny = node.y + y;
                         next[0] = origin.point[0] + nx * step;
                         next[2] = origin.point[2] + ny * step;
+                        if (ObstacleContact(node.vertex.point, next) < 1.f)
+                            continue;
                         // Use the actual navmesh floor for the next lattice
                         // point; the edge still has to cross connected polygons.
                         dtPolyRef visited[64]; int count = 0; float hit = 0.f, normal[3];
@@ -305,6 +318,34 @@ namespace Movement
         }
 
     private:
+        // Obstacles are horizontal circles in the caller's current surface.
+        // A mover hit by a newly spawned obstacle can walk out along an edge
+        // that never moves it deeper. All other edges stop at first contact.
+        float ObstacleContact(Point const& from, Point const& to) const
+        {
+            if (!m_obstacles || m_obstacles->empty()) return 1.f;
+            float const dx = to[0] - from[0], dy = to[2] - from[2];
+            float const lengthSquared = dx * dx + dy * dy;
+            if (lengthSquared <= 1e-8f) return 1.f;
+            float first = 1.f;
+            for (Obstacle const& obstacle : *m_obstacles)
+            {
+                float const x = from[0] - obstacle.center[0], y = from[2] - obstacle.center[2];
+                float const outside = x * x + y * y - obstacle.radius * obstacle.radius;
+                float const heading = x * dx + y * dy;
+                if (heading >= 0.f) continue;
+                if (outside <= 0.f) return 0.f;
+                float const discriminant = heading * heading - lengthSquared * outside;
+                if (discriminant >= 0.f)
+                {
+                    float const contact = outside / (-heading + std::sqrt(discriminant));
+                    if (contact <= 1.f)
+                        first = std::min(first, std::min(contact, std::nextafter(1.f, 0.f)));
+                }
+            }
+            return first;
+        }
+
         bool JoinSurface(Vertex const& start, Vertex& joined) const
         {
             joined = start;
@@ -324,7 +365,8 @@ namespace Movement
             // Preserve physical floor height over this short horizontal join.
             projection[1] = start.point[1];
             float const bottom = m_radius * 0.01f;
-            if (m_dynamicSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
+            if (ObstacleContact(start.point, projection) < 1.f
+                || m_dynamicSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
                 || m_staticSweep(start.point, projection, bottom, m_height, m_radius) < 1.f)
                 return false;
             joined.point = projection;
@@ -383,6 +425,7 @@ namespace Movement
         dtQueryFilter const& m_filter;
         float m_height, m_radius;
         Sweep m_dynamicSweep, m_staticSweep;
+        std::vector<Obstacle> const* m_obstacles;
         mutable Statistics m_statistics;
         mutable unsigned long long m_deadlineUs = 0;
         mutable unsigned m_budgetChecks = 0;

@@ -73,6 +73,8 @@ enum PathType
 class PathFinder
 {
     public:
+        struct Obstacle { Vector3 center; float radius; };
+
         PathFinder(Unit const* owner, bool ignoreNormalization = false);
         ~PathFinder();
 
@@ -80,6 +82,9 @@ class PathFinder
         // return: true if new path was calculated, false otherwise (no change needed)
         bool calculate(float destX, float destY, float destZ, bool forceDest = false, bool straightLine = false); // transfers coorddinates from global to local space if on transport - use other func if coords are already in transport space
         bool calculate(Vector3 const& start, Vector3 const& dest, bool forceDest = false, bool straightLine = false);
+        // Horizontal obstacles on the requested walking surface. The search and
+        // its smoothing use these circles without modifying any navigation tile.
+        bool CalculateAvoiding(Vector3 const& start, Vector3 const& dest, std::vector<Obstacle> const& obstacles);
 
         // compute a straight path to some random point in max range
         void ComputePathToRandomPoint(Vector3 const& startPoint, float maxRange);
@@ -142,6 +147,7 @@ class PathFinder
 
         bool                    m_ignoreNormalization;
         bool                    m_pathExecutable = false;
+        std::vector<Obstacle> const* m_obstacles = nullptr;
 
         dtQueryFilter m_filter;                     // use single filter for all movements, update it when needed
 
