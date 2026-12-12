@@ -1248,3 +1248,13 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 
 **验证**：本地 `Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0、`error:` 0，产物 MD5 `e56f081760acd333d4971847ac0a935b`；模块提交 `f5d98556`。**未安装、未重启、未部署、未做游戏内验收。**
 **遗留**：起手位接近不再走 `FindNearestCombatPosition` 的安全点求解（按站长口径"MoveChase 就够"）；若实测发现接近途中会踩地板危险/未参战怪仇恨圈，再补一次"接近前安全检查"。
+
+### 2026-12-12 pull 误清战斗状态与暴风雪引导重评
+
+站长反馈：`pull` 导致自己脱战；两怪一级暴风雪补减速可以保留，但怪离开落点应打断，仇恨足够后应打断一级改放最高已学等级。
+
+- `PullActions.cpp → PullRequestAction::Execute()` 与 `PullStrategy.cpp → RequestPull()` 原先调用 `PullStrategy.h → ClearStalePartyCombat()`：仅凭没有近战 victim/attackers，就对本人和同图组员（含真人）直接 `ClearInCombat()`，前者甚至在目标过远或无效拒绝之前执行。治疗/远程可以只有敌对引用或战斗计时，核心 `CombatManager.cpp → Update()` 才拥有这些脱战条件。现移除清理函数与两处调用，保留 `HasCombatEnemy()` 的接怪分流职责，脱战归核心处理。
+- `DpsFsm.cpp → TickChannelReeval()` 原先只接受 `SPELL_STATE_CASTING`，漏掉核心实际引导状态 `SPELL_STATE_CHANNELING`；`PlayerbotAI.cpp → ai::dpsfsm::Update()` 的提前观察入口又只覆盖暗牧，法师会被整段施法等待挡住。现 `CheckChannelCast()` 在施法等待前覆盖法师与暗牧，每秒通过 `AdmittedAreaCast()` 检查原地面落点；足迹不再有效、控场或仇恨门不通过时取消引导并释放等待。
+- `DpsFsm.cpp → UpgradeBlizzardChannel()` 对一级暴风雪按实际落点复用群攻目标数（`aoe_pack` 默认 3）、免疫/控场/接战与共享仇恨门禁，再通过最高已学等级的冷却、GCD 及原生 `CanCastSpell()` 法力/射程/视线等检查。替代法术可发才打断一级，经 `CastIdAt()` 发出并记账。`FsmAreaCanAffect()` 新增可选目标数入参供同一空间查询复用，原调用默认仍为 2；两怪一级减速选择不变。
+
+离线回归：`TankPullOrdersTest.py` 完整命令 327 项通过，恢复旧强制清战斗实现有 8 项失败；`ManualPullProgressTest.py` 78 项通过；`TankCombatPickupTest.py` 20 场景/40 项通过。`GlobalAreaThreatFsmTest.py` 使用核心原生状态枚举、生产观察/重评/足迹与施法包装函数，107 项通过，旧读条状态、旧暗牧入口与无升级三种负对照均被拒绝；`FsmDispatchTest.py` 100 项通过，急救/宁静回归通过。世界、逐怪仇恨答案与原生施法结果为显式替身，不代表游戏实测。WSL `Ubuntu-20.04` / `/root/nb-build` 完整构建 `mangosd` RC0、编译错误 0，产物 MD5 `87417a008a2598287f14d3ba2a9f2e99`；本轮六个生产文件构建前后散列不变。`ShadowDotTimingTest.py` 44 项有 3 项既有失败：旧夹具用生产已不存在的 `singleTargetOnly` 隔离单目标，连带两个填充断言失败；修改前后完整运行失败集合一致，相关暗牧生产函数未改。遵守站长明确命令，未运行本地副本测试，未安装、未重启、未部署云端。
