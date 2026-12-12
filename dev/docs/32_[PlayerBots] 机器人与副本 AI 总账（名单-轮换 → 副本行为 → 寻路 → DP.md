@@ -336,6 +336,16 @@ MaulgarMovement.h → Prepare()/RangedStagingRoute() 与 MaulgarOpening.h → Pl
 
 就位职责实现初轮验证：WSL Ubuntu-20.04 /root/nb-build 完整编译通过，2764份源码同步差异与构建期间漂移均0，MD5=272281c9aa9cb81b78ca7317e2e81bf2。只执行一次 ASan/UBSan 离线测试，30组场景通过（76项新增断言，另运行原生产分组95项断言）；执行生产的原生就位请求/回复分支、职责生成、快照失效和站位角色查询，覆盖1至25真人、bot固定岗优先、猫德/远程替换、额外猎人、缺口、真人患者、换阵容/小队/天赋、临时形态、Boss/实例边界及10人旧自动路径。旧 MaulgarCombatPolicyTest 夹具适配后只编译未运行；不追加第二次测试。世界对象、SQL查表、战斗状态和聊天传输为接口桩，未验收实际导航、封包收发或Boss战斗。证据 _agent_tmp/ready_duties_20261203/；未启动新产物、未部署云端。
 
+**2026-12-12 莫加尔议会：玩家主T的 bot 驱动开怪与读秒**：站长口径——玩家主T时议会照常开怪，按读秒，法师坦先手，猎人把误导给玩家。
+
+根因：`maulgaropening::Start()` 的唯一入口是 `DpsFsm.cpp → CanExecutePreparedPull()` 中“有 bot 坦克 pending pull 18831”这一支。玩家主T时 `EncounterReadyPlan.h → BuildReadyDuties()` 把 18831 的 owner 锁给真人，而 `TankPullOrders.h → Assign()` 的候选池只收 bot 坦克（跳过 `isRealPlayer()`），`previousOwner` 又已锁到真人 ⇒ 选不出坦克，命令只回“命令未执行”，协调器从未启动；即使真人自己开怪，真人没有 `PullStrategy`，也不能当 driver。
+
+改动一：`EncounterGroupRuntime.cpp → HumanMainTankCouncilPull()` 只在“565/18831、职责 owner 是真人、目标未进战”这一种情况为真；`TankPullOrders.h → Assign()` 据此不再把 `previousOwner` 锁到真人，改由最近的 bot 坦克代持这条 pull。之后完全沿用既有链 `PullRequestAction → AllowManualPull(Ranged) → CanExecutePreparedPull() → PrepareForPull() → maulgaropening::Start()`：`encounterpull` 共享读秒（≥10 秒，按读条/弹道倒排）、法师坦先手、猎人误导接收者=真人（`state.misdirection` 与 `state.tanks` 已含真人）、真人原生进战沿由 `NativeCombatStart()` 记录；`Finish()` 结束时清掉该坦克的 pull。其它遭遇、其它目标仍保持“只认职责坦克”。
+
+改动二：`maulgar.cpp → Prepare()` 的预站位点公告原来只对非真人调用 `AnnouncePreparationPoint()`，而该函数只对真人发言，等于死分支；改为把方案点播给真人，玩家主T能收到自己的接怪坐标。
+
+验证：`tests/TankPullOrdersTest.py` 319 项通过（负对照按预期失败；新增 7 项覆盖真人主T议会代持、非议会目标不代持、已进战目标不代持）；`tests/MaulgarCombatPolicyTest.py` 229 项通过（新增真人主T无起手 step、误导接收者=真人、原生进战记录，bot 法师仍先开读数）。本地 WSL `Ubuntu-20.04` `/root/nb-build` 完整 `mangosd` 编译 MAKE_RC=0/errors=0，未 strip 全量 MD5=`498f14482300d9ec7e0e3f8c85a4d779`。未做游戏实测（无副本战斗），不宣称读秒/误导在真实网络时序下已验收；未部署云端、未 reload、未 push。
+
 ### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
 
 > **性质：只读静态核查。** 本轮**没有改任何代码、没有编译、没有进游戏**。下文严格区分「源码里有实现」与「本构建是否编入」两层；凡写「行为」的地方都是从代码推出的**预期**，不是游戏内观测。审计覆盖 `src/modules/PlayerBots` 下 PvP 相关文件（战术主文件 `BattleGroundTactics.cpp` 5010 行，其中 1~2300 行是 waypoint 数据）。
@@ -4553,9 +4563,20 @@ raidHealing 与职业排序推导。构建 RC0，full e9dfe939626d78c054a95f1226
 
 06:21 已按零真人队列完成云端发布并验收：进程/磁盘/候选MD5一致，3724/8086与握手正常，旧产物备份校验成功，队列清空、watchdog恢复。只增补缺失过载绑定（静态INSERT IGNORE，首写/重放验证），原299条ignore/prio、配置、root cron与既定维护均不变。未reload、未git push。原始构建、实战、SQL和发布回执保留 `_agent_tmp/dpsfsm_migration_20261212/`。
 
+
+## 2026-12-12 宠物样条跟随与逐段方向包混合移动
+
+2026-12-12站长进一步更正：跟随恢复大批移动协议改动前的宠物原生样条；其他地面移动保留方向包与位置心跳。pullback可以正向或侧移，禁止后退包及后退速度。本节替代前一节将普通跟随也作为玩家协议、将MOVE_RUN_BACK作为pullback验收目标的描述，前述历史收包事实仍保留。
+
+`TargetedMovementGenerator.cpp → FollowMovementGenerator::Move()` 仅为bot的FOLLOW类型显式调用 `MoveSplineInit::SetNativeMovement()`；Formation复用类及追击不纳入这项豁免。`MoveSplineInit.cpp → Launch()` 保留其他合法地面bot路线的玩家协议，不再把末段方向固化成整条路线朝向；无朝向偏好按当前段前进。`Unit.cpp → UpdateSplinePosition()` 复用公共 `PlayerMovementFacing()` 将当前段几何与正向/侧移八向精确对齐，朝向目标仅作偏好；所有这些段按已广播RUN或WALK速度计时，转弯不切入后退速度。原生寻路、碰撞、地面高度修正、移动所有权及500ms同步入口继续复用。
+
+模块 `PullbackSafety.cpp → MoveFacingEnemy()` 取消后退速度意图，`TankCarryPolicy.h → ChooseFacing()` 先排除要求后退的固定朝向再比较怪物覆盖；全弯路无单一合法朝向时仅提供首段初始偏好，由核心逐段处理。`BotMovementPrimitives.h → ExecutePath()` 的弯路同样使用方向包，传递原有朝向意图，不另写执行器。
+
+验证与发布结果待本轮完成后补入；证据目录 `_agent_tmp/20261212_hybrid_movement/`。这次不修改副本策略，不要求副本实战；实际收包与图形客户端观感应分开陈述。
+
 ## 2026-12-12 固定配装宝石槽整套优化
 
-本轮沿用已发布的113套/2147件装备，只修现有859个宝石槽，不重新选装备。生成器先按原生模板附魔底数建立基线，再对每套整组求解普通宝石、插槽奖励、多彩条件、唯一宝石、职业适用和硬指标；命中/精准达到零收益段后不再用宝石堆溢出，通用法伤与专属学派法伤分别计分。插槽颜色只在实际奖励值得时匹配，不能为了颜色牺牲硬指标。候选宝石必须通过本服 GemProperties→附魔→GemID 双向闭合和正常来源校验。
+本轮沿用已发布的113套/2147个装备栏位，只修现有859个宝石槽，不重新选装备。生成器先按原生模板附魔底数建立基线，再对每套整组求解普通宝石、插槽奖励、多彩条件、唯一宝石、职业适用和硬指标；命中/精准达到零收益段后不再用宝石堆溢出，通用法伤与专属学派法伤分别计分。插槽颜色只在实际奖励值得时匹配，不能为了颜色牺牲硬指标。候选宝石必须通过本服 GemProperties→附魔→GemID 双向闭合和正常来源校验。
 
 最终方案保持装备表不变，747/859槽调整，55个多彩全部激活，249件装备的实际插槽奖励正确。相对旧固定配装的空槽算法静态复算，平面EP为103升、9降、1同；零收益物理命中溢出882→617，法术命中2220→792。9项下降是已披露的合法来源筛选、3%暴伤多彩或回蓝多彩与平坦属性的取舍，不能解释为实测DPS/HPS变化。坦克12套估算免爆均保持，耐力合计+1004；熊达标后防御/韧性降为既有0.08，防战332防御后使用既有防骑0.10的达标后系数，避免安全属性继续挤占耐力。该系数是本轮实现参数，不改线上weightscale。
 
