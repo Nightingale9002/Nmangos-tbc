@@ -36,6 +36,18 @@
 
 WSL 单并发构建通过，2,350项编译输入与工作区一致，mangosd MD5 `7804ec13d523eb2cbc72895c3bed67df`。开场58项、坦克及闸门70项、碎裂路线批处理回归通过，共24个负对照。因本机卡顿，原生测试服在启动阶段退出，未登录或开战，门内集合和碎裂改动仍缺该次实测。云端仅查日志。
 
+### 2026-12-12 补位成员退队后的下线归属
+
+线上18:34:23同批24名bot执行`leave`：本进程新招募的3名正常下线，重启后恢复上线的18名临时补位成员仍在线，另外3名为既定`always=ACTIVE`常在线成员。角色上下线日志、退队事件与复制延迟0的角色库相互对应。旧补位成员带有数小时有效的`add`轮换事件；`BotRecruitment.cpp → FinishBotRecruitment()`只把本进程新招募成员写入内存`recruitedGroups`，`ContinueFillRaid()`未登记已有成员，重启也不恢复归属，因此退队后漏过即时回收。它们随后自主组队或漫游，不能归因于副本退场等待或普通纯bot组解散配置。
+
+`BotRecruitment.cpp → TrackRecruitedBot()/ContinueFillRaid()`将成功补位中已有的临时bot纳入同一回收名单，成功新招募也复用该入口。归属以`recruitedGroup=groupId`写入现有事件存储，使用长期有效期；`PlayerbotMgr.cpp → OnBotLogin()`在普通登录时调用`RestoreBotRecruitment()`恢复，覆盖重启时仍在队内和已在队外两种状态。无需新增SQL表。真人、非随机账号及既定常在线成员均不纳入临时回收。
+
+`BotRecruitment.cpp → UpdateBotRecruitment()`继续等待原组、传送、待完成副本退场及已有登出；确认离开招募组后清归属，经`RandomPlayerbotMgr.cpp → RemoveFromRotation()`同时移除进程内`currentBots`和持久`add`事件，再清master并走既有`LogoutPlayerBot()`。不能只删`add`而保留内存轮换名单。离线时保留持久归属供下次恢复；招募后改成常在线的成员仍遵守常在线标记。旧版本已丢失且未被再次补位登记的孤立bot不会被无依据批量认领。
+
+生产函数提取回归在ASan/UBSan下通过55场景（包含原有500组随机阵容）；覆盖已有成员补位、重启恢复、轮换双处删除、原组/退场/传送/登出等待、真人/账号bot/常在线排除及后续常在线提升。移除已有成员登记、重启恢复、轮换删除的3份负对照均命中预期断言。世界、原生Session/Group及事件SQL为明确替身，不作为游戏实测。构建及交付证据保存在工作区`_agent_tmp/20261212_fill_leave_logout/`；本轮未修改副本策略，未部署云端。
+
+最终WSL `Ubuntu-20.04`同步/构建通过，6,045份冻结输入前后零差异、无额外编译输入，full MD5 `f416b0764c73dad4ca743088c2c7e2dd`、strip `0f6f706f5e311648640d51846a469cb0`。未做本地游戏会话验收，云端仅取证，仍需后续授权上线。
+
 ### 2026-12-12 顺劈死亡学习
 
 `CombatLogRecorder.cpp → OnDeath()` 在原生致死事件中调用 `CleaveLearning.cpp → ObserveDeath()`；真人或bot被未由玩家控制的怪物顺劈击杀即可学习，不要求队内有萨满或观察bot，也不依赖副本战斗日志开关。技能名含Cleave/顺劈，且具有伤害效果和原生正面锥/近战顺劈选敌属性才纳入；同名纯破甲、普通平砍、其他链式伤害及非正面圆形AOE不误学。
@@ -4130,7 +4142,7 @@ dps=820.9  casts=34  top=27209:32(暗影箭) 712:1(召唤魅魔) 18788:1(恶魔�
 
 - **2026-11-13 拾取/跟随反复切换**：`LootObjectStack.cpp → LootObject::IsLootPossible()`新增围绕当前 free move center 的拾取准入；follow 时允许 `max(free move range, lootDistance)` 的短绕行，不把正常拾取缩到默认1.5码队形半径，stay/其他策略不扩大范围。初选与正在追的尸体共用此检查，队长走远后旧尸体不再拉回。`FollowActions.cpp → FollowAction::isUseful()`在有效附近拾取期间让位，超视距追队检查仍在其前，战斗/死亡不被拾取占用。真实准入代码7例、跟随仲裁代码5例与各一个负对照通过；未做完整Engine/真人带队游戏验收，实际范围数值以当前配置为准。证据见[本轮记录](../../_agent_tmp/bot_movement_20261113/RESULT.md)。
 
-- **历史策略已被取代**：11-07 的 `Recruited` 台账会在招募者断线/换组后强制脱组并 `LogoutPlayerBot()`，另行识别“合法转交”；现在入队成功即释放请求，交给公共 AI 主线。`UpdateBotRecruitment()` / `CancelBotRecruitmentForMaster()` 仅管理未完成请求，保留 nonce、取消及迟到 SQL 结果隔离，不再维护招募专属强制下线分支。普通 `OnPlayerLogout()` 仍清理所有该主人对应的 AI 指针。
+- **历史策略已被取代（2026-12-12再更正：下述“仅管理未完成请求、无专属下线分支”已由本章“补位成员退队后的下线归属”替代；入队跟随仍走公共AI）**：11-07 的 `Recruited` 台账会在招募者断线/换组后强制脱组并 `LogoutPlayerBot()`，另行识别“合法转交”；现在入队成功即释放请求，交给公共 AI 主线。`UpdateBotRecruitment()` / `CancelBotRecruitmentForMaster()` 仅管理未完成请求，保留 nonce、取消及迟到 SQL 结果隔离，不再维护招募专属强制下线分支。普通 `OnPlayerLogout()` 仍清理所有该主人对应的 AI 指针。
 - **默认跟随实时队长，归属与权限独立**：`PlayerbotAI.cpp → GetFollowTarget()` 统一解析移动对象，`TargetValue.cpp → FollowTargetValue::Calculate()` 与 `PlayerbotAI.cpp → CheckInstanceFollow()` 共用。组内没有有效手动覆盖时取实时 `Group::GetLeaderGuid()`，不被 formation/queue、招募 owner/master 或首个坦克改写；bot 自己是队长时返回空，避免自追。无组时清除组内覆盖，再沿用单人 formation/master-target 解析。此改动不把跟随对象写进 master，也不替换 FSM 攻击目标或治疗工作的坦克锚点。
 - **普通 `follow` 的覆盖规则**：`ChatShortcutActions.cpp → FollowChatShortcutAction::Execute()` 只接受明确同队真人发令者更新 `manual follow target`；非队长发令后按 GUID 跟随该队友，随后换队长不覆盖此指令；当前队长发令则清空覆盖，恢复动态跟队长。目标离队、bot 离队/重新入组时覆盖失效；暂时离线或跨图保留 GUID，不擅自改跟招募者。`ValueActions.cpp → SetFollowTargetAction::Execute()` 的设定/清除均即时重置跟随缓存。原有 `follow target <名字>` / `none` / `unset` 入口保留。
 - **移动与默认策略**：`PlayerbotAI.cpp → GetDefaultMovementStrategy()/ResetStrategies()` 及 `AiFactory.cpp → AddDefaultNonCombatStrategies()` 在各自默认配置、存档载入之后，为组内非队长启用 `+follow,-wander`；入组初始化清除旧覆盖。不在每 tick 强制复位，显式 stay/free 等命令仍按原仲裁处理。普通 follow 不再直接 `Reset()` 或在战斗中直接 `MoveTo()`；custom 队形相对实际跟随对象计算，跟随移动继续服从拉怪、施法与避险门。进本使用解析出的真人跟随对象，保留脱战、存活、传送、跟随策略、10码真实入口及核心入本校验。
