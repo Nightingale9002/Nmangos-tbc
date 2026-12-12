@@ -14,6 +14,16 @@
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
+### 2026-12-12 坦克控怪间距与旧法师补学传送门
+
+`PartyControl.h → IsTankSeparationControl()/HasTankSeparationControl()` 为坦克拉离控怪单独筛选控制类型，`PossibleAttackTargetsValue.cpp → ShouldKeepCrowdControlDistance()` 与 `EncounterPositioning.h → TankCrowdControlPoint()` 复用该判据。恐惧、放逐及其读条/短恢复窗口不再要求拉开怪群；变羊、闷棍、睡眠、冰冻、束缚等仍按原规则保持间距。伤害保护继续使用原有长控制判据，不能借此向恐惧或放逐目标放开输出。仅已落地的相关控制触发整包拉离，公共移动及空间查询范围沿用既有实现。
+
+旧法师没有传送门的原因是此前仅 `PlayerbotFactory.cpp → InitSpells()` 补学，普通登录不会重建技能；既有满级联盟法师可有33691却缺少聊天“开门”检查的35717。现将原有清单抽为 `InitPortalSpells()`，由技能初始化和 `PlayerbotAI.cpp → PlayerbotAI()` 登录初始化共同调用，按阵营幂等补缺；真人和其他职业不补。聊天请求仍开既定沙塔斯门35717。
+
+离线回归：真实生产函数提取并使用显式替身的 `PortalAndControlPolicyTest.py` 22项、`TankCrowdControlSeparationTest.py` 131项通过；后者8002对象场景的有界查询仅返回2对象，不用全图遍历。WSL Ubuntu-20.04 完整 `mangosd` 构建RC0，MD5 `7596ea31a6644050e28d743afc70063a`，本轮六份生产源码同步前后哈希一致。离线替身不作为原生移动或开门验收。
+
+原生验收尚未开始：本地服务启动时跨盘读取VMAP耗时，随后站长要求清理测试进程，已停止本轮测试服、缓存脚本及控制台保活；未登录测试角色，未做原生开门或控怪走位测试。云端未部署，夸格米拉配套数据库补丁状态见 `SQL_索引.md → 266_20261125_quagmirran_enable_mmap.sql`。
+
 ### 2026-12-06 加亚莱专属站位、格鲁尔开场及元素萨图腾
 
 云端13:55启动的版本中，`DpsFsm.cpp → TickPosition()` 把 Boss 机制的站位所有权也用于禁止槽位执行，导致加亚莱虽有机制选点，却无法从该入口开始跑位。现仅普通编队让出所有权，机制槽位执行仍复用公共移动入口；格鲁尔保留自有执行器。按站长口径，加亚莱选点、角色分配及启用判定已移入 `encounters/janalai/janalai.cpp → PositionActive()/PositionSlot()`，公共分发只转接，不再保存加亚莱编队。`ActiveInstance()` 对尚未个人进战的成员复用既有团队接战及65码准入，使防骑接怪点、猎人陷阱和第一圈站位可以随团队开战启动。
