@@ -306,18 +306,10 @@ bool WaypointMovementGenerator<Creature>::BuildQuagmirranPath(PointsArray& path,
     m_quagmirranPathType = finder.getPathType();
     m_quagmirranFallback = false;
     char const* reason = "mmap";
-    auto const& route = finder.getPath();
-    bool accepted = calculated && m_quagmirranPathType == PATHFIND_NORMAL && route.size() >= 2;
+    bool accepted = calculated && m_quagmirranPathType == PATHFIND_NORMAL &&
+        finder.getPath().size() >= 2 && (finder.getPath().back() - end).squaredMagnitude() <= 1.f;
     if (accepted)
-    {
-        // Smooth paths can sit half a yard above the navmesh. Allow that
-        // upward offset when comparing a complete path to the scripted node.
-        Vector3 offset = route.back() - end;
-        offset.z -= std::clamp(offset.z, 0.f, 0.5f);
-        accepted = offset.squaredMagnitude() <= 1.f;
-    }
-    if (accepted)
-        path = route;
+        path = finder.getPath();
     else
     {
         // A resumed leg must still start on its original adjacent segment.
