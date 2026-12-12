@@ -1259,6 +1259,17 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 
 离线回归：`TankPullOrdersTest.py` 完整命令 327 项通过，恢复旧强制清战斗实现有 8 项失败；`ManualPullProgressTest.py` 78 项通过；`TankCombatPickupTest.py` 20 场景/40 项通过。`GlobalAreaThreatFsmTest.py` 使用核心原生状态枚举、生产观察/重评/足迹与施法包装函数，107 项通过，旧读条状态、旧暗牧入口与无升级三种负对照均被拒绝；`FsmDispatchTest.py` 100 项通过，急救/宁静回归通过。世界、逐怪仇恨答案与原生施法结果为显式替身，不代表游戏实测。WSL `Ubuntu-20.04` / `/root/nb-build` 完整构建 `mangosd` RC0、编译错误 0，产物 MD5 `87417a008a2598287f14d3ba2a9f2e99`；本轮六个生产文件构建前后散列不变。`ShadowDotTimingTest.py` 44 项有 3 项既有失败：旧夹具用生产已不存在的 `singleTargetOnly` 隔离单目标，连带两个填充断言失败；修改前后完整运行失败集合一致，相关暗牧生产函数未改。遵守站长明确命令，未运行本地副本测试，未安装、未重启、未部署云端。
 
+### 16. 2026-12-12 群战 prio5 点杀与控制读条保护
+
+站长实测：bot 读控制读一半又被转火打断去读输出，输出又没有落到 prio5；群战仍应先点杀 prio5。
+
+- `DpsFsm.cpp → InterruptForRetarget()` 只打断敌对伤害读条，经 `IsNonDamagingControl()`/`IsPositiveSpell()` 保留控制、治疗和正面法术；`TryPriorityPreempt()` 与 `TryEncounterAddFocus()` 改用它，不再用无差别 `InterruptNonMeleeSpells(false)` 掐断刚起手的控制。
+- `DpsFsm.cpp → PrioritySingleTarget()` 在 `m->priorityFocus` 缺失时从已接战 `attackers` 重扫骷髅/prio5；`TryDamageLayers()` 在遭遇焦点/群战分支先于 `TryThreatAllowedAoe()` 点杀该目标。
+- `SelectSingleDamageLayer()` 增加显式目标参数并透传给 `SelectSingleDamageTarget()`：“prio5 单点”现在真的钉在 prio5 上，不再回落到 `bot->GetVictim()` 或 AoE；目标不通过仇恨/伤害准入时整 tick 停手，不铺 AoE。
+- 普通战斗顺序保持 控制 → prio/骷髅 → AoE → 多目标 → 单目标；控制层仍先于点杀，控制读条期间其它转火不再打断它。
+
+离线：`CombatDecisionLayersTest.py` 101 项行为检查 + 20 项源码 wiring（焦点分支先 prio5、控制先于 prio、`InterruptForRetarget` 不含无差别打断）通过。世界、施法和仇恨为显式替身，不代表游戏实测。WSL `Ubuntu-20.04` 整服增量构建链接 RC0、`error:` 0，产物 MD5 **`bae1d481303975bf0fe25957559890fc`**；未安装、未重启、未部署云端。
+
 
 ### 2026-12-13 多目标单种预铺与同套毁灭天赋按团队选择火暗
 

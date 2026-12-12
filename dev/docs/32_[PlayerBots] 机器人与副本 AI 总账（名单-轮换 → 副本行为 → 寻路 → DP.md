@@ -80,6 +80,14 @@ WSL 单并发编译链接通过，mangosd MD5 `5b94e038c5fa5c351f62e6b0437c4b12`
 
 离线验证：顺劈生产函数40项（含重启载入、地图0、同模板跨实例、重复/并发死亡去重、实时朝向及危险快照）、原有正面豁免6项、公共危险路线328项及9个负对照通过；世界/SQL/导航接口为显式替身，不当作实战。旧绕背抽取夹具因缺少近期公共接口替身不能编译，未扩修、未记为通过。本地建表及复跑完成，0条学习数据；WSL Ubuntu-20.04完整构建及链接RC0，6045份冻结输入前后0差异、无额外编译输入，full MD5 `1f4ae5ec3a68e629de2daa2262d3d05b`、strip `2c60e0b4942398cbf04556dd08ae15dc`。回执在工作区 `_agent_tmp/20261212_cleave_learning/`。本轮属于通用学习/公共危险模型，没有副本专属策略改动，未做副本实战、未部署云端。
 
+### 2026-12-12 ignore cc 只禁长控、星标不再被队员 victim 否决
+
+[2026-12-12 站长口径] `256/cc` 从“所有硬控”收窄为**只禁新施加的长控**：`PartyControl.h → IsLongControlEffect()` 保留变羊、闷棍、睡眠、冰冻、束缚、放逐、恐惧及破伤失能，排除定身与普通击晕；`TargetCastAdmission.h → AllowsUtility()` 按本次实际效果掩码拒绝。`PossibleAttackTargetsValue.cpp → IsControlEligible()` 不再用 cc 位剔除目标，星标/prio3/4 仍可被选为控制目标；`CcTargetValue.cpp → FindTargetForCcStrategy::CheckAttacker()` 与 `CanControlStarWith()` 按**具体法术**跳过 cc 位下的长控，击晕/定身照常作为补控手段。`CanStartCrowdControl()` 删除“队里任何人 victim==目标即拒绝”，星标可以控住坦克正在拉的目标；伤害保护仍由 `ProtectStar()`/`ProtectBreakableCC()` 在控制真正落地后接管。
+
+同轮 `PartyControl.h → IsTankSeparationControl()` 把击晕、击倒、迷乱、恐惧、放逐、惊骇、转向都排除出“坦克带怪离控”；只有原地、伤害不解除的长控（变羊、闷棍、睡眠、冰冻、束缚）继续要求十码间距。`TankCarryMovement.h` 与 `EncounterPositioning.h → TankCrowdControlPoint()` 复用同一判据，不再因恐惧/击晕把整包怪拖走。
+
+离线回归：`CrowdControlOrderTest.py` 606项、`PortalAndControlPolicyTest.py` 24项、`TankCrowdControlSeparationTest.py` 131项、`IgnoreUtilityMaskTest.py` 2674项通过；世界、光环与施法为显式替身，不当作游戏实测。WSL `Ubuntu-20.04` 整服 `mangosd` 增量构建链接 RC0、`error:` 0，产物 MD5 **`bae1d481303975bf0fe25957559890fc`**。本轮只改本地工作区，未安装、未重启、未部署云端。
+
 ### 2026-12-12 坦克控怪间距与旧法师补学传送门
 
 `PartyControl.h → IsTankSeparationControl()/HasTankSeparationControl()` 为坦克拉离控怪单独筛选控制类型，`PossibleAttackTargetsValue.cpp → ShouldKeepCrowdControlDistance()` 与 `EncounterPositioning.h → TankCrowdControlPoint()` 复用该判据。恐惧、放逐及其读条/短恢复窗口不再要求拉开怪群；变羊、闷棍、睡眠、冰冻、束缚等仍按原规则保持间距。伤害保护继续使用原有长控制判据，不能借此向恐惧或放逐目标放开输出。仅已落地的相关控制触发整包拉离，公共移动及空间查询范围沿用既有实现。

@@ -831,6 +831,8 @@ WSL `/root/nb-build`完整编译/链接RC0，新full MD5 **`fb448aa92f67bb85f432
 
 普通`IsControlEligible()`本就只选prio3/4、星标及需解控的队友，保留原实现。`TargetCastAdmission.h → AllowsPriorityControl()`补齐紧急恐惧、手动起手及原生次级效果等分支：同时满足核心`AURA_INTERRUPT_FLAG_DAMAGE`、既有`IsLongControl()`和本次实际控制效果掩码时，才拒绝未标记、未显式分工的prio0怪物。星标、既有遭遇控制分工可授权prio0；`AllowsUtility()`先行，256/320依然拒绝新增控制。普通晕、普通定身、减速、纯打断、伤害及不破伤控制不受新增门槛影响，也不修改已有光环保护和公共搬位合同。凿击、冰冻陷阱等原生STUN光环仍按已有破伤失能分类，不等同普通击晕。
 
+**2026-12-12 替代说明（覆盖上面两节的部分口径）**：`256/cc` 已收窄为**只禁新施加的长控**（变羊、闷棍、睡眠、冰冻、束缚、放逐、恐惧等）；`PossibleAttackTargetsValue.cpp → IsControlEligible()` 不再因 cc 位剔除目标，定身/普通击晕可继续作为控制手段，星标可用它们补控；`CcTargetValue.cpp → FindTargetForCcStrategy::CheckAttacker()` 与 `CanControlStarWith()` 按具体法术筛长控。`CanStartCrowdControl()` 删除“队里任何人 victim==目标即拒绝”，星标可控制坦克正在拉的目标。夜之魇 17261 仍保持 prio5/ignore320：其自动长控仍被公共施法准入拒绝，但不再影响骷髅的伤害/点杀与其它目标的击晕/定身。`PartyControl.h → IsTankSeparationControl()` 同步排除击晕/迷乱/恐惧，坦克不再因这些控制拉走整包怪。详见 `32_[PlayerBots]…` 的 2026-12-12 同节。
+
 新增门槛只对实际生效的破伤长控读取一次优先级；星标/分工可直接判定，普通伤害、普通晕及仅伤害效果掩码不新增优先级查询，没有新缓存或世界扫描。公共施法准入3218项、真实控制选择/顺序546项通过，其中新增1351项边界与查询次数检查；夹具使用实际生产函数及原生枚举，世界状态为受控替身，不替代游戏实测。移除新门槛函数体的负对照仍成功编译，在完整3218项中检出358项预期行为失败。
 
 本轮完整WSL编译RC0，full MD5 **`a87658def7bfd3ae9d89b13164e24125`**，60620568字节；2179份生产源码与镜像一致，构建期间生产变化为空。本地online0正常shutdown/start后载入PID166175，运行和磁盘MD5一致。17261保持本地5/320，未改数据库或云端。后续唯一夜之魇实测单独记录，不能把本节离线回归写成Boss通过。
