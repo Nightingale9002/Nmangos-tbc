@@ -336,15 +336,17 @@ MaulgarMovement.h → Prepare()/RangedStagingRoute() 与 MaulgarOpening.h → Pl
 
 就位职责实现初轮验证：WSL Ubuntu-20.04 /root/nb-build 完整编译通过，2764份源码同步差异与构建期间漂移均0，MD5=272281c9aa9cb81b78ca7317e2e81bf2。只执行一次 ASan/UBSan 离线测试，30组场景通过（76项新增断言，另运行原生产分组95项断言）；执行生产的原生就位请求/回复分支、职责生成、快照失效和站位角色查询，覆盖1至25真人、bot固定岗优先、猫德/远程替换、额外猎人、缺口、真人患者、换阵容/小队/天赋、临时形态、Boss/实例边界及10人旧自动路径。旧 MaulgarCombatPolicyTest 夹具适配后只编译未运行；不追加第二次测试。世界对象、SQL查表、战斗状态和聊天传输为接口桩，未验收实际导航、封包收发或Boss战斗。证据 _agent_tmp/ready_duties_20261203/；未启动新产物、未部署云端。
 
-**2026-12-12 莫加尔议会：玩家主T的 bot 驱动开怪与读秒**：站长口径——玩家主T时议会照常开怪，按读秒，法师坦先手，猎人把误导给玩家。
+**2026-12-12 莫加尔议会：玩家任意职责照常开怪（bot 驱动读秒）**：站长口径——玩家在主T、法师坦、猎人、治疗或输出等任意职责时，议会都要正常开怪：读秒照走，预站位与误导在读秒开始前完成，实际出手按读秒 + 法师坦施法。真人主T 由猎人正常误导；真人法师坦按自己的读条开怪；玩家是猎人时误导岗位优先 bot、真人最后；不需要给真人播站位坐标。
 
-根因：`maulgaropening::Start()` 的唯一入口是 `DpsFsm.cpp → CanExecutePreparedPull()` 中“有 bot 坦克 pending pull 18831”这一支。玩家主T时 `EncounterReadyPlan.h → BuildReadyDuties()` 把 18831 的 owner 锁给真人，而 `TankPullOrders.h → Assign()` 的候选池只收 bot 坦克（跳过 `isRealPlayer()`），`previousOwner` 又已锁到真人 ⇒ 选不出坦克，命令只回“命令未执行”，协调器从未启动；即使真人自己开怪，真人没有 `PullStrategy`，也不能当 driver。
+根因：`maulgaropening::Start()` 的唯一入口是 `DpsFsm.cpp → CanExecutePreparedPull()` 中“有 bot 坦克 pending pull 18831”这一支。玩家主T时 `EncounterReadyPlan.h → BuildReadyDuties()` 把 18831 的 owner 锁给真人，而 `TankPullOrders.h → Assign()` 的候选池只收 bot 坦克（跳过 `isRealPlayer()`），`previousOwner` 又已锁到真人 ⇒ 选不出坦克，命令只回“命令未执行”，协调器从未启动；真人没有 `PullStrategy`，也不能当 driver。另有两条：`maulgar.cpp → Prepare()` 在有真人起手（`automatic=false`）时整体跳过误导接收者的射击位预校验，bot 猎人站到无效点后才在 `PlanStep()` 失败；`BuildReadyDuties()` 的猎人列表按“真人优先”排序，会把真人顶到 18831 的误导岗。
 
-改动一：`EncounterGroupRuntime.cpp → HumanMainTankCouncilPull()` 只在“565/18831、职责 owner 是真人、目标未进战”这一种情况为真；`TankPullOrders.h → Assign()` 据此不再把 `previousOwner` 锁到真人，改由最近的 bot 坦克代持这条 pull。之后完全沿用既有链 `PullRequestAction → AllowManualPull(Ranged) → CanExecutePreparedPull() → PrepareForPull() → maulgaropening::Start()`：`encounterpull` 共享读秒（≥10 秒，按读条/弹道倒排）、法师坦先手、猎人误导接收者=真人（`state.misdirection` 与 `state.tanks` 已含真人）、真人原生进战沿由 `NativeCombatStart()` 记录；`Finish()` 结束时清掉该坦克的 pull。其它遭遇、其它目标仍保持“只认职责坦克”。
+改动一（触发权）：`EncounterGroupRuntime.cpp → HumanMainTankCouncilPull()` 只在“565/18831、职责 owner 是真人、目标未进战”为真；`TankPullOrders.h → Assign()` 据此不再把 `previousOwner` 锁到真人，改由最近的 bot 坦克代持这条 pull。之后完全沿用既有链 `PullRequestAction → AllowManualPull(Ranged) → CanExecutePreparedPull() → PrepareForPull() → maulgaropening::Start()`：`encounterpull` 共享读秒（≥10 秒，按读条/弹道倒排）、法师坦先手、猎人误导接收者=真人（`state.misdirection` 与 `state.tanks` 已含真人）、真人原生进战沿由 `NativeCombatStart()` 记录；`Finish()` 结束时清掉该坦克的 pull。代持坦克不拉怪，只当读秒/步骤时钟；其它遭遇、其它目标仍保持“只认职责坦克”。
 
-改动二：`maulgar.cpp → Prepare()` 的预站位点公告原来只对非真人调用 `AnnouncePreparationPoint()`，而该函数只对真人发言，等于死分支；改为把方案点播给真人，玩家主T能收到自己的接怪坐标。
+改动二（任意职责）：`maulgar.cpp → Prepare()` 的误导预备改成按“猎人是否为 bot”逐条过滤，不再整体看 `automatic`；有真人法师坦/术士/猎人时 bot 猎人照样预站位并对齐双端几何。真人法师坦沿用 `mageExternal`：读秒正常，bot 起手等真人原生敌对 SPELL_GO 才释放；真人猎人不进 bot 调度（无 step、不占误导表），由玩家自己完成。
 
-验证：`tests/TankPullOrdersTest.py` 319 项通过（负对照按预期失败；新增 7 项覆盖真人主T议会代持、非议会目标不代持、已进战目标不代持）；`tests/MaulgarCombatPolicyTest.py` 229 项通过（新增真人主T无起手 step、误导接收者=真人、原生进战记录，bot 法师仍先开读数）。本地 WSL `Ubuntu-20.04` `/root/nb-build` 完整 `mangosd` 编译 MAKE_RC=0/errors=0，未 strip 全量 MD5=`498f14482300d9ec7e0e3f8c85a4d779`。未做游戏实测（无副本战斗），不宣称读秒/误导在真实网络时序下已验收；未部署云端、未 reload、未 push。
+改动三（猎人优先级）：`EncounterReadyPlan.h → BuildReadyDuties()` 把猎人名单按 bot 优先、真人最后稳定分区；目标顺序仍 18831→18834→18836。3 个以上 bot 猎人时真人完全不占误导岗；只有 2 bot + 1 真人时真人补最后一个（18836）。真人不播站位坐标（该公告保持原行为）。
+
+验证：`tests/TankPullOrdersTest.py` 319 项通过（负对照按预期失败；新增 7 项覆盖真人主T议会代持、非议会目标不代持、已进战目标不代持）；`tests/MaulgarCombatPolicyTest.py` 232 项通过（新增真人主T无起手 step、误导接收者=真人、原生进战记录，以及真人猎人不进 bot 调度）；`tests/EncounterReadyPlanTest.py` 59 组/247 项通过（新增 bot 误导优先、真人猎人只占最后名额两例；另修夹具 `TestLog` 缺 `outDetail` 的编译漂移）。本地 WSL `Ubuntu-20.04` `/root/nb-build` 完整 `mangosd` 编译 MAKE_RC=0/errors=0，未 strip 全量 MD5=`9762a458ddf60e8ef0bda0262e873b1d`。未做游戏实测（无副本战斗），不宣称读秒/误导在真实网络时序下已验收；未部署云端、未 reload、未 push。正在运行的本地服务仍是旧二进制，新二进制需重启本地服后才会加载。
 
 ### 2026-12-01 Bot 的 PvP 实现现状核查（战场 / 竞技场 / 决斗）
 
