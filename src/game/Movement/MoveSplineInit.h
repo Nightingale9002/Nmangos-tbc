@@ -59,11 +59,13 @@ namespace Movement
             void SetFacing(Vector3 const& spot);
             void SetFacing(const WorldObject* target);
 
-            // Ground bot carry only: use player movement packets for visible
-            // strafe/backpedal while the server retains its checked spline.
-            void SetPlayerMovement() { args.playerMovement = true; }
+            // Ground routes retain the checked server spline. Follow uses the
+            // native pet protocol; other ground movement uses player packets.
+            void SetPlayerMovement() { args.playerMovement = true; args.nativeMovement = false; }
+            void SetNativeMovement() { args.nativeMovement = true; args.playerMovement = false; }
             static void SendPlayerMovement(Unit& unit, bool stop = false, bool sendHeartbeat = true);
             static MovementFlags PlayerMovementDirection(Vector3 const& from, Vector3 const& to, float facing);
+            static float PlayerMovementFacing(Vector3 const& from, Vector3 const& to, float preferred);
 
             /* Initializes movement by path
              * @param path - array of points, shouldn't be empty

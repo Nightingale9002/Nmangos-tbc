@@ -403,14 +403,10 @@ namespace Movement
         }
 
         args.flags.enter_cycle = args.flags.cyclic;
-        // [2026-12-10 站长口径] **bot 地面移动统一走 player 协议**。
-        //   现象：bot 走位时客户端没有走路动画，然后模型突然出现在落点。原因：bot 是 Player GUID，
-        //   默认走 `SMSG_MONSTER_MOVE`；起步包一旦没被客户端采用，模型就原地不动，只有停步包
-        //   (`MoveSplineInit::Stop()`，自带当前位置) 生效 ⇒ 停在终点。player 协议发的是
-        //   `MSG_MOVE_START_*` + 每 100ms `MSG_MOVE_HEARTBEAT` 位置校正（`Unit::UpdateSplineMovement()`），
-        //   客户端按玩家移动渲染；服务器样条仍是权威，停步是 `MSG_MOVE_STOP`。
-        //   只接管地面折线：飞行/下落/游泳/挂载/击退/循环样条照旧 monster spline。
-        if (!args.playerMovement && !pathEmpty && args.path.size() >= 2
+        // Follow explicitly retains native pet splines. Other ground bot routes
+        // use direction packets and timed position updates over the checked path.
+        // Final facing is a preference, not the direction of the entire route.
+        if (!args.playerMovement && !args.nativeMovement && !pathEmpty && args.path.size() >= 2
             && unit.IsPlayer() && IsServerDrivenMover(unit)
             && !args.flags.cyclic && !args.flags.flying && !args.flags.falling
             && !transport && !transportInfo
@@ -418,41 +414,12 @@ namespace Movement
             && !unit.m_movementInfo.HasMovementFlag(MOVEFLAG_WATERWALKING)
             && !unit.IsInWater() && !unit.GetMotionMaster()->IsBotKnockback())
         {
-            Vector3 const& last = args.path.back();
-            Vector3 const& prev = args.path[args.path.size() - 2];
-            float facingAngle = 0.0f;
-            bool haveFacing = true;
-            if (args.flags.final_angle)
-                facingAngle = args.facing.angle;
-            else if (args.flags.final_target)
-            {
-                // 追击在到达时要面向目标：换算成 final_angle（player 协议只认角度）。
-                WorldObject* facingTarget = unit.GetMap()
-                    ? unit.GetMap()->GetWorldObject(ObjectGuid(args.facing.target)) : nullptr;
-                haveFacing = facingTarget != nullptr;
-                if (facingTarget)
-                    facingAngle = std::atan2(facingTarget->GetPositionY() - last.y,
-                        facingTarget->GetPositionX() - last.x);
-            }
-            else if (args.flags.final_point)
-                facingAngle = std::atan2(args.facing.f.y - last.y, args.facing.f.x - last.x);
-            else
-            {
-                float const dx = last.x - prev.x, dy = last.y - prev.y;
-                haveFacing = dx * dx + dy * dy > 0.0001f;
-                facingAngle = std::atan2(dy, dx);
-            }
-            if (haveFacing)
-            {
-                // player 协议门槛要求 final_angle；这一步把"到达朝向"统一成角度。
-                SetFacing(facingAngle);
-                args.playerMovement = true;
-            }
+            args.playerMovement = true;
         }
         // Check after terrain processing, which may enable flying. This protocol
         // is opt-in; NPCs, real players and ordinary splines keep monster-move.
         if (args.playerMovement && (!unit.IsPlayer() || !IsServerDrivenMover(unit) ||
-            !args.flags.final_angle || args.flags.flying || args.flags.falling ||
+            args.flags.flying || args.flags.falling ||
             args.flags.cyclic || transportInfo || transport))
         {
             trace("player-protocol");
@@ -604,16 +571,15 @@ namespace Movement
         if (args.playerMovement)
         {
             // Observers extrapolate MSG_MOVE_* with the mover's advertised speed.
-            // Follow and pullback may supply a forward velocity before promotion.
-            // Use the admitted first leg, including any ground-route detour.
-            MovementFlags const direction = PlayerMovementDirection(args.path.front(), args.path[1], args.facing.angle);
-            MovementFlags const speedFlags = MovementFlags(direction | (moveFlags & MOVEFLAG_WALK_MODE));
+            // Every leg uses forward/strafe movement, including bends. A fixed
+            // backward speed chosen from only the first leg cannot time a route
+            // whose direction changes later.
+            MovementFlags const speedFlags = MovementFlags(MOVEFLAG_FORWARD | (moveFlags & MOVEFLAG_WALK_MODE));
             args.velocity = unit.GetSpeed(MovementInfo::GetSpeedType(speedFlags));
         }
         args.splineId = splineCounter++;
 
-        // A moving leader changes the follow endpoint by more than 1.5 yards
-        // between polls. Replanning that route is still continuous movement:
+        // Replanning an active player-protocol route is continuous movement:
         // SendPlayerMovement handles direction/facing changes without STOP/START.
         bool const continuingRoute = args.playerMovement && move_spline.UsesPlayerMovement()
             && !move_spline.Finalized();
@@ -770,6 +736,8 @@ namespace Movement
     MovementFlags MoveSplineInit::PlayerMovementDirection(Vector3 const& from, Vector3 const& to, float facing)
     {
         Vector3 const delta = to - from;
+        if (delta.x == 0.f && delta.y == 0.f)
+            return MovementFlags(0);
         float const relative = std::remainder(std::atan2(delta.y, delta.x) - facing, 2.f * M_PI_F);
         unsigned const octant = unsigned(int(std::floor(relative / (M_PI_F / 4.f) + 0.5f)) + 8) % 8;
         uint32 const directions[] = { MOVEFLAG_FORWARD, MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_LEFT,
@@ -777,6 +745,21 @@ namespace Movement
             MOVEFLAG_BACKWARD | MOVEFLAG_STRAFE_RIGHT, MOVEFLAG_STRAFE_RIGHT,
             MOVEFLAG_FORWARD | MOVEFLAG_STRAFE_RIGHT };
         return MovementFlags(directions[octant]);
+    }
+
+    float MoveSplineInit::PlayerMovementFacing(Vector3 const& from, Vector3 const& to, float preferred)
+    {
+        Vector3 const delta = to - from;
+        if (delta.x == 0.f && delta.y == 0.f)
+            return preferred;
+        float const heading = std::atan2(delta.y, delta.x);
+        float const relative = std::remainder(heading - preferred, 2.f * M_PI_F);
+        int const octant = std::max(-2, std::min(2, int(std::floor(relative / (M_PI_F / 4.f) + 0.5f))));
+        // Match a legal forward/sideways direction exactly to the current leg.
+        // Keeping an arbitrary facing would make client extrapolation drift off
+        // the checked path; a bend must never switch to backward run speed.
+        float const facing = std::fmod(heading - octant * (M_PI_F / 4.f) + 2.f * M_PI_F, 2.f * M_PI_F);
+        return facing;
     }
 
     void MoveSplineInit::SendPlayerMovement(Unit& unit, bool stop, bool sendHeartbeat)

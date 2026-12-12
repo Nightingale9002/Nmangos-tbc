@@ -1459,7 +1459,11 @@ bool FollowMovementGenerator::Move(Unit& owner, float x, float y, float z)
     bool walking = EnableWalking();
 #ifdef ENABLE_PLAYERBOTS
     if (owner.IsPlayer() && !static_cast<Player&>(owner).isRealPlayer())
+    {
         walking = false;
+        if (GetMovementGeneratorType() == FOLLOW_MOTION_TYPE)
+            init.SetNativeMovement();
+    }
 #endif
     init.SetWalk(walking);
     init.SetVelocity(GetSpeed(owner));

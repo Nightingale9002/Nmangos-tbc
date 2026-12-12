@@ -9392,7 +9392,10 @@ void Unit::SetSpeedRate(UnitMoveType mtype, float rate, bool forced)
 
         const SpeedOpcodePair& speedOpcodes = SetSpeed2Opc_table[mtype];
 
-        if (forced && IsClientControlled())
+        // A server-driven bot has no client to acknowledge a forced speed order.
+        // Use the existing observer broadcast so dismounts, buffs and slows update
+        // the speed used to extrapolate its direction packets.
+        if (forced && IsClientControlled() && !Movement::IsServerDrivenMover(*this))
         {
             Player* player = const_cast<Player*>(GetControllingPlayer());
             auto const counter = player->GetSession()->GetOrderCounter();
@@ -12305,6 +12308,16 @@ void Unit::UpdateSplinePosition(bool relocateOnly)
             pos.o = movespline->GetFacing().angle;
             faced = true;
         }
+    }
+
+    if (movespline->UsesPlayerMovement() && !movespline->Finalized())
+    {
+        // Resolve facing against the active leg, not the final leg or the chord
+        // since the previous relocation. Player packets must extrapolate along
+        // that same leg at the advertised forward/strafe speed.
+        pos.o = Movement::MoveSplineInit::PlayerMovementFacing(
+            Movement::Vector3(pos.x, pos.y, pos.z), movespline->CurrentDestination(), pos.o);
+        faced = true;
     }
 
     if (!faced && !i_motionMaster.IsBotKnockback())
