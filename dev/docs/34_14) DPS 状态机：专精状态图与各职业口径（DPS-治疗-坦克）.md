@@ -1295,3 +1295,11 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 离线 ASan/UBSan：`CombatDecisionLayersTest.py` 147 项行为检查及 20 项源码接线检查、`ShadowDotTimingTest.py` 44 项及 5 个负对照、`WarlockTeamPolicyTest.py` 495 项及旧光环驱动负对照全部通过；复用输出层夹具的邪蹄群攻 26 项、禁打 AoE 31 项通过。暗牧夹具已把旧的、生产不存在的 `singleTargetOnly` 换为真实已接战目标数条件，上节记录的 3 项夹具失败在本轮消除。世界对象和原生结果仍为显式替身。
 
 本地 WSL `Ubuntu-20.04` / `/root/nb-build` 整服构建与链接 RC0、编译错误 0，产物 MD5 `57904d919c130e0f3e0ad4fdf0d346cb`；本轮四个策略源文件构建前后散列不变，连同补齐公共类型声明的 `EncounterPositioning.h` 共五个生产文件与实际构建副本逐一一致。编译先暴露该头文件缺少 `BotHazardEscape.h`，本轮仅补 include，未改变其移动逻辑。构建使用当时整合工作区，期间另会话有 10 个后续源码差异，本次结果不涵盖那些后续版本。本轮没有启动服务器或运行副本测试，没有部署。完整数据比较、散列与构建日志留在本会话 `_agent_tmp/multidot_20261213/`，不提交角色原始数据。
+
+### 2026-12-13 战斗优先级、固定回蓝与指令合怪
+
+`PlayerbotAI.cpp → dpsfsm::Update()` 在常规读条等待前先尝试控制，再检查打断。AoE、多目标预铺 DoT、单目标随后由 `DpsFsm.cpp → TryDamageLayers()` 处理，紧急治疗和危险规避优先。治疗有已学技能且有合适机会时也参与控制和打断。
+
+`UseItemAction.h → DrinkAction::Execute()` 使用魔法点心的原生固定回蓝光环 46755，基础速率每 5 秒 1200 法力，持续 30 秒。`DpsFsm.cpp → ManaNeedsRecovery()` 在低于 80% 法力时进入恢复，已开始喝水且仍可安全坐下的机器人会续喝到满蓝。
+
+`TankPullOrders.h → Assign()/AcceptGather()` 在普通队伍的 `pull`（远程起手）和 `push`（近战进场）中登记同一批有资格的坦克。指定坦克起手，空闲副坦先到接应位置，已接战的坦克带自己手上的怪会合。`DpsFsm.cpp → TickTankGather()` 使用队伍非坦克的位置决定怪的远侧，安全路线可达时引导坦克到同一个点，让怪转身背对队友。遭遇指派、危险规避和显式后续命令按各自的站位规则处理。

@@ -1332,7 +1332,8 @@ class Unit : public WorldObject
          *                           temporary charge targets must leave it unchanged.
          * @return True if an attack was initiated, false otherwise
          */
-        using BotAttackGate = bool (*)(Unit*, Unit*);
+        enum class BotAttackResult { Allow, Block, Hold };
+        using BotAttackGate = BotAttackResult (*)(Unit*, Unit*);
         static BotAttackGate& BotAttackGateProvider()
         { static BotAttackGate provider = nullptr; return provider; }
         using BotCombatStartObserver = void (*)(Unit*, Unit*);

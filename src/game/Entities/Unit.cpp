@@ -745,12 +745,17 @@ char const* Unit::GetNonActingStateReason() const
 bool Unit::UpdateMeleeAttackingState()
 {
     Unit* victim = GetVictim();
-    if (victim && BotAttackGateProvider() && !BotAttackGateProvider()(this, victim))
+    if (victim && BotAttackGateProvider())
     {
-        AttackStop();
-        if (GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
-            GetMotionMaster()->MovementExpired();
-        return false;
+        auto const result = BotAttackGateProvider()(this, victim);
+        if (result == BotAttackResult::Hold) return false;
+        if (result == BotAttackResult::Block)
+        {
+            AttackStop();
+            if (GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+                GetMotionMaster()->MovementExpired();
+            return false;
+        }
     }
     // A dead unit must never swing: some update paths can reach here while the
     // death state is still being processed (e.g. the frame the HP hits zero
@@ -6975,7 +6980,7 @@ void Unit::AttackedBy(Unit* attacker)
 
 bool Unit::Attack(Unit* victim, bool meleeAttack, bool updateThreatVictim)
 {
-    if (BotAttackGateProvider() && !BotAttackGateProvider()(this, victim)) return false;
+    if (BotAttackGateProvider() && BotAttackGateProvider()(this, victim) != BotAttackResult::Allow) return false;
     if (!victim || victim == this)
         return false;
 
