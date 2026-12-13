@@ -25,6 +25,7 @@
 #include <Detour/Include/DetourNavMeshQuery.h>
 
 #include "Movement/MoveSplineInitArgs.h"
+#include <chrono>
 
 using Movement::Vector3;
 using Movement::PointsArray;
@@ -148,6 +149,7 @@ class PathFinder
         bool                    m_ignoreNormalization;
         bool                    m_pathExecutable = false;
         std::vector<Obstacle> const* m_obstacles = nullptr;
+        std::chrono::steady_clock::time_point m_obstacleDeadline;
 
         dtQueryFilter m_filter;                     // use single filter for all movements, update it when needed
 

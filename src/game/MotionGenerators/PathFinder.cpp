@@ -313,10 +313,22 @@ bool PathFinder::CalculateAvoiding(Vector3 const& start, Vector3 const& dest, st
     if (!m_sourceUnit || m_sourceUnit->GetTransport() || !UsesGroundClearance() || blocked(dest))
         return false;
 
+    using Budget = Movement::GroundObstacleBudget;
+    static Budget budget;
+    auto const tick = WorldTimer::tickTime();
+    Budget::Map const map{m_sourceUnit->GetMapId(), m_sourceUnit->GetInstanceId()};
+    auto const mover = m_sourceUnit->GetGUIDLow();
+    auto const started = Budget::Clock::now();
+    m_obstacleDeadline = budget.Begin(tick, map, mover, started);
+    if (m_obstacleDeadline == Budget::Clock::time_point{})
+        return false;
+
     m_obstacles = &obstacles;
     bool const calculated = calculate(start, dest);
     m_obstacles = nullptr;
     m_polyLength = 0;
+    auto const finished = Budget::Clock::now();
+    budget.Finish(tick, map, mover, started, finished, finished >= m_obstacleDeadline && !IsPathComplete());
     if (calculated && IsPathExecutable() && (!IsPathComplete() || !blocked(getActualEndPosition())))
         return true;
 
@@ -1411,8 +1423,8 @@ void PathFinder::ConstrainGroundPath()
     // [2026-12-10 站长口径] 大型 WMO 场地（格鲁尔洞穴）里，直连被挡后的 512 节点局部格搜索
     //   会在每个节点上做多次 vmap 胶囊扫掠，单次 PathFinder 可吃掉数秒
     //   （实测 [SLOW-PLAYER] bot_ai 7–10 秒，整张图一起卡住）。
-    //   现在每条路径最多 20ms；超预算就接受已证明的前缀或退回 navmesh 路径，
-    //   并让该 bot 冷却 1 秒，避免后续寻路重复烧同样的钱。
+    //   普通路径使用 20ms 地面校验预算。带临时障碍的路径沿用整个地图本轮的剩余预算，
+    //   只能返回逐段验证过的路。耗尽预算的 Bot 冷却 1 秒。
     uint32 const nowMs = WorldTimer::getMSTime() ? WorldTimer::getMSTime() : 1;
     uint32 const budgetGuid = m_sourceUnit->GetGUIDLow();
     if (!m_obstacles)
@@ -1458,7 +1470,10 @@ void PathFinder::ConstrainGroundPath()
             { return sweep(false, a, b, bottom, top, radius); }, &obstacles);
     auto detour = [](Vector3 const& p) { return Query::Point{{p.y, p.z, p.x}}; };
     auto world = [](Query::Point const& p) { return Vector3(p[2], p[0], p[1]); };
-    query.SetBudgetUs(20000);
+    if (m_obstacles)
+        query.SetDeadline(m_obstacleDeadline);
+    else
+        query.SetBudgetUs(20000);
     Query::Vertex cursor{detour(m_pathPoints.front()), m_pathPolyRefs[0]};
     PointsArray constrained;
     constrained.push_back(m_pathPoints.front());
@@ -1476,7 +1491,7 @@ void PathFinder::ConstrainGroundPath()
         // The known obstruction changes expansion/connection selection. Search
         // from the last accepted vertex, retaining the already executable prefix.
         std::vector<Query::Vertex> alternate;
-        complete = query.FindRoute(cursor, detour(m_pathPoints.back()), alternate);
+        complete = !query.BudgetWasSpent() && query.FindRoute(cursor, detour(m_pathPoints.back()), alternate);
         for (size_t j = 1; j < alternate.size(); ++j)
             constrained.push_back(world(alternate[j].point));
         if (constrained.size() == 1 && dtVdistSqr(cursor.point.data(), end.point.data()) > 1e-8f)

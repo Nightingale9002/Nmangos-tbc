@@ -8,20 +8,80 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <queue>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace Movement
 {
+    // Account for synchronous obstacle searches together. Maps can update on
+    // different workers, so the allowance follows the map, not the thread.
+    class GroundObstacleBudget
+    {
+    public:
+        using Clock = std::chrono::steady_clock;
+        using Map = std::pair<std::uint32_t, std::uint32_t>;
+
+        Clock::time_point Begin(std::uint32_t tick, Map map, std::uint32_t mover, Clock::time_point now)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_tick != tick)
+            {
+                m_tick = tick;
+                m_maps.clear();
+                for (auto it = m_retryAfter.begin(); it != m_retryAfter.end();)
+                {
+                    if (it->second <= now)
+                        it = m_retryAfter.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            auto const retry = m_retryAfter.find({map, mover});
+            if (retry != m_retryAfter.end() && retry->second > now)
+                return {};
+            auto& state = m_maps[map];
+            if (state.running || state.used >= Allowance)
+                return {};
+            state.running = true;
+            return now + (Allowance - state.used);
+        }
+
+        void Finish(std::uint32_t tick, Map map, std::uint32_t mover, Clock::time_point started,
+                    Clock::time_point finished, bool exhausted)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            // World update waits for its map workers before advancing the tick.
+            auto const it = m_maps.find(map);
+            if (m_tick != tick || it == m_maps.end())
+                return;
+            it->second.used += finished - started;
+            it->second.running = false;
+            if (exhausted)
+                m_retryAfter[{map, mover}] = finished + std::chrono::seconds(1);
+        }
+
+    private:
+        static constexpr std::chrono::milliseconds Allowance{20};
+        struct State { Clock::duration used{}; bool running = false; };
+        std::mutex m_mutex;
+        std::uint32_t m_tick = 0;
+        std::map<Map, State> m_maps;
+        std::map<std::pair<Map, std::uint32_t>, Clock::time_point> m_retryAfter;
+    };
+
     // Query-local body clearance. The navmesh and every tile/link remain read-only.
     // Coordinates in this helper use Detour's {world Y, world Z, world X} order.
     class GroundPathQuery
     {
     public:
+        using Clock = std::chrono::steady_clock;
         using Point = std::array<float, 3>;
         struct Vertex { Point point; dtPolyRef ref; };
         struct Obstacle { Point center; float radius; };
@@ -29,23 +89,22 @@ namespace Movement
         struct Statistics { unsigned traces = 0, expanded = 0; };
         Statistics const& GetStatistics() const { return m_statistics; }
 
-        // [2026-12-10 站长口径] 单条路径的硬预算。格鲁尔洞穴这类大 WMO 里，
-        //   直连被挡后的局部格搜索会在每个节点上做 vmap 胶囊扫掠，
-        //   512 节点可以吃掉数秒（实测单 bot AI 7–10 秒）。预算用完就接受
-        //   已经证明的前缀，调用方据此切回原生 navmesh 路径并冷却。
+        // A collision sweep already in progress can finish. Keep only the
+        // proved prefix when time expires and stop issuing further sweeps.
         void SetBudgetUs(unsigned long long us) const
         {
-            m_deadlineUs = us ? NowUs() + us : 0;
-            m_budgetChecks = 0;
+            SetDeadline(us ? Clock::now() + std::chrono::microseconds(us) : Clock::time_point::max());
+        }
+        void SetDeadline(Clock::time_point deadline) const
+        {
+            m_deadline = deadline;
             m_budgetSpent = false;
         }
         bool BudgetExhausted() const
         {
-            if (!m_deadlineUs) return false;
-            if ((++m_budgetChecks & 7u) != 0) return false;
-            if (NowUs() <= m_deadlineUs) return false;
-            m_budgetSpent = true;
-            return true;
+            if (!m_budgetSpent && m_deadline != Clock::time_point::max())
+                m_budgetSpent = Clock::now() >= m_deadline;
+            return m_budgetSpent;
         }
         bool BudgetWasSpent() const { return m_budgetSpent; }
 
@@ -86,11 +145,15 @@ namespace Movement
             // Blocked sweeps retain the original per-step contact calculation.
             bool const linear = !surfacePath && count > 1;
             bool const dynamicClear = linear && m_dynamicSweep(origin.point, target, m_height * 0.5f, m_height, m_radius) >= 1.f;
+            if (BudgetExhausted())
+                return false;
             float const clearBottom = header->walkableHeight;
             bool const staticClear = linear && m_height > clearBottom &&
                 m_staticSweep(origin.point, target, clearBottom, m_height, m_radius) >= 1.f;
             for (int i = 1; i <= count; ++i)
             {
+                if (BudgetExhausted())
+                    return false;
                 Point next;
                 dtVlerp(next.data(), origin.point.data(), target.data(), float(i) / count);
                 dtPolyRef visited[64];
@@ -121,11 +184,17 @@ namespace Movement
                 if (!RadiusClear(end, next, std::max(0.f, m_radius - bakedRadius)))
                     return false;
                 float fraction = ObstacleContact(end.point, next);
+                if (BudgetExhausted())
+                    return false;
                 if (fraction > 0.f && !dynamicClear)
                     fraction = std::min(fraction, m_dynamicSweep(end.point, next, m_height * 0.5f, m_height, m_radius));
+                if (BudgetExhausted())
+                    return false;
                 float const bakedHeight = std::min(header->walkableHeight, nextHeader->walkableHeight);
                 if (fraction > 0.f && m_height > bakedHeight && !(staticClear && bakedHeight >= clearBottom))
                     fraction = std::min(fraction, m_staticSweep(end.point, next, bakedHeight, m_height, m_radius));
+                if (BudgetExhausted())
+                    return false;
                 fraction = std::clamp(fraction, 0.f, 1.f);
                 if (fraction < 1.f)
                 {
@@ -159,6 +228,8 @@ namespace Movement
                        unsigned maxNodes = 512) const
         {
             route.clear();
+            if (BudgetExhausted())
+                return false;
             auto const* header = Header(start.ref);
             if (!header)
                 return false;
@@ -226,8 +297,8 @@ namespace Movement
                 }
                 if (nodes.size() >= maxNodes)
                     continue;
-                for (int x = -1; x <= 1; ++x)
-                    for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1 && !BudgetExhausted(); ++x)
+                    for (int y = -1; y <= 1 && !BudgetExhausted(); ++y)
                     {
                         if (!x && !y)
                             continue;
@@ -302,7 +373,7 @@ namespace Movement
             else if (dtVdistSqr(route.back().point.data(), bestEnd.point.data()) > 1e-8f)
                 route.push_back(bestEnd);
             // Smooth only through edges accepted under these same constraints.
-            for (size_t i = 0; i + 2 < route.size();)
+            for (size_t i = 0; i + 2 < route.size() && !BudgetExhausted();)
             {
                 Vertex end;
                 float const length = dtVdist2D(route[i].point.data(), route[i + 2].point.data());
@@ -365,9 +436,10 @@ namespace Movement
             // Preserve physical floor height over this short horizontal join.
             projection[1] = start.point[1];
             float const bottom = m_radius * 0.01f;
-            if (ObstacleContact(start.point, projection) < 1.f
+            if (ObstacleContact(start.point, projection) < 1.f || BudgetExhausted()
                 || m_dynamicSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
-                || m_staticSweep(start.point, projection, bottom, m_height, m_radius) < 1.f)
+                || BudgetExhausted() || m_staticSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
+                || BudgetExhausted())
                 return false;
             joined.point = projection;
             return true;
@@ -427,14 +499,8 @@ namespace Movement
         Sweep m_dynamicSweep, m_staticSweep;
         std::vector<Obstacle> const* m_obstacles;
         mutable Statistics m_statistics;
-        mutable unsigned long long m_deadlineUs = 0;
-        mutable unsigned m_budgetChecks = 0;
+        mutable Clock::time_point m_deadline = Clock::time_point::max();
         mutable bool m_budgetSpent = false;
-        static unsigned long long NowUs()
-        {
-            return (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-        }
     };
 }
 #endif

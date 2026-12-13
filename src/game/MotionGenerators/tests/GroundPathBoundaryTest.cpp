@@ -3,6 +3,7 @@
 #include <Detour/Include/DetourAlloc.h>
 #include <cstdio>
 #include <stdexcept>
+#include <thread>
 
 int main()
 {
@@ -113,6 +114,51 @@ int main()
     check(!avoiding.FindRoute(west, target, route), "overlapping fire can fully divide a floor");
     for (size_t i = 1; i < route.size(); ++i)
         check(avoiding.Trace(route[i - 1], route[i].point, end), "blocked fire route returns a proved prefix");
+
+    // Simulate one expensive collision sweep consuming the rest of the budget
+    // while the query is still tracing a long route toward a sealed passage.
+    Q* active = nullptr;
+    dynamicSweeps = staticSweeps = 0;
+    Q interrupted(*mesh, query, filter, 3.f, .3f,
+        [&](auto const&, auto const&, float, float, float)
+        {
+            if (++dynamicSweeps == 1)
+            {
+                active->SetBudgetUs(1);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            return 1.f;
+        },
+        [&](auto const&, auto const&, float, float, float) { ++staticSweeps; return 1.f; }, &fire);
+    active = &interrupted;
+    check(!interrupted.Trace(west, target, end), "timed out trace cannot cross sealed fire");
+    check(dynamicSweeps == 1 && staticSweeps == 0 && interrupted.BudgetWasSpent(),
+        "sealed route stops the next collision sweep after time expires");
+    check(end.point == west.point, "timed out trace does not report unchecked progress");
+    check(!interrupted.FindRoute(west, target, route) && route.empty(), "exhausted trace skips further search");
+
+    using Budget = Movement::GroundObstacleBudget;
+    using namespace std::chrono_literals;
+    Budget budget;
+    Budget::Map const room{544, 1}, otherInstance{544, 2};
+    auto const time = Budget::Clock::time_point{} + 1ms;
+    auto const denied = Budget::Clock::time_point{};
+    check(budget.Begin(100, room, 1, time) == time + 20ms, "first search receives the map budget");
+    check(budget.Begin(100, room, 2, time) == denied, "map cannot start overlapping searches");
+    check(budget.Begin(100, otherInstance, 1, time) == time + 20ms, "separate instance can query independently");
+    budget.Finish(100, otherInstance, 1, time, time + 1ms, false);
+    budget.Finish(100, room, 1, time, time + 7ms, false);
+    check(budget.Begin(100, room, 2, time + 7ms) == time + 20ms, "elapsed time reduces the next query budget");
+    budget.Finish(100, room, 2, time + 7ms, time + 20ms, true);
+    for (unsigned mover = 3; mover <= 25; ++mover)
+        check(budget.Begin(100, room, mover, time + 20ms) == denied, "sealed fight defers remaining raid members");
+    check(budget.Begin(150, room, 2, time + 50ms) == denied, "timed out bot cannot repeat the search next tick");
+    check(budget.Begin(150, room, 3, time + 50ms) == time + 70ms, "next tick can serve waiting raid members");
+    budget.Finish(150, room, 3, time + 50ms, time + 50ms, false);
+    check(budget.Begin(200, otherInstance, 2, time + 100ms) == time + 120ms, "retry delay follows the instance");
+    budget.Finish(200, otherInstance, 2, time + 100ms, time + 101ms, false);
+    check(budget.Begin(1150, room, 2, time + 1050ms) == time + 1070ms, "failed query can retry after the delay");
+    budget.Finish(1150, room, 2, time + 1050ms, time + 1051ms, false);
     dtFreeNavMesh(mesh);
     std::printf("GroundPathBoundary checks=%u\n", checks);
 }
