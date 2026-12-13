@@ -309,12 +309,9 @@ struct npc_thrall_old_hillsbradAI : public npc_escortAI, private DialogueHelper
         }
     }
 
-    void JustReachedHome() override
+    void WaypointStart(uint32 /*pointId*/) override
     {
-        CreatureAI::JustReachedHome();
-
-        // Immobilized creatures can receive home events at the start of evade.
-        if (m_bRemountPending && m_bHadMount && !m_creature->IsInCombat() && !m_creature->IsImmobilizedState())
+        if (m_bRemountPending && m_bHadMount && !m_creature->IsInCombat())
         {
             m_creature->Mount(MODEL_SKARLOC_MOUNT);
             m_bRemountPending = false;

@@ -87,7 +87,7 @@
 
 ### [上游bug] 2026-10-01 旧希尔斯布莱德「萨尔进战斗下马后不再上马」——`IsMounted()` 对脚本坐骑恒为 false（`e379374d8`）
 
-**2026-12-14 时序修正**。萨尔在骑马段进战斗时记录待上马状态。脱战回到护送路点后，`HomeMovementGenerator.cpp` → `Finalize()` 触发 `old_hillsbradScripts.cpp` → `npc_thrall_old_hillsbradAI::JustReachedHome()`，萨尔随即上马，再出发前往下一路点。第 40 点首次上马，第 68 点抵达谷仓后下马。下文的 `Reset()` 链路与部署状态是历史记录。
+**2026-12-14 时序修正**。萨尔在骑马段进战斗时记录待上马状态。护送重新开始沿路线移动时，`WaypointMovementGenerator.cpp` → `SendNextWayPointPath()` 经 `npc_escortAI::MovementInform()` 调用 `npc_thrall_old_hillsbradAI::WaypointStart()`，在新路段启动、抵达下一个路点之前上马。第 40 点首次上马，第 68 点抵达谷仓后下马。本轮尝试过的 `JustReachedHome()` 会早于路线移动，已由 `WaypointStart()` 取代。下文的 `Reset()` 链路与部署状态是历史记录。
 
 - 现象（站长）：旧希尔斯布莱德（map 560）护送事件里，**NPC 17876 萨尔（Thrall，`npc_thrall_old_hillsbrad`）**
   一进战斗就下马，**打完架再也不上马**，后面那段路一直步行。
