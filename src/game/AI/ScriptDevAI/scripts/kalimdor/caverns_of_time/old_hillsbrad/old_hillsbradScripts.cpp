@@ -254,11 +254,7 @@ struct npc_thrall_old_hillsbradAI : public npc_escortAI, private DialogueHelper
 
     bool m_bIsLowHp;
     bool m_bHadMount;
-    // Fork fix v2 (2026-10-16, 站长口径): 上马时机 = 「脱战 **并且已回到路线**」，不是一脱战就上马。
-    // 旧实现把 Mount 放在 Reset() 里 —— 核心一脱战就调 Reset()，于是萨尔站在原地（打架的位置）就上马。
-    // 现在改为**状态判断**：Aggro 只置 pending；真正 Mount 发生在 WaypointReached —— 也就是 escort
-    // 脱战后恢复走点、重新踏回路线的那一刻。不用距离阈值、也不加任何超时兜底（贴不回路线是状态机的问题，
-    // 兜底只会把同一个 bug 放回来并掩盖它）。
+    // Resume riding when evade movement reaches the escort route.
     bool m_bRemountPending;
     bool m_bHasChurchYelled;
     bool m_bHasInnYelled;
@@ -280,12 +276,10 @@ struct npc_thrall_old_hillsbradAI : public npc_escortAI, private DialogueHelper
         m_uiStrikeTimer      = urand(3000, 7000);
         m_uiShieldBlockTimer = urand(6000, 11000);
 
-        if (m_bHadMount && !m_bRemountPending)
-            m_creature->Mount(MODEL_SKARLOC_MOUNT);
-
         if (!HasEscortState(STATE_ESCORT_ESCORTING))
         {
             m_bHadMount         = false;
+            m_bRemountPending   = false;
             m_bHasChurchYelled  = false;
             m_bHasEpochYelled   = false;
 
@@ -307,19 +301,23 @@ struct npc_thrall_old_hillsbradAI : public npc_escortAI, private DialogueHelper
             case 3: DoBroadcastText(SAY_TH_RANDOM_AGGRO4, m_creature); break;
         }
 
-        // Fork fix (upstream bug): the mounted state is tracked by the escort phase (set with the
-        // script mount at waypoint 40, cleared at the barn), NOT by Creature::IsMounted().  A
-        // script mount only sets UNIT_FIELD_MOUNTDISPLAYID, while IsMounted() tests UNIT_FLAG_MOUNT,
-        // which is only ever set for aura mounts (Unit.h: "not used with creature non-aura mounts").
-        // Upstream therefore never set m_bHadMount here - and UnitAI already dismounted Thrall in
-        // HandleMovementOnAttackStart (m_dismountOnAggro) before this handler runs - so Reset()
-        // skipped its Mount(MODEL_SKARLOC_MOUNT) and Thrall stayed on foot after every fight.
+        // The escort tracks its scripted mount from waypoint 40 to the barn.
         if (m_bHadMount)
         {
             m_creature->Unmount();
-            // 站长口径（2026-10-16）：脱战不等于可以上马，要等他重新踏回路线 —— 只置 pending，
-            // 真正的 Mount 在 WaypointReached（状态驱动，无距离阈值、无超时）。
             m_bRemountPending = true;
+        }
+    }
+
+    void JustReachedHome() override
+    {
+        npc_escortAI::JustReachedHome();
+
+        // Immobilized creatures can receive home events at the start of evade.
+        if (m_bRemountPending && m_bHadMount && !m_creature->IsInCombat() && !m_creature->IsImmobilizedState())
+        {
+            m_creature->Mount(MODEL_SKARLOC_MOUNT);
+            m_bRemountPending = false;
         }
     }
 
@@ -710,14 +708,6 @@ struct npc_thrall_old_hillsbradAI : public npc_escortAI, private DialogueHelper
         if (!m_pInstance)
             return;
 
-        // Fork fix v2 (2026-10-16, 站长口径)：上马时机由**状态**决定 —— 只有「脱战 + 已重新踏回路线」
-        // （escort 恢复后到达下一个路点）才上马；这是"回到原位"的定义，不用距离阈值、也没有超时兜底。
-        if (m_bRemountPending && m_bHadMount && !m_creature->IsInCombat())
-        {
-            m_creature->Mount(MODEL_SKARLOC_MOUNT);
-            m_bRemountPending = false;
-        }
-
         switch (uiPoint)
         {
             // *** Escort event - Part I - inside the keep ***
@@ -834,6 +824,7 @@ struct npc_thrall_old_hillsbradAI : public npc_escortAI, private DialogueHelper
                 m_creature->SummonCreature(NPC_SKARLOC_MOUNT, 2488.779f, 623.9724f, 58.07383f, 1.37f, TEMPSPAWN_TIMED_DESPAWN, 30000);
                 m_creature->Unmount();
                 m_bHadMount = false;
+                m_bRemountPending = false;
                 break;
             case 69:
                 if (Creature* pMount = m_creature->GetMap()->GetCreature(m_skarlocMountGuid))
