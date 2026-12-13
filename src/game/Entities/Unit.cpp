@@ -58,6 +58,9 @@
 #include "Anticheat/Anticheat.hpp"
 #include "Spells/SpellStacking.h"
 #include "Combat/CombatLogRecorder.h"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/PartyControl.h"
+#endif
 
 #ifdef BUILD_METRICS
  #include "Metric/Metric.h"
@@ -6030,6 +6033,11 @@ void Unit::RemoveSpellAuraHolder(SpellAuraHolder* holder, AuraRemoveMode mode)
     SpellEntry const* aurSpellInfo = holder->GetSpellProto();
     Totem* statue = nullptr;
     Unit* caster = holder->GetCaster();
+#ifdef ENABLE_PLAYERBOTS
+    if (GetTypeId() == TYPEID_UNIT && IsInCombat() && holder->GetAuraDuration() != 0
+        && (mode == AURA_REMOVE_BY_DEFAULT || mode == AURA_REMOVE_BY_DISPEL))
+        ai::partycontrol::RecordLongControlBreak(caster, aurSpellInfo, this);
+#endif
     if (caster && IsChanneledSpell(aurSpellInfo))
         if (caster->GetTypeId() == TYPEID_UNIT && ((Creature*)caster)->IsTotem() && ((Totem*)caster)->GetTotemType() == TOTEM_STATUE)
             statue = ((Totem*)caster);

@@ -86,6 +86,8 @@ WSL 单并发编译链接通过，mangosd MD5 `5b94e038c5fa5c351f62e6b0437c4b12`
 
 坦克隔离以实际命中的控制光环为准。`PossibleAttackTargetsValue.cpp → ShouldKeepCrowdControlDistance()` 供带怪和副本站位共用。此条更新下节的 2026-12-12 口径，将伤害避让提前到读条开始，十码隔离仍从符合条件的光环生效后开始。
 
+长控被提前移除后，如果怪开始攻击非坦克队员，公共目标准入会提前结束三秒保护，沿用坦克原有的救场、接怪和集火判定。怪仍由坦克接住时，保留三秒给队友补控。补控一旦开始读条或已经命中，按原有控制保护处理。`Unit.cpp → RemoveSpellAuraHolder()` 登记战斗中提前消失的长控，`PartyControl.h → ObserveLongControl()` 按实际受害者与施法状态决定是否继续保护。
+
 ### 2026-12-12 ignore cc 只禁长控、星标不再被队员 victim 否决
 
 [2026-12-12 站长口径] `256/cc` 从“所有硬控”收窄为**只禁新施加的长控**：`PartyControl.h → IsLongControlEffect()` 保留变羊、闷棍、睡眠、冰冻、束缚、放逐、恐惧及破伤失能，排除定身与普通击晕；`TargetCastAdmission.h → AllowsUtility()` 按本次实际效果掩码拒绝。`PossibleAttackTargetsValue.cpp → IsControlEligible()` 不再用 cc 位剔除目标，星标/prio3/4 仍可被选为控制目标；`CcTargetValue.cpp → FindTargetForCcStrategy::CheckAttacker()` 与 `CanControlStarWith()` 按**具体法术**跳过 cc 位下的长控，击晕/定身照常作为补控手段。`CanStartCrowdControl()` 删除“队里任何人 victim==目标即拒绝”，星标可以控住坦克正在拉的目标；伤害保护仍由 `ProtectStar()`/`ProtectBreakableCC()` 在控制真正落地后接管。
