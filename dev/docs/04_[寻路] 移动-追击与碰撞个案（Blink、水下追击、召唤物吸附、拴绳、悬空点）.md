@@ -355,3 +355,7 @@ navmesh 无路径(真高空/水面等)        -> 目标点 = 直线终点
 - 顺带发现（同一份日志，未改、与鳄鱼无关）：`[MOVETO-BELOWFLOOR] Entry 21114 DBGuid 74150 dest(1903.96,5551.51,258.17) floor=263.72 diff=-5.54 → z clamped to floor`
   = **Station Technician（21114, map 530）** 的刷点 `creature.guid 74150` z 比地面低 **5.54 码** ✗（我们的 clamp 只兜住移动，刷点本身是错的）
   ⇒ 建议单独一条数据修复；`[PFDBG]` 探针目前是 `ERROR:` 级 ✗（长期留痕按口径应改 `sLog.outString`），要不要顺手降级。
+
+### 云端 GUID 5850185 巡逻停在尾点（2026-12-14）
+
+`WaypointMovementGenerator.cpp` → `SendNextWayPointPath()` 在延长移动轨迹时，普通巡逻的尾点查找会留下 `end()` 迭代器。旧代码从 `end()` 重试，在云端 libstdc++ 的探针中取回了尾点本身，和位置包里反复发往当前点的零位移轨迹一致。现从当前有效路点重试，环形巡逻回到首点，线性巡逻沿原路折返，脚本护送在尾点结束轨迹延长并由脚本收尾。

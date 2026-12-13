@@ -630,8 +630,10 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
             if (m_PathOrigin == PATH_FROM_EXTERNAL)
                 break;
 
-            // we reach the end of the path better is to retry in the opposite direction
+            // The failed lookup can leave nodeAfterItr at end(). Retry from the
+            // current node so circular paths wrap and linear paths reverse.
             looped = true;
+            nodeAfterItr = currPointItr;
             if (!GetNodeAfter(nodeAfterItr, true))
                 break; // did all the path and not reached MinimumPathTime?
         }
