@@ -2210,6 +2210,8 @@ shamanistic rage / bloodlust / use trinket` —— 这些跳过 `Ready()` 的 GC
 
 **2026-12-14 云端发布。** 北京时间 18:48:39，现有发布队列确认零真人后完成切换。18:49:39 独立验收通过，上传包、磁盘与运行映像的 MD5 均为 `1ce7b9e0808ccfdab1363f6aacbe6c79`。登录和世界端口正常，世界服握手成功，旧包 `40db9674864ea1bb0b42426abb4d35fd` 已备份并核对。此轮只发布鹰道二进制，副本内表现尚待实测。验收回执见 `_agent_tmp/eagle_gauntlet_modes_20261214/cloud_package/`。
 
+**2026-12-14 鹰道首段巡逻拦截。** 云端主库已有 24159 的 `ignore=528` 和 24225 的 `ignore=512`，均含 `add` 位。本轮只读回查。通用闲怪避让已认该位，`akilzon.cpp → GauntletPatrolClear()/GauntletRouteAllowed()` 的专属巡逻检查原先仍会拦住领路坦克，导致路线目标退回脚下。现仅在开场领路坦克赶往集合点时，对这两种带标记且通过现有控制及目标保护检查的巡逻怪放行。跟随者、到位后及后续拉怪窗口仍按原检查，攻击准入沿用 `GauntletPermitsPull()`。鹰道阶段离线回归 208 项通过，包含骑马防骑和步行熊的过坡路径。`akilzon.cpp` 通过 WSL 生产参数的独立目标文件编译。共享构建当时用于另一项改动，本轮未重新链接 `mangosd`。证据见 `_agent_tmp/eagle_route_20261214/`。本轮未发布或执行副本实战，历史卡住的具体原因仍缺少直接战斗证据。
+
 `ComputeGauntletStage()/GauntletAssignedTank()/GauntletAdvanceSlot()` 优先让防骑接阿曼尼暴徒，另一名坦克负责第四组，防战与熊组合时由熊接暴徒。第三组沿用副坦带回营地的流程。`GauntletAppendPullTargets()` 按固定刷点为当前有职责的 bot 坦提供第三组和末段的待接战目标，真人队长带队时 bot 也能执行这些拉怪任务。分给真人防骑的暴徒若转打本队非坦，bot 副坦可按常规接怪动作救场。
 
 此版本替代同日较早的首段策略以及 12-09 的全队上马、熊固定接暴徒规则。三种双坦组合、单熊、真人放行、固定刷点拉怪和移动执行的鹰道回归共通过 222 项。本地 WSL `mangosd` 构建成功，MD5 `d37259055c8c82e6370ec39313f3b31a`。证据见 `_agent_tmp/zulaman_eagle_policy_20261214/`。本轮改动的游戏内跑坡和清怪表现待实测。
