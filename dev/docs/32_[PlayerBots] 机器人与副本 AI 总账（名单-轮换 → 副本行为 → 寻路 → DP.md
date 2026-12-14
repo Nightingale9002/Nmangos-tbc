@@ -2218,6 +2218,8 @@ shamanistic rage / bloodlust / use trinket` —— 这些跳过 `Ready()` 的 GC
 
 `akilzon.cpp → GauntletCampCombatReady()/GauntletTravelHeld()` 与 `DpsFsm.cpp → TickGauntletTravel()/TickGauntletRide()` 以 bot 领路坦到达营地并下马作为战斗放行条件。已到个人点位的成员各自恢复普通轮转，最后一名成员继续赶路，不阻挡先到者。坦克还骑在马上时，已到位成员继续等待。未尝试上马时的战斗状态、坦克营地下马、个人就位与三种双坦组合已纳入离线检查，215 项阶段检查和 53 项调度检查通过。本地 WSL `Ubuntu-20.04` 完整编译链接成功，产物 MD5 `85c63d7695aad2e788b024002dd671ca`，记录见 `_agent_tmp/eagle_route_20261215/REPORT.md`。副本实战表现待验证。
 
+**2026-12-15 鹰道修正版云端上线。** 本地冻结核心 `9d3e78ed`、PlayerBots `647e831b`，2,290 项实际构建输入与提交内容核对一致；WSL full MD5 `85c63d7695aad2e788b024002dd671ca`，运行包 MD5 `7ce263132827a50667ebced0076b565a`。云端上传 MD5、动态依赖和 `--version` 检查通过。现有零真人队列于北京时间 02:22:02、02:22:12、02:22:22 连续确认真人 0，02:22:23 优雅停服并备份旧包 `1ce7b9e0808ccfdab1363f6aacbe6c79`，02:23:35 完成切换。02:24:11 独立验收确认磁盘、候选和唯一运行映像 MD5 一致，PID 95176，3724/8086 正常且世界端握手成功，pending 清除，watchdog 恢复，旧包备份哈希、受保护配置和 root cron 均核验通过；新日志有界检查未发现目标错误。仅发布二进制，未执行 SQL、reload 或 git push。本轮未做副本实战，不能据此视为鹰道跑坡和清怪已验收。证据见 `_agent_tmp/eagle_route_20261215/cloud_package/`。
+
 `ComputeGauntletStage()/GauntletAssignedTank()/GauntletAdvanceSlot()` 优先让防骑接阿曼尼暴徒，另一名坦克负责第四组，防战与熊组合时由熊接暴徒。第三组沿用副坦带回营地的流程。`GauntletAppendPullTargets()` 按固定刷点为当前有职责的 bot 坦提供第三组和末段的待接战目标，真人队长带队时 bot 也能执行这些拉怪任务。分给真人防骑的暴徒若转打本队非坦，bot 副坦可按常规接怪动作救场。
 
 此版本替代同日较早的首段策略以及 12-09 的全队上马、熊固定接暴徒规则。三种双坦组合、单熊、真人放行、固定刷点拉怪和移动执行的鹰道回归共通过 222 项。本地 WSL `mangosd` 构建成功，MD5 `d37259055c8c82e6370ec39313f3b31a`。证据见 `_agent_tmp/zulaman_eagle_policy_20261214/`。本轮改动的游戏内跑坡和清怪表现待实测。
