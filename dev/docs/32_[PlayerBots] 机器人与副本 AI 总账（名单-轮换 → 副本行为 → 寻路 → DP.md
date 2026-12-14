@@ -2234,6 +2234,8 @@ shamanistic rage / bloodlust / use trinket` —— 这些跳过 `Ready()` 的 GC
 
 **2026-12-15 鹰道第三轮追查：防骑滞留的直接原因是墙角路线 `endpoint` 拒绝。** 按日志行序与防骑采样对齐，`[GAUNTLET-RIDE] bot=83` 的 14 条 `endpoint` 全部落在 7.08–11.01 秒的滞留窗；`GauntletRouteAllowed()` 因 `PathFinder` 的 `path.back()` 与墙角 `219,1382,44.62` 的三维距离超过 `MoveOptions{}.tolerance`（1.0）而返回 false，不是 `idle-endpoint`，也不是 `path/route`。防骑 3.85 秒离点、7.08–7.88 秒尚在移动，7.88 秒后在 `222.58,1437.41` 停顿；Amani'shi Warrior 虽在 5.04/7.04 秒施放 43519 Charge，但防骑随后仍移动约 9 码且无防骑 stunned/rooted 记录，13.04 秒才首次中 Frost Shock，故均不是滞留直接原因。因为目标仍是墙角，`wallPassed` 未置，未进入营地路径；这一层不受本轮 FrontCone 修复影响。具体是墙点高度还是 PathFinder 截断导致的 `path.back()` 偏移，需要在 `GauntletRouteAllowed()` 端点拒绝处补打实际路径终点后再判定，现阶段不能直接断言。证据见 `_agent_tmp/eagle_route_20261215/live3/attempt4/`。
 
+**2026-12-15 鹰道目标点 navmesh 贴地（下一轮待测）。** 按站长“从减少测试轮次出发，用第 2 项”的口径，`GauntletRideSlot()` 与 `GauntletBacklinePoint()` 在 `partypos::TerrainOK()` 的 ADT 贴地后，再用 `WorldPosition::ClosestCorrectPoint()` 把墙角/营地/侧翼目标投影到原生 navmesh（5 码内最近可行点；失败保留原目标）。这是为了消除“目标只贴 ADT 高度、PathFinder 终点落在 navmesh 其他位置”的 3D 端点差。PlayerBots 提交 `9d8fff76`。离线验证：鹰道阶段新增投影断言后 216 项 0 失败、骑乘 53 项、FrontCone 路线危险区 5 项及负对照按预期；WSL `Ubuntu-20.04` 构建成功，full MD5 `84259c18cfbe21d40cd15ca990c7f72c`（61,416,144 字节）。尚未获新测试授权：本地 8086 仍运行前一构建 `f4007e0879b67bc5cf163900ef64e6b7`，未重启、未实战、未上云。
+
 `ComputeGauntletStage()/GauntletAssignedTank()/GauntletAdvanceSlot()` 优先让防骑接阿曼尼暴徒，另一名坦克负责第四组，防战与熊组合时由熊接暴徒。第三组沿用副坦带回营地的流程。`GauntletAppendPullTargets()` 按固定刷点为当前有职责的 bot 坦提供第三组和末段的待接战目标，真人队长带队时 bot 也能执行这些拉怪任务。分给真人防骑的暴徒若转打本队非坦，bot 副坦可按常规接怪动作救场。
 
 此版本替代同日较早的首段策略以及 12-09 的全队上马、熊固定接暴徒规则。三种双坦组合、单熊、真人放行、固定刷点拉怪和移动执行的鹰道回归共通过 222 项。本地 WSL `mangosd` 构建成功，MD5 `d37259055c8c82e6370ec39313f3b31a`。证据见 `_agent_tmp/zulaman_eagle_policy_20261214/`。本轮改动的游戏内跑坡和清怪表现待实测。
