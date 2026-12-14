@@ -138,6 +138,14 @@ struct npc_forest_frogAI : public ScriptedAI
 
     void Reset() override { }
 
+    void JustSummoned(GameObject* gameObject) override
+    {
+        // EffectTransmitted copies the NPC level, making ordinary Opening fail
+        // the level * 5 lock check on these reward chests.
+        if (gameObject->GetGoType() == GAMEOBJECT_TYPE_CHEST)
+            gameObject->SetUInt32Value(GAMEOBJECT_LEVEL, 0);
+    }
+
     void MovementInform(uint32 movementType, uint32 data) override
     {
         if (movementType == POINT_MOTION_TYPE && data == POINT_DESPAWN)

@@ -373,3 +373,9 @@ if (!GetGOInfo()->GetDespawnPossibility() && !GetGOInfo()->IsDespawnAtAction() &
 - **部署前提**：本机 WSL 现编的二进制与线上当前二进制**不是同一构建来源**（线上 `825e469bbd…` / 46,824,592 B @2026-10-23 13:28；
   本修复版 `a5610e2a…` / 46,881,936 B）⇒ 部署等于把这棵源码树（含近期其它未提交改动）一起带上，**部署前需站长确认这批源码就是要上线的那批**。
 - 其它副本的同类门（共 142 个 entry）一并被这次修复罩住；若哪扇门"本来就该在关掉后消失"，只需给它设 `m_forcedDespawn` 的脚本路径（`Delete()`），不要回退本判据。
+
+### 祖阿曼阿曼尼护符箱无法打开（2026-12-14）
+
+青蛙解咒后的 NPC 为 70 级。SpellEffects.cpp → Spell::EffectTransmitted() 将召唤者等级写入箱子。GameObject.cpp → GameObject::GetSpellForLock() 对锁 57 使用等级乘 5，门槛为 350，普通打开法术 3365 的效果值为 100。
+
+zulamanScripts.cpp → npc_forest_frogAI::JustSummoned() 将该事件的奖励宝箱等级归零。覆盖四种阿曼尼护符箱及同一事件的阿曼尼宝箱。WSL mangosd 构建通过，离线核对五条召唤法术、箱子模板及开启门槛。尚未游戏内验收或部署云端。
