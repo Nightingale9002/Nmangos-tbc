@@ -75,6 +75,9 @@ def generate(source_path):
             raise RuntimeError('No production constant definition for ' + name)
     pieces = {'enums': enums, 'constants': '\n'.join(constants),
               'create': on_create, 'aran': aran_case, 'lookup': lookup}
+    boss = read_source(REPO / KARAZHAN / 'boss_shade_of_aran.cpp')
+    pieces['evade'] = extract(boss, 'void EnterEvadeMode() override')
+    pieces['home'] = extract(boss, 'void JustReachedHome() override')
     cpp = HARNESS
     for name, value in pieces.items():
         cpp = cpp.replace('// @' + name.upper() + '@', value)
@@ -171,6 +174,7 @@ struct instance_karazhan : ScriptedInstance {
     std::vector<ObjectGuid> m_lOperaHayGuidList, m_lOperaTreeGuidList;
     explicit instance_karazhan(Map* map) : ScriptedInstance(map) {}
     void OnObjectCreate(GameObject* pGo);
+    uint32 GetData(uint32 type) const { return m_auiEncounter[type]; }
     void SetData(uint32 uiType, uint32 uiData) {
         // Only this production encounter branch is extracted. DB saving after
         // the full switch and the other encounters are outside this fixture.
@@ -217,8 +221,39 @@ void expectDoor(Checks& c, GameObject const& go, uint32 encounter) {
     c.check(bool(go.flags & GO_FLAG_NODESPAWN), "template NODESPAWN preserved");
 }
 
+struct CombatAI {
+    virtual void EnterEvadeMode() {}
+    virtual void JustReachedHome() {}
+};
+struct Aran : CombatAI {
+    instance_karazhan* m_instance;
+    Aran* m_creature = this;
+    void RemoveGuardians() {}
+    // @EVADE@
+    // @HOME@
+};
+
 int main() {
     Checks c;
+    c.begin("evade releases door before home, late home cannot reset next pull");
+    {
+        Fixture f;
+        GameObject go(151);
+        f.load(go);
+        Aran boss;
+        boss.m_instance = &f.instance;
+        f.instance.SetData(TYPE_ARAN, IN_PROGRESS);
+        go.flags |= GO_FLAG_IN_USE;
+        boss.EnterEvadeMode();
+        c.check(f.instance.GetData(TYPE_ARAN) == FAIL, "evade ends encounter");
+        expectDoor(c, go, FAIL);
+        f.instance.SetData(TYPE_ARAN, IN_PROGRESS);
+        boss.JustReachedHome();
+        expectDoor(c, go, IN_PROGRESS);
+        f.instance.SetData(TYPE_ARAN, DONE);
+        boss.EnterEvadeMode();
+        c.check(f.instance.GetData(TYPE_ARAN) == DONE, "preserve kill");
+    }
     c.begin("unloaded door receives FAIL/DONE, then reloads");
     for (uint32 outcome : {uint32(FAIL), uint32(DONE)}) {
         for (bool newGuid : {false, true}) {

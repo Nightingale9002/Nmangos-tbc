@@ -246,13 +246,19 @@ struct boss_aranAI : public CombatAI
             m_instance->SetData(TYPE_ARAN, IN_PROGRESS);
     }
 
+    void EnterEvadeMode() override
+    {
+        CombatAI::EnterEvadeMode();
+
+        // Release the library door even if the return-home movement never completes.
+        if (m_instance && m_instance->GetData(TYPE_ARAN) == IN_PROGRESS)
+            m_instance->SetData(TYPE_ARAN, FAIL);
+    }
+
     void JustReachedHome() override
     {
         // Remove the summoned elementals - which are considered guardians
         m_creature->RemoveGuardians();
-
-        if (m_instance)
-            m_instance->SetData(TYPE_ARAN, FAIL);
     }
 
     void ReceiveAIEvent(AIEventType eventType, Unit* /*sender*/, Unit* /*invoker*/, uint32 /*miscValue*/) override
