@@ -77,6 +77,7 @@ namespace Movement
             int32           point_Idx_offset;
             bool            playerMovement;
             uint32          playerMovementSyncTime;
+            double          playerMovementTravelRemainder = 0.0;
             bool            pathComplete;
             PathOrigin      pathOrigin;
             std::vector<int32> pathPointIds;
@@ -159,6 +160,14 @@ namespace Movement
             bool isFacingAngle() const { return splineflags.final_angle; }
             bool UsesPlayerMovement() const { return playerMovement; }
             void ClearPlayerMovement() { playerMovement = false; }
+            uint32 PlayerMovementTravelTime(uint32 diff, float currentSpeed)
+            {
+                if (currentSpeed <= 0.0f || speed <= 0.0f) return diff;
+                double const travel = double(diff) * currentSpeed / speed + playerMovementTravelRemainder;
+                uint32 const whole = uint32(travel);
+                playerMovementTravelRemainder = travel - whole;
+                return whole;
+            }
             bool PlayerMovementSyncDue(uint32 diff)
             {
                 // [2026-12-10 站长口径] Keep a route-independent timer: replanning resets

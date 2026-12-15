@@ -159,6 +159,7 @@ namespace Movement
         cyclePacketPending = false;
         terminationReason = args.flags.done ? TerminationReason::Interrupted : TerminationReason::Running;
         time_passed = 0;
+        playerMovementTravelRemainder = 0.0;
 
         // detect Stop command
         if (splineflags.done)

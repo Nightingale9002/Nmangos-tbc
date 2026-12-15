@@ -12209,6 +12209,10 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
     }
 #endif
     bool const playerMovement = movespline->UsesPlayerMovement();
+    // Player packets advertise live movement speeds. A slow or speed buff
+    // during a strafe changes how fast the same checked route advances.
+    uint32 const travelDiff = playerMovement
+        ? movespline->PlayerMovementTravelTime(t_diff, GetXYFlagBasedSpeed()) : t_diff;
     int32 const previousPathIndex = movespline->GetRawPathIndex();
     bool const broadcastPosition = serverBotKnockback || serverBotFall;
 #ifdef BUILD_METRICS
@@ -12233,7 +12237,7 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
             Movement::PacketBuilder::WriteMonsterMove(*movespline, packet);
             SendMessageToAllWhoSeeMeMove(packet, ObjectGuid());
         };
-        if (!Movement::AdvanceSplineWithCollision(*movespline, t_diff, clear, safe, sendCycle))
+        if (!Movement::AdvanceSplineWithCollision(*movespline, travelDiff, clear, safe, sendCycle))
         {
             // AdvanceSplineWithCollision already interrupted the spline. Publish
             // only the last safe position, including the player-movement stop.
@@ -12254,7 +12258,7 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
         }
     }
     else
-        movespline->updateState(t_diff);
+        movespline->updateState(travelDiff);
     bool arrived = movespline->Finalized();
 
     if (arrived && !playerMovement)
