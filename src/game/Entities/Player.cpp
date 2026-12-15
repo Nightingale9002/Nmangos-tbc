@@ -3346,6 +3346,27 @@ static inline bool IsUnlearnSpellsPacketNeededForSpell(uint32 spellId)
     return sSpellMgr.GetSpellBookSuccessorSpellId(spellId);
 }
 
+namespace
+{
+    constexpr uint32 MangleTalent = 33917;
+
+    void RestoreMangleRanks(Player& player)
+    {
+        if (!player.HasSpell(MangleTalent))
+            return;
+
+        // Relearning the talent grants rank one for each form. Restore only
+        // previously trained ranks, even if an intermediate rank was not saved.
+        for (uint32 spell : {33982u, 33983u, 33986u, 33987u})
+        {
+            auto const& spells = player.GetSpellMap();
+            auto const rank = spells.find(spell);
+            if (rank != spells.end() && rank->second.state != PLAYERSPELL_REMOVED && rank->second.disabled)
+                player.learnSpell(spell, rank->second.dependent);
+        }
+    }
+}
+
 bool Player::addSpell(uint32 spell_id, bool active, bool learning, bool dependent, bool disabled)
 {
     SpellEntry const* spellInfo = sSpellTemplate.LookupEntry<SpellEntry>(spell_id);
@@ -3630,6 +3651,8 @@ bool Player::addSpell(uint32 spell_id, bool active, bool learning, bool dependen
     {
         // ignore stance requirement for talent learn spell (stance set for spell only for client spell description show)
         CastSpell(this, spell_id, TRIGGERED_OLD_TRIGGERED);
+        if (spell_id == MangleTalent)
+            RestoreMangleRanks(*this);
     }
     // also cast passive (and passive like) spells (including all talents without SPELL_EFFECT_LEARN_SPELL) with additional checks
     else if (IsNeedCastPassiveLikeSpellAtLearn(spellInfo))
@@ -16574,6 +16597,9 @@ void Player::_LoadSpells(std::unique_ptr<QueryResult> queryResult)
 
     for (auto& data : spells)
         addSpell(std::get<0>(data), std::get<1>(data), false, false, std::get<2>(data));
+
+    // Talent effects run before saved non-talent spells are loaded.
+    RestoreMangleRanks(*this);
 }
 
 void Player::_LoadGroup(std::unique_ptr<QueryResult> queryResult)

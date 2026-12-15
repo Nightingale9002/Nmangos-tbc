@@ -1,0 +1,14 @@
+[Unit]
+Description=Capture PlayerBots slow-update call stacks
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/mangos/bin/perf_spike_capture.py
+Restart=on-failure
+RestartSec=5
+UMask=0027
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
