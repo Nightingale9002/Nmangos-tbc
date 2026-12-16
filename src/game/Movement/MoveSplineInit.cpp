@@ -364,25 +364,33 @@ namespace Movement
         // The destination decides, WMO floors included, so a wolf walking up a mountain or a
         // waypoint on a bridge is not mistaken for a flyer. The flag is taken away again by
         // the first path that ends on the ground (and only if we are the one who set it).
-        if (unit.GetTypeId() == TYPEID_UNIT && !unit.IsLevitating() && !unit.IsHovering() && !unit.IsInWater())
+        // The spline's flying bit controls movement animation; the unit byte flag
+        // keeps that animation after the spline is stopped or completed.
+        bool const creaturePath = unit.GetTypeId() == TYPEID_UNIT && !unit.IsClientControlled() && !args.path.empty();
+        bool destinationAirborne = false;
+        if (creaturePath)
+        {
+            Creature& creature = static_cast<Creature&>(unit);
+            Vector3 const& dest = args.path.back();
+            destinationAirborne = creature.IsAirbornePosition(dest.x, dest.y, dest.z);
+        }
+
+        if (creaturePath && !unit.IsLevitating() && !unit.IsHovering() && !unit.IsInWater())
         {
             Creature* creature = static_cast<Creature*>(&unit);
-            if (!creature->IsClientControlled())
+            if (destinationAirborne)
             {
                 Vector3 const& dest = args.path.back();
-                if (creature->IsAirbornePosition(dest.x, dest.y, dest.z))
-                {
-                    unit.SetLevitate(true);
-                    creature->SetAirborneFlagAutomatic(true);
-                    args.flags.flying = true;
-                    DEBUG_LOG("Creature entry %u guid %u moves to %.1f %.1f %.1f in the air - gravity disabled for the client",
-                              creature->GetEntry(), creature->GetGUIDLow(), dest.x, dest.y, dest.z);
-                    PFDBG_MSG(&unit, "MoveSplineInit fly-flag: path ends at (%.2f,%.2f,%.2f) in the air -> gravity off for the client",
-                              dest.x, dest.y, dest.z);
-                }
+                unit.SetLevitate(true);
+                creature->SetAirborneFlagAutomatic(true);
+                args.flags.flying = true;
+                DEBUG_LOG("Creature entry %u guid %u moves to %.1f %.1f %.1f in the air - gravity disabled for the client",
+                          creature->GetEntry(), creature->GetGUIDLow(), dest.x, dest.y, dest.z);
+                PFDBG_MSG(&unit, "MoveSplineInit fly-flag: path ends at (%.2f,%.2f,%.2f) in the air -> gravity off for the client",
+                          dest.x, dest.y, dest.z);
             }
         }
-        else if (unit.GetTypeId() == TYPEID_UNIT && unit.IsLevitating() &&
+        else if (creaturePath && unit.IsLevitating() &&
                  static_cast<Creature&>(unit).IsAirborneFlagAutomatic() &&
                  // [AIR-CLAMP] A creature that floats by template (InhabitType air) keeps its
                  // gravity flag for good: taking it away would drop a nether ray or a
@@ -392,14 +400,25 @@ namespace Movement
         {
             // We set the flag for a flight; if this movement ends on the ground the creature
             // is back to being a land unit (otherwise it would glide/fly along the ground).
-            Vector3 const& dest = args.path.back();
-            if (!static_cast<Creature&>(unit).IsAirbornePosition(dest.x, dest.y, dest.z))
+            if (!destinationAirborne)
             {
                 unit.SetLevitate(false);
                 static_cast<Creature&>(unit).SetAirborneFlagAutomatic(false);
                 args.flags.flying = false;
                 PFDBG_MSG(&unit, "MoveSplineInit fly-flag: path ends on the ground -> gravity restored");
             }
+        }
+
+        if (creaturePath)
+        {
+            Creature& creature = static_cast<Creature&>(unit);
+            bool const explicitFlyAnimation =
+                (unit.GetByteValue(UNIT_FIELD_BYTES_1, UNIT_BYTES_1_OFFSET_MISC_FLAGS) & UNIT_BYTE1_FLAG_FLY_ANIM) &&
+                !creature.IsFlyAnimationAutomatic();
+            bool const flyingMovement = destinationAirborne || args.flags.flying || explicitFlyAnimation;
+            creature.SetFlyAnimationAutomatic(flyingMovement);
+            if (flyingMovement)
+                args.flags.flying = true;
         }
 
         args.flags.enter_cycle = args.flags.cyclic;
@@ -697,14 +716,19 @@ namespace Movement
         args.splineId = splineCounter++;
 
         args.flags = MoveSplineFlag::Done;
-        // [FLY-KEEP] A creature that stays in the air must not lose its flying animation just
-        // because it stopped or turned to face a player: the spline state is what the next
-        // observer is told at create time (Object::BuildMovementUpdate -> WriteCreate) and what
-        // the client keeps between splines, so a plain ground stop for a hovering unit reads as
-        // "stand" and drops the model onto its belly. Keep the catmullrom/flying bit instead.
-        if (unit.GetTypeId() == TYPEID_UNIT && !unit.IsClientControlled() &&
-                (unit.IsLevitating() || unit.IsHovering()))
-            args.flags.flying = true;
+        // A stop packet does not carry the spline's flying bit. Keep the persistent
+        // animation flag in sync with the creature's actual position, and retain a
+        // flying stop spline only while the creature is still above the ground.
+        if (unit.GetTypeId() == TYPEID_UNIT && !unit.IsClientControlled())
+        {
+            Creature& creature = static_cast<Creature&>(unit);
+            bool const airborne = creature.IsAirbornePosition(real_position.x, real_position.y, real_position.z);
+            bool const explicitFlyAnimation =
+                (unit.GetByteValue(UNIT_FIELD_BYTES_1, UNIT_BYTES_1_OFFSET_MISC_FLAGS) & UNIT_BYTE1_FLAG_FLY_ANIM) &&
+                !creature.IsFlyAnimationAutomatic();
+            creature.SetFlyAnimationAutomatic(airborne);
+            args.flags.flying = airborne || explicitFlyAnimation;
+        }
         unit.m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEFLAG_FORWARD | MOVEFLAG_SPLINE_ENABLED));
         if (playerMovement)
         {

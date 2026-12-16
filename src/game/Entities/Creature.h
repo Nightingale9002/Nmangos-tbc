@@ -671,6 +671,8 @@ class Creature : public Unit
         // air, so the core (and only the core) may take it away again once it lands.
         bool IsAirborneFlagAutomatic() const { return m_airborneFlagAutomatic; }
         void SetAirborneFlagAutomatic(bool apply) { m_airborneFlagAutomatic = apply; }
+        bool IsFlyAnimationAutomatic() const { return m_flyAnimationAutomatic; }
+        void SetFlyAnimationAutomatic(bool airborne);
 
         void FillGuidsListFromThreatList(GuidVector& guids, uint32 maxamount = 0);
 
@@ -1040,6 +1042,7 @@ class Creature : public Unit
         bool m_forceAttackingCapability;                    // can attack even if not selectable/not attackable
         bool m_noReputation;
         bool m_airborneFlagAutomatic;                       // MOVEFLAG_LEVITATING was set by the core for an airborne spawn/path
+        bool m_flyAnimationAutomatic;                       // UNIT_BYTE1_FLAG_FLY_ANIM was set by the core for an airborne spawn/path
         uint32 m_lastPosSyncTime;                           // [POS-SYNC] 上次给客户端补发移动包的时间
     public:
         // [POS-SYNC] create 后 2 秒内不重复补发移动包（同一只怪被多个玩家陆续看见时）

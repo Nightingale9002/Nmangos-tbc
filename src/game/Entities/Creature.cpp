@@ -92,6 +92,25 @@ bool Creature::IsAirbornePosition(float x, float y, float z, float tolerance) co
     return floorZ > INVALID_HEIGHT && z - floorZ > tolerance;
 }
 
+void Creature::SetFlyAnimationAutomatic(bool airborne)
+{
+    if (airborne)
+    {
+        if (GetByteValue(UNIT_FIELD_BYTES_1, UNIT_BYTES_1_OFFSET_MISC_FLAGS) & UNIT_BYTE1_FLAG_FLY_ANIM)
+            return;
+
+        SetByteFlag(UNIT_FIELD_BYTES_1, UNIT_BYTES_1_OFFSET_MISC_FLAGS, UNIT_BYTE1_FLAG_FLY_ANIM);
+        m_flyAnimationAutomatic = true;
+        return;
+    }
+
+    if (!m_flyAnimationAutomatic)
+        return;
+
+    RemoveByteFlag(UNIT_FIELD_BYTES_1, UNIT_BYTES_1_OFFSET_MISC_FLAGS, UNIT_BYTE1_FLAG_FLY_ANIM);
+    m_flyAnimationAutomatic = false;
+}
+
 
 TrainerSpell const* TrainerSpellData::Find(uint32 spell_id) const
 {
@@ -186,6 +205,7 @@ Creature::Creature(CreatureSubtype subtype) : Unit(),
     m_immunitySet(UINT32_MAX), m_ai(nullptr),
     m_isInvisible(false), m_ignoreMMAP(false), m_forceAttackingCapability(false),
     m_airborneFlagAutomatic(false),
+    m_flyAnimationAutomatic(false),
     m_lastPosSyncTime(0),
     m_settings(this),
     m_countSpawns(false),
@@ -1132,14 +1152,18 @@ bool Creature::Create(uint32 dbGuid, uint32 guidlow, CreatureCreatePos& cPos, Cr
     // - InhabitType is ground/water for plenty of DB flyers (20237 Honor Hold Gryphon Rider,
     // 22000 Dragonmaw Nether Drake, 21719 Dragonmaw Drake-Rider, 25236 Unrestrained
     // Dragonhawk) - so decide from the spawn position the movement code will actually use.
-    if (!IsLevitating() && !IsHovering() && !IsClientControlled() &&
-        IsAirbornePosition(GetPositionX(), GetPositionY(), GetPositionZ()))
+    bool const airborneSpawn = !IsClientControlled() &&
+        IsAirbornePosition(GetPositionX(), GetPositionY(), GetPositionZ());
+    if (!IsLevitating() && !IsHovering() && airborneSpawn)
     {
         SetLevitate(true);
         SetAirborneFlagAutomatic(true);
         DEBUG_LOG("Creature entry %u guid %u spawned at %.1f %.1f %.1f in the air - gravity disabled for the client",
                   GetEntry(), GetGUIDLow(), GetPositionX(), GetPositionY(), GetPositionZ());
     }
+    // Keep the persistent flight-animation byte aligned with the actual spawn height.
+    if (airborneSpawn)
+        SetFlyAnimationAutomatic(true);
 
     return true;
 }
@@ -2221,6 +2245,9 @@ void Creature::SetDeathState(DeathState s)
         // first and let spell from *addon apply where needed.
         SetUInt32Value(UNIT_DYNAMIC_FLAGS, UNIT_DYNFLAG_NONE);
         LoadCreatureAddon(true);
+
+        if (!IsClientControlled())
+            SetFlyAnimationAutomatic(IsAirbornePosition(GetPositionX(), GetPositionY(), GetPositionZ()));
 
         // Flags after LoadCreatureAddon. Any spell in *addon
         // will not be able to adjust these.
