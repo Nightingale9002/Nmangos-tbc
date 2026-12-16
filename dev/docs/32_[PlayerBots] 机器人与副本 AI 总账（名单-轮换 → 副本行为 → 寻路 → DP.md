@@ -4779,3 +4779,11 @@ raidHealing 与职业排序推导。构建 RC0，full e9dfe939626d78c054a95f1226
 `PlayerbotMgr.cpp → OnBotLogin()`、`PlayerbotFactory.cpp → Refresh()` 和 `BotSpecialization.cpp → PrepareStorage()` 接入补包与清理。固定换装准备在清理后重新计算空间，并同步存储快照中的剩余物品与数量，保持后续失败回滚一致。
 
 WSL Ubuntu-20.04 `/root/nb-build` 编译成功，3307 个受跟踪源码文件同步及构建前后校验通过，产物 MD5 `725f3fd46ce78b85231a686c856bf5e1`。固定换装既有夹具 122 项通过，4 项负控按预期失败。本地 Bot Itdis 登录后背包占用由 146 格降至 28 格，蓝药由 160 个降至 5 个，结果已持久化。该角色原有四个背包，空背包栏自动补齐尚待独立现场验证。证据保存在 `_agent_tmp/magtheridon_followup_20261213/`。
+
+
+## 2026-12-16 手动开怪的 ignore 与控制目标授权
+
+- `pull`、`pull rti`、`push`、`push rti` 及 `do` 拉怪入口复用 `PullStrategy → IsManualPullTarget()` 的现有目标及有效期，贯通候选、攻击和直接施法准入。显式目标允许跳过 ignore 攻击过滤及通用控制保护。
+- `PullActions.cpp → ExecuteTankCombatPickup()` 增加显式命令参数，已进战目标在结束旧拉怪后重新建立授权，按点名目标接怪。
+- 公共不可攻击标志、伤害免疫及遭遇机制检查继续按现有规则判定。放逐期间的伤害免疫仍由核心处理。
+- 验证状态记录在本会话 `_agent_tmp/manual_pull_20261216.md`，本轮未做副本实战。
