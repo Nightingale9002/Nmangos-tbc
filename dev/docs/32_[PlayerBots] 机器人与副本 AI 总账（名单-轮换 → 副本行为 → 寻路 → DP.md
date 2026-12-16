@@ -4787,3 +4787,15 @@ WSL Ubuntu-20.04 `/root/nb-build` 编译成功，3307 个受跟踪源码文件�
 - `PullActions.cpp → ExecuteTankCombatPickup()` 增加显式命令参数，已进战目标在结束旧拉怪后重新建立授权，按点名目标接怪。
 - 公共不可攻击标志、伤害免疫及遭遇机制检查继续按现有规则判定。放逐期间的伤害免疫仍由核心处理。
 - 验证状态记录在本会话 `_agent_tmp/manual_pull_20261216.md`，本轮未做副本实战。
+
+## 2026-12-16 Windows 编译兼容与手动开怪发布
+
+Windows SDK `minwindef.h` 将 `near` 定义为空宏，导致阿基尔松、玛瑟里顿和祖尔金模块的同名局部变量编译失败。`akilzon.cpp → GauntletRideOf()`、`magtheridon.cpp → BindRaid()`、`zuljin.cpp → VortexPathNear()` 分别改用 `positionTolerance`、`nearestSeat` 和 `segmentWithinRadius`，模块提交 `5dc41eef`，核心引用提交 `e4ca5f55`。
+
+本地 Windows VS2022 x64 Release 的 `mangosd` 构建成功，错误数 0，生成程序执行 `--version` 成功。WSL Ubuntu-20.04 `/root/nb-build` 构建成功，发布源文件核对 2664 项一致。WSL 镜像中有一份已从当前源树移除的测试源文件仍进入 game 构建，已归档至本轮临时目录后移出镜像并重新配置、编译，最终构建输入核对通过。Linux 链接仍有 libmysqlclient 引入的 OpenSSL 1.1/3 冲突警告。
+
+2026-12-16 20:13 北京时间，既有发布队列经过三次零真人检查完成发布验收。首次优雅停服超时后由队列自动重试成功。云端唯一 world 进程 PID `78054`，运行程序、磁盘和候选产物 MD5 均为 `ff30e3ee8376cfa616d27520f781aee8`，旧程序备份 MD5 `242db4befd3bcc6b1a5ee8680dbe5127` 校验通过。3724/8086 端口和 world 握手通过，新服务日志检查通过，发布队列清空。
+
+发布包含手动开怪的 ignore 与控制目标授权以及本节兼容修复。工作区原有 `DruidActions.h` 与 SQL README 的未提交修改保留在工作区，Linux 发布使用对应已提交版本。Windows 构建基于当前工作区，包含该 DruidActions.h 原有修改。会话入口 `D:/Game/cmangos/AGENTS.md` 已补充交付前 Windows 与 WSL 两侧编译验证要求。
+
+本轮完成编译、版本命令和云端服务启动验收，尚未做游戏内开怪与副本实测。构建日志、源文件清单、发布回执及归档文件位于 `_agent_tmp/manual_pull_release_20261216/`，Windows 构建日志位于 `_agent_tmp/manual_pull_windows_fixed_20261216.log`。
