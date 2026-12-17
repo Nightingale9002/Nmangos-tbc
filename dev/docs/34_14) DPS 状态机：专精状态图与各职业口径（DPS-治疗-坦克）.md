@@ -1212,6 +1212,12 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 **验证**：`Ubuntu-20.04` / `-j16` 增量构建 `mangosd` 退出 0，`error:` 0；产物 MD5 `173cfc9b6a2d67d785c0a59b7c0069f9`；离线回归 `BossPullGeometryTest`（31579 检查）/`ExplosionMovementPolicyTest`（4920）/`EncounterMovementLockTest.py`（22）全过；二进制内含 `[DPSFSM-KICK]/[DPSFSM-CC]/[DPSFSM-CHANNEL]/[DPSFSM-MELEE-CLOSE]/execute-manual-push` 五个新标记。**未安装、未重启、未部署、未做游戏内验收**；#3/#4/#8/#9 的行为收益需要真机日志（`[THREAT-GATE]`、`[DPSFSM-MELEE-CLOSE]`、`[DPSFSM-HB]`）复核。
 
 
+#### 2026-12-18：控制正在追打队友的怪物
+
+- 公共救急从怪物当前受害者或攻击目标确认队友受袭。牧师可用心灵尖啸，圣骑士可对威胁低血量队友的怪物用制裁之锤，术士可对可恐惧的目标用死亡缠绕。非坦克队友血量不高于 50%，且追击者在萨满 15 码内时，萨满可放土元素图腾，土元素对追击者使用原生攻击和嘲讽。继续检查技能冷却、距离、控制免疫、已有控制及读条预约。
+- 马瑟里顿的深渊火魔实际攻击队友时，目标准入放行上述救急控制和土元素护主动作。群体技能继续按各受影响目标做原生准入。参考 `PartyControl.h → PartyAttackVictim()`、`DpsFsm.cpp → ShTickEarthRescue()` 和 `TargetCastAdmission.h → Allows()`。
+- Windows x64 Release、WSL Ubuntu-20.04 Release 及 18 项离线策略断言通过。尚无改动后的技能命中或护主实战记录。
+
 #### 2026-12-02：救急恐惧、长控准入与瞬发失败回传（本地完成，未上线）
 
 - 术士控制失败的线上取证见本会话临时报告：死亡缠绕79次起手全部以`SPELL_FAILED_NOT_READY`结束，没有`SPELL_GO`，同时反复抢断正常输出。不能把FSM软归因伤害或“请求已受理”当作技能实际发出。
