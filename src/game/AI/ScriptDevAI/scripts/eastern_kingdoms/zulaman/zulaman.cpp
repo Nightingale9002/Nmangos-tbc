@@ -459,7 +459,8 @@ void instance_zulaman::SetData(uint32 type, uint32 data)
             instance->GetVariableManager().SetVariable(WORLD_STATE_ZUL_AMAN_EVENT_RUN_IS_ACTIVE, data == IN_PROGRESS);
             break;
         case TYPE_AKILZON:
-            m_akilzonRain = false;
+            if (m_akilzonRain)
+                ChangeWeather(false);
             if (data != IN_PROGRESS) // start is done with delay in boss script
                 SetDoorStateExplicit(instance, GO_WIND_DOOR, true);
             if (data == DONE)

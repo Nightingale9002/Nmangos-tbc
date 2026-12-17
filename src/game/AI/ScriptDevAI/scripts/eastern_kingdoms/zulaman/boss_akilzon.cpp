@@ -25,6 +25,8 @@ EndScriptData */
 #include "zulaman.h"
 #include "AI/ScriptDevAI/base/CombatAI.h"
 #include "Spells/Scripts/SpellScript.h"
+#include "Util/CallerAddress.h"
+#include "Log/Log.h"
 
 enum
 {
@@ -69,6 +71,7 @@ enum AkilzonActions
     AKILZON_ACTION_SUMMON_EAGLE,
     AKILZON_ACTION_MAX,
     AKILZON_WIND_WALL_DELAY,
+    AKILZON_STORM_TIMEOUT,
 };
 
 static Position eagleSummonPositions[] =
@@ -94,6 +97,14 @@ struct boss_akilzonAI : public CombatAI
         AddCombatAction(AKILZON_ACTION_STORM_WEATHER, 42000u);
         AddCombatAction(AKILZON_ACTION_STORM, true);
         AddCombatAction(AKILZON_ACTION_SUMMON_EAGLE, 62000u);
+        // Custom timers run even when ExecuteActions is blocked.
+        AddCustomAction(AKILZON_STORM_TIMEOUT, true, [this]()
+        {
+            LogStormFailure(m_stormStarted ? "missing-end" : "start-timeout");
+            DisableCombatAction(AKILZON_ACTION_STORM);
+            if (m_instance && m_instance->HasAkilzonRain())
+                m_instance->ChangeWeather(false);
+        });
         AddCustomAction(AKILZON_WIND_WALL_DELAY, true, [&]()
         {
             if (m_creature->IsInCombat() && !m_creature->GetCombatManager().IsEvadingHome())
@@ -108,10 +119,31 @@ struct boss_akilzonAI : public CombatAI
 
     instance_zulaman* m_instance;
     GuidVector m_eagles;
+    uint32 m_stormAttempts = 0;
+    bool m_stormStarted = false;
+
+    void LogStormFailure(char const* reason, Unit* target = nullptr, int result = -1)
+    {
+        uint32 spell = 0, category = 0, gcd = 0;
+        bool permanent = false;
+        if (auto info = sSpellTemplate.LookupEntry<SpellEntry>(SPELL_ELECTRICAL_STORM))
+            m_creature->GetCooldownRemainingMs(*info, spell, category, gcd, permanent);
+
+        sLog.outError("[AKILZON-STORM] inst=%u rainStart=%u reason=%s attempts=%u target=%u cast=%d ready=%u gate=%u react=%u casting=%u script=%u flags=%u propelled=%u retreating=%u victim=%u cdMs=%u categoryMs=%u gcdMs=%u permanent=%u stack=%s",
+            m_creature->GetInstanceId(), m_instance ? m_instance->GetAkilzonRainStarted() : 0,
+            reason, m_stormAttempts, target ? target->GetGUIDLow() : 0, result,
+            uint32(GetActionReadyStatus(AKILZON_ACTION_STORM)), uint32(CanExecuteCombatAction()),
+            uint32(m_creature->CanReactInCombat()), uint32(m_creature->IsNonMeleeSpellCasted(false)),
+            uint32(GetCombatScriptStatus()), m_creature->GetUInt32Value(UNIT_FIELD_FLAGS),
+            uint32(m_creature->hasUnitState(UNIT_STAT_PROPELLED)), uint32(m_creature->hasUnitState(UNIT_STAT_RETREATING)),
+            m_creature->GetVictim() ? m_creature->GetVictim()->GetGUIDLow() : 0,
+            spell, category, gcd, uint32(permanent), MaNGOS::FormatBacktrace().c_str());
+    }
 
     void Reset() override
     {
         CombatAI::Reset();
+        DisableTimer(AKILZON_STORM_TIMEOUT);
         DespawnGuids(m_eagles);
         m_eagles.resize(MAX_EAGLE_COUNT);
     }
@@ -154,7 +186,11 @@ struct boss_akilzonAI : public CombatAI
     void ReceiveAIEvent(AIEventType eventType, Unit* /*sender*/, Unit* /*invoker*/, uint32 /*miscValue*/) override
     {
         if (eventType == AI_EVENT_CUSTOM_A && m_instance)
+        {
+            DisableTimer(AKILZON_STORM_TIMEOUT);
+            sLog.outBasic("[AKILZON-STORM] inst=%u rainStart=%u aura-end", m_creature->GetInstanceId(), m_instance->GetAkilzonRainStarted());
             m_instance->ChangeWeather(false);
+        }
     }
 
     void DoSummonEagles()
@@ -242,18 +278,47 @@ struct boss_akilzonAI : public CombatAI
                     m_instance->ChangeWeather(true);
                 ResetCombatAction(action, urand(54000, 60000));
                 ResetCombatAction(AKILZON_ACTION_STORM, 8500);
+                m_stormAttempts = 0;
+                m_stormStarted = false;
+                // Allow the full 5s shared cooldown plus scheduling slack.
+                ResetTimer(AKILZON_STORM_TIMEOUT, 15500);
+                sLog.outBasic("[AKILZON-STORM] inst=%u rainStart=%u scheduled", m_creature->GetInstanceId(), m_instance ? m_instance->GetAkilzonRainStarted() : 0);
                 break;
             }
             case AKILZON_ACTION_STORM:
             {
-                if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER))
+                ++m_stormAttempts;
+                Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER);
+                if (!target)
                 {
-                    if (DoCastSpellIfCan(target, SPELL_ELECTRICAL_STORM) == CAST_OK)
-                    {
-                        DoScriptText(EMOTE_STORM, m_creature);
-                        DisableCombatAction(action);
-                    }
+                    if (m_stormAttempts == 1)
+                        LogStormFailure("no-player");
+                    ResetCombatAction(action, 500);
+                    break;
                 }
+
+                CanCastResult result = DoCastSpellIfCan(target, SPELL_ELECTRICAL_STORM);
+                // Aura removal can synchronously end the cycle inside CastSpell.
+                if (m_instance && !m_instance->HasAkilzonRain())
+                {
+                    LogStormFailure("ended-during-cast", target, int(result));
+                    DisableCombatAction(action);
+                    break;
+                }
+                if (result != CAST_OK || !target->HasAura(SPELL_ELECTRICAL_STORM, EFFECT_INDEX_1))
+                {
+                    if (m_stormAttempts == 1 || result == CAST_OK)
+                        LogStormFailure(result == CAST_OK ? "missing-aura" : "cast-failed", target, int(result));
+                    ResetCombatAction(action, 500);
+                    break;
+                }
+
+                m_stormStarted = true;
+                ResetTimer(AKILZON_STORM_TIMEOUT, 15000);
+                sLog.outBasic("[AKILZON-STORM] inst=%u rainStart=%u aura-start target=%u attempts=%u",
+                    m_creature->GetInstanceId(), m_instance ? m_instance->GetAkilzonRainStarted() : 0, target->GetGUIDLow(), m_stormAttempts);
+                DoScriptText(EMOTE_STORM, m_creature);
+                DisableCombatAction(action);
                 break;
             }
             case AKILZON_ACTION_SUMMON_EAGLE:
