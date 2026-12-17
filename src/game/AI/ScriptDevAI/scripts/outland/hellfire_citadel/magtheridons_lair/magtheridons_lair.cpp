@@ -235,6 +235,9 @@ void instance_magtheridons_lair::SetData(uint32 uiType, uint32 uiData)
 
 uint32 instance_magtheridons_lair::GetData(uint32 uiType) const
 {
+    if (uiType == DATA_CAGE_BREAK_REMAINING)
+        return m_uiCageBreakTimer && m_auiEncounter[TYPE_MAGTHERIDON_EVENT] != IN_PROGRESS
+            ? m_uiCageBreakTimer + (m_uiCageBreakStage == 0 ? MINUTE * IN_MILLISECONDS : 0) : 0;
     if (uiType < MAX_ENCOUNTER)
         return m_auiEncounter[uiType];
 

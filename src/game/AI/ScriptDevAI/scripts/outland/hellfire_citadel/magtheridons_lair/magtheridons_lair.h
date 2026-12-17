@@ -9,6 +9,7 @@ enum
 {
     TYPE_MAGTHERIDON_EVENT      = 0,
     TYPE_CHANNELER_EVENT        = 1,
+    DATA_CAGE_BREAK_REMAINING   = 2,
 
     NPC_MAGTHERIDON             = 17257,
     NPC_CHANNELER               = 17256,
