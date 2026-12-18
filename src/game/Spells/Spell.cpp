@@ -17,6 +17,7 @@
  */
 
 #include "Spells/Spell.h"
+#include "Spells/BotCastTrace.h"
 #include "AI/BaseAI/SpellImmunity.h"
 #include "Util/CallerAddress.h"     // [DIAG 2026-10-03]
 #include <atomic>                   // [HOLDER-UAF-FIX 2026-10-03] report cap
@@ -60,6 +61,41 @@
 #endif
 
 extern pEffect SpellEffects[MAX_SPELL_EFFECTS];
+
+void botcasttrace::Record(Unit* caster, uint32 spellId, uint32 target, char const* stage, int32 result, void const* cast)
+{
+    if (spellId != 710 && spellId != 18647)
+        return;
+    static bool const enabled = []
+    {
+        char const* flag = std::getenv("PB_MAG_BANISH_TRACE");
+        return flag && flag[0] == '1' && flag[1] == '\0';
+    }();
+    if (!enabled || !caster || caster->GetTypeId() != TYPEID_PLAYER || caster->GetMapId() != 544
+        || static_cast<Player*>(caster)->isRealPlayer())
+        return;
+
+    void* frames[128];
+    size_t const count = MaNGOS::CaptureStack(frames, sizeof(frames) / sizeof(frames[0]));
+    uintptr_t const base = MANGOS_IMAGE_BASE();
+    std::string stack;
+    for (size_t i = 2; i < count; ++i)
+    {
+        char address[32];
+        std::snprintf(address, sizeof(address), "%s0x%llX", stack.empty() ? "" : ",",
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) - base));
+        stack += address;
+    }
+    sLog.outError("[MAG-BANISH-TRACE] ms=%u guid=%u inst=%u spell=%u target=%u stage=%s result=%d cast=%p truncated=%u stack=%s",
+        WorldTimer::getMSTime(), caster->GetGUIDLow(), caster->GetInstanceId(), spellId, target, stage,
+        result, cast, uint32(count == sizeof(frames) / sizeof(frames[0])), stack.empty() ? "-" : stack.c_str());
+}
+
+static void TraceBanishSpell(Spell const& spell, char const* stage, int32 result = -1, ObjectGuid target = ObjectGuid())
+{
+    botcasttrace::Record(spell.GetCaster(), spell.m_spellInfo->Id,
+        (target ? target : spell.m_targets.getUnitTargetGuid()).GetCounter(), stage, result, &spell);
+}
 
 static bool BotCastTraceEnabled(Unit* caster, SpellEntry const* spell)
 {
@@ -1212,7 +1248,10 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
 
     Unit* unit = m_trueCaster->GetObjectGuid() == target->targetGUID ? m_caster : ObjectAccessor::GetUnit(*m_trueCaster, target->targetGUID);
     if (!unit)
+    {
+        TraceBanishSpell(*this, "target-missing", -1, target->targetGUID);
         return;
+    }
 
     // Get original caster (if exist) and calculate damage/healing from him data
     Unit* affectiveCaster = GetAffectiveCasterOrOwner();
@@ -1220,6 +1259,7 @@ void Spell::DoAllEffectOnTarget(TargetInfo* target)
     WorldObject* caster = affectiveCaster ? affectiveCaster : m_trueCaster;
 
     SpellMissInfo missInfo = target->missCondition;
+    TraceBanishSpell(*this, "target-hit-result", missInfo, target->targetGUID);
     // Need init unitTarget by default unit (can changed in code on reflect)
     // Or on missInfo!=SPELL_MISS_NONE unitTarget undefined (but need in trigger subsystem)
     unitTarget = unit;
@@ -1462,6 +1502,7 @@ void Spell::DoSpellHitOnUnit(Unit* unit, uint32 effectMask, TargetInfo* target, 
             unit->IsImmuneToDamage(GetSpellSchoolMask(m_spellInfo)) ||
             unit->IsImmuneToSpell(m_spellInfo, unit == m_trueCaster, effectMask, m_trueCaster))
         {
+            TraceBanishSpell(*this, "hit-delayed-immune", SPELL_MISS_IMMUNE, unit->GetObjectGuid());
             Unit::SendSpellMiss(m_trueCaster, unit, m_spellInfo->Id, SPELL_MISS_IMMUNE);
 
             ResetEffectDamageAndHeal();
@@ -1476,6 +1517,7 @@ void Spell::DoSpellHitOnUnit(Unit* unit, uint32 effectMask, TargetInfo* target, 
             // for delayed spells ignore not visible explicit target, if caster is dead, nothing is visible for him
             if (unit == m_targets.getUnitTarget() && ((m_trueCaster->IsGameObject() && !unit->IsAlive()) || !unit->IsVisibleForOrDetect(m_caster, m_caster, false, false, true, true, m_spellInfo->HasAttribute(SPELL_ATTR_EX6_IGNORE_PHASE_SHIFT))))
             {
+                TraceBanishSpell(*this, "hit-target-not-visible", -1, unit->GetObjectGuid());
                 ResetEffectDamageAndHeal();
                 return;
             }
@@ -1485,6 +1527,7 @@ void Spell::DoSpellHitOnUnit(Unit* unit, uint32 effectMask, TargetInfo* target, 
             // for delayed spells ignore negative spells (after duel end) for friendly targets
             if (!IsPositiveSpell(m_spellInfo->Id, m_trueCaster, unit))
             {
+                TraceBanishSpell(*this, "hit-target-not-attackable", SPELL_MISS_IMMUNE, unit->GetObjectGuid());
                 Unit::SendSpellMiss(m_trueCaster, unit, m_spellInfo->Id, SPELL_MISS_IMMUNE);
                 ResetEffectDamageAndHeal();
                 return;
@@ -1513,6 +1556,7 @@ void Spell::DoSpellHitOnUnit(Unit* unit, uint32 effectMask, TargetInfo* target, 
 
             if (m_duration != target->diminishDuration && target->diminishDuration == 0 && target->diminishLevel > DIMINISHING_LEVEL_1 && !IsSpellWithNonAuraEffect(m_spellInfo))
             {
+                TraceBanishSpell(*this, "hit-fully-diminished", SPELL_MISS_IMMUNE, unit->GetObjectGuid());
                 Unit::SendSpellMiss(m_trueCaster, unit, m_spellInfo->Id, SPELL_MISS_IMMUNE);
                 ResetEffectDamageAndHeal();
                 return;
@@ -1556,6 +1600,7 @@ void Spell::DoSpellHitOnUnit(Unit* unit, uint32 effectMask, TargetInfo* target, 
                 // Fully diminished
                 if (duration == 0)
                 {
+                    TraceBanishSpell(*this, "aura-fully-diminished", SPELL_MISS_IMMUNE, unit->GetObjectGuid());
                     delete m_spellAuraHolder;
                     m_spellAuraHolder = nullptr;
                     return;
@@ -1577,12 +1622,16 @@ void Spell::DoSpellHitOnUnit(Unit* unit, uint32 effectMask, TargetInfo* target, 
 
             if (!unit->AddSpellAuraHolder(m_spellAuraHolder))
             {
+                TraceBanishSpell(*this, "aura-rejected", -1, unit->GetObjectGuid());
                 delete m_spellAuraHolder;
                 m_spellAuraHolder = nullptr;
             }
+            else
+                TraceBanishSpell(*this, "aura-applied", duration, unit->GetObjectGuid());
         }
         else
         {
+            TraceBanishSpell(*this, "aura-empty", -1, unit->GetObjectGuid());
             delete m_spellAuraHolder;
             m_spellAuraHolder = nullptr;
         }
@@ -3269,6 +3318,7 @@ SpellCastResult Spell::SpellStart(SpellCastTargets const* targets, Aura* trigger
         m_trueCaster = m_caster;
     m_spellState = SPELL_STATE_TARGETING;
     m_targets = *targets;
+    TraceBanishSpell(*this, "native-enter");
 
     if (triggeredByAura)
         m_triggeredByAuraSpell = triggeredByAura->GetSpellProto();
@@ -3388,6 +3438,7 @@ void Spell::cancel()
     if (m_spellState == SPELL_STATE_FINISHED)
         return;
 
+    TraceBanishSpell(*this, "native-cancel", m_spellState);
     if (BotCastTraceEnabled(m_caster, m_spellInfo))
         sLog.outError("[BOT-CAST-CANCEL] ms=%u guid=%u map=%u inst=%u spell=%u cast=%p state=%u timer=%u target=%u from=%.5f,%.5f,%.5f now=%.5f,%.5f,%.5f stack=%s",
             WorldTimer::getMSTime(), m_caster->GetGUIDLow(), m_caster->GetMapId(), m_caster->GetInstanceId(),
@@ -3570,6 +3621,7 @@ SpellCastResult Spell::cast(bool skipCheck)
 
     if (!CheckBotTargets())
     {
+        TraceBanishSpell(*this, "not-ready-resolved-target", SPELL_FAILED_NOT_READY);
         StopCast(SPELL_FAILED_NOT_READY);
         return SPELL_FAILED_NOT_READY;
     }
@@ -4140,6 +4192,7 @@ void Spell::finish(bool ok)
     if (m_spellState == SPELL_STATE_FINISHED)
         return;
 
+    TraceBanishSpell(*this, "native-finish", ok);
     bool channeledChannel = m_spellState == SPELL_STATE_CHANNELING;
 
     m_spellState = SPELL_STATE_FINISHED;
@@ -4222,6 +4275,8 @@ void Spell::finish(bool ok)
 
 void Spell::SendCastResult(SpellCastResult result) const
 {
+    if (result != SPELL_CAST_OK)
+        TraceBanishSpell(*this, "native-rejected", result);
     if (result != SPELL_CAST_OK && BotCastTraceEnabled(m_caster, m_spellInfo))
         sLog.outError("[BOT-CAST-RESULT] ms=%u guid=%u map=%u inst=%u spell=%u cast=%p state=%u timer=%u result=%u target=%u",
             WorldTimer::getMSTime(), m_caster->GetGUIDLow(), m_caster->GetMapId(), m_caster->GetInstanceId(),
@@ -4337,6 +4392,7 @@ void Spell::SendCastResult(Player const* caster, SpellEntry const* spellInfo, ui
 
 void Spell::SendSpellStart() const
 {
+    TraceBanishSpell(*this, "native-start", GetCastTime());
     if (!IsNeedSendToClient())
         return;
 
@@ -4383,6 +4439,7 @@ void Spell::SendSpellStart() const
 
 void Spell::SendSpellGo()
 {
+    TraceBanishSpell(*this, "native-go");
     // not send invisible spell casting
     if (!IsNeedSendToClient())
         return;
@@ -4601,6 +4658,7 @@ void Spell::WriteSpellGoTargets(WorldPacket& data)
 
 void Spell::SendInterrupted(SpellCastResult result) const
 {
+    TraceBanishSpell(*this, "native-interrupted", result);
     WorldPacket data(SMSG_SPELL_FAILURE, (8 + 4 + 1));
     data << m_trueCaster->GetPackGUID();
     data << m_spellInfo->Id;
@@ -5177,7 +5235,10 @@ SpellCastResult Spell::CheckCast(bool strict)
 {
     if (m_caster && !m_IsTriggeredSpell && BotCastGateProvider()
         && !BotCastGateProvider()(m_caster, m_spellInfo, m_CastItem, m_targets.getUnitTarget(), m_botItemId))
+    {
+        TraceBanishSpell(*this, "not-ready-bot-cast-policy", SPELL_FAILED_NOT_READY);
         return SPELL_FAILED_NOT_READY;
+    }
     if (m_caster && m_caster->GetMotionMaster()->IsBotMovementLocked())
         for (uint32 i = 0; i < MAX_EFFECT_INDEX; ++i)
             switch (m_spellInfo->Effect[i])
@@ -5196,12 +5257,18 @@ SpellCastResult Spell::CheckCast(bool strict)
         if (m_triggeredByAuraSpell)
             return SPELL_FAILED_DONT_REPORT;
         else
+        {
+            TraceBanishSpell(*this, "not-ready-spell-cooldown", SPELL_FAILED_NOT_READY);
             return SPELL_FAILED_NOT_READY;
+        }
     }
 
     // check global cooldown
     if (strict && !m_ignoreGCD && m_trueCaster->HasGCD(m_spellInfo))
+    {
+        TraceBanishSpell(*this, "not-ready-global-cooldown", SPELL_FAILED_NOT_READY);
         return SPELL_FAILED_NOT_READY;
+    }
 
     if (m_caster)
     {

@@ -79,3 +79,11 @@
 实例 13 中，4 名术士共留下 51 条节流后的放逐失败日志，原生抓包明确记录其中 17 次在起条前中止。二级放逐 `18647` 没有起条或施法成功记录。Iristia 的部分失败紧跟移动中转向被拒。深渊火魔先追杀 Dolarine，随后围攻三坦专责治疗 Kidatse。Kidatse 在第 64.6 秒阵亡，此前给三坦提供了 44,740 有效治疗。Bauzen 第 101.6 秒倒下，最后约 5 秒承伤 15,987、有效治疗 6,542。两只残余导魔者转打治疗，二坦 Moske 第 128.6 秒接怪后阵亡，死前约 10 秒承伤 19,019、有效治疗为 0。主坦 Bosmogat 在第 141.6 秒被 Boss 击杀，从首次承受 Boss 攻击起承伤 49,844，收到外部有效治疗 21,937、自疗 10,110。在场主坦专责治疗席从 3 人降至 0 人。日志位于本地 `_agent_tmp/20261218_magtheridon_mending_retest/live-8/`。
 
 `encounters/magtheridon/magtheridon.cpp → ControlAbyssal()` 选定控制目标后先持有当前站位，停稳并完成转向后再读放逐或恐惧。P1、P2 共用全团满血目标。专责治疗优先保自己的坦克，同时参与团队救急和补满。其他正在承伤的坦克也进入团队救急。导魔者仇恨未稳时按单次法术判断治疗仇恨，Boss 本体仍按接怪规则控制治疗。等魔方启动的治疗可以原地施法，爆裂新星开始后优先处理魔方。参考 `HealingStrategy.cpp → For()`、`DpsFsm.cpp → HealPrioritizeTanks()、TickStationaryEncounterHealing()` 和 `HealingThreatPause.h → Active()`。实战效果待下一次授权测试验证。
+
+### 2026-12-18 本地放逐调用栈
+
+马瑟里顿本地实测启动 `mangosd` 前设置 `PB_MAG_BANISH_TRACE=1`。`[MAG-BANISH-TRACE]` 逐条记录地图 544 内所有术士的放逐（710、18647），覆盖选中目标、停步或转向等待、AI 拒绝、原生起条、取消、结算、命中和光环生效。按实例、术士 GUID、毫秒、目标 GUID 和施法对象地址串联，`result` 的含义随 `stage` 变化。`native-finish=1` 表示施法流程结束，`aura-applied` 表示放逐光环实际加到目标身上。
+
+从清场前的日志偏移开始保存完整日志，同时留存运行二进制 MD5 和进程可执行段地址。Linux PIE 的绝对栈地址需先扣除加载基址再用 `addr2line` 解析。验收时检查每条记录的 `stack` 与 `truncated`，并核对所有达到施法入口的记录都有结算或取消。此开关默认关闭。
+
+实例 6 本地实测记录 4 名术士的 2,721 行栈，均有调用栈且未截断。687 次选中目标中，216 次等待转向、15 次等待落地、7 次等待移动控制权，449 次进入 `Spell.cpp → SpellStart()` 后起条前返回 `SPELL_FAILED_NOT_READY`。本轮没有放逐起条或光环应用。`Spell.cpp → CheckCast()`、`BossBurstControl.h → AllowCast()` 后续补上拒绝分支标签，可区分施法策略、技能冷却、公共冷却及具体策略条件。新增分支日志已通过 Windows x64 Release 和 WSL Ubuntu 20.04 编译，尚未打第二轮。原始日志、符号和统计在 `_agent_tmp/20261218_magtheridon_mending_retest/live-9/`。
