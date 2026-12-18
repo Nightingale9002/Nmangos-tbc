@@ -964,7 +964,10 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder* holder)
 
     pCurrChar->GetSocial()->SendSocialList();
 
-    pCurrChar->SendInitialPacketsAfterAddToMap(false);
+    // A login redirected to another map is initialized by the worldport ACK
+    // handler after the player has been added to the destination map.
+    if (pCurrChar->IsInWorld())
+        pCurrChar->SendInitialPacketsAfterAddToMap(false);
 
     static SqlStatementID updChars;
     static SqlStatementID updAccount;
