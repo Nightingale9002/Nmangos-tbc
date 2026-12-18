@@ -169,17 +169,20 @@ print(json.dumps(dict(args=args,cwd=str(root),audit_env=saved,old_pid=pid)))
 START = r'''
 from pathlib import Path
 import hashlib,json,os,socket,subprocess,sys,time
-r,saved,outdir=json.loads(sys.argv[1]),json.loads(sys.argv[2]),Path(sys.argv[3])
+r,saved=json.loads(sys.argv[1]),json.loads(sys.argv[2])
 assert not subprocess.run(['pgrep','-x','mangosd'],capture_output=True).stdout
 assert hashlib.md5(Path(r['binary']).read_bytes()).hexdigest()==r['md5']
 with socket.socket() as s:assert s.connect_ex(('127.0.0.1',8086))!=0
 folder=Path(r['root'])/('agent_group_cleanup_'+str(time.time_ns())); folder.mkdir()
 fifo=folder/'console.fifo'; os.mkfifo(fifo); fd=os.open(fifo,os.O_RDWR|os.O_NONBLOCK)
 env=os.environ.copy(); env.update(saved['audit_env'])
-with (outdir/'group_cleanup_console.log').open('ab',buffering=0) as out:
+# The world thread writes its diagnostics synchronously. Archive the native log
+# through runtime.begin_logs()/finish_logs() after the test.
+console_log=folder/'console.log'
+with console_log.open('ab',buffering=0) as out:
  p=subprocess.Popen(saved['args'],cwd=saved['cwd'],env=env,stdin=fd,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
 os.close(fd)
-print(json.dumps(dict(pid=p.pid,console=str(fifo))))
+print(json.dumps(dict(pid=p.pid,console=str(fifo),console_log=str(console_log))))
 '''
 
 
@@ -225,9 +228,8 @@ def prepare_bot_groups(cfg, runtime, directory, notify=print):
         finally:
             require(not json.loads(wsl(PIDS)),"Local world still running; no second world is started")
             progress("starting the same local executable after group cleanup")
-            outdir=wsl_output_path(directory)
-            started=json.loads(wsl(START,json.dumps(process),json.dumps(saved),outdir))
-            update(restarted=True,new_pid=started["pid"],console=started["console"])
+            started=json.loads(wsl(START,json.dumps(process),json.dumps(saved)))
+            update(restarted=True,new_pid=started["pid"],console=started["console"],console_log=started["console_log"])
             deadline=time.monotonic()+300
             last=0
             while True:
