@@ -224,8 +224,7 @@ namespace Movement
         // choosing its successor. This also handles obstacles inside one poly.
         // The bounded search returns its closest reachable prefix if no complete
         // connection is found; it never substitutes an unproved two-point line.
-        bool FindRoute(Vertex const& start, Point const& target, std::vector<Vertex>& route,
-                       unsigned maxNodes = 512) const
+        bool FindRoute(Vertex const& start, Point const& target, std::vector<Vertex>& route) const
         {
             route.clear();
             if (BudgetExhausted())
@@ -237,8 +236,14 @@ namespace Movement
             if (!JoinSurface(start, origin))
                 return false;
             float const step = std::max(header->walkableRadius * 2.f, m_radius);
-            if (!(step > 0.f) || maxNodes < 1)
+            if (!(step > 0.f))
                 return false;
+            // A chain of temporary hazards can require a room-scale detour at
+            // the same lattice spacing. Favor progress toward the goal within
+            // the shared map deadline while validating each edge as before.
+            bool const hasObstacles = m_obstacles && !m_obstacles->empty();
+            unsigned const maxNodes = hasObstacles ? 2048 : 512;
+            float const goalWeight = hasObstacles ? 2.f : 1.f;
             struct Node { Vertex vertex; int x, y, parent; float cost; bool closed; };
             struct Open
             {
@@ -275,7 +280,7 @@ namespace Movement
                 // closed doorway into thousands of redundant long sweeps.
                 // Probe once at the start, then connect only near the goal.
                 bool tryConnection = current == 0 || dtVdist2D(node.vertex.point.data(), target.data()) <= step * 1.5f;
-                if (!tryConnection && m_obstacles && !m_obstacles->empty() && obstacleConnections < 6
+                if (!tryConnection && hasObstacles && obstacleConnections < 6
                     && ObstacleContact(node.vertex.point, target) >= 1.f)
                 {
                     ++obstacleConnections;
@@ -360,7 +365,7 @@ namespace Movement
                             nodes[index].cost = cost;
                             nodes[index].parent = int(current);
                         }
-                        open.push({cost + dtVdist2D(next.data(), target.data()), index});
+                        open.push({cost + goalWeight * dtVdist2D(next.data(), target.data()), index});
                     }
             }
             for (int index = int(best); index >= 0; index = nodes[index].parent)
@@ -427,10 +432,10 @@ namespace Movement
                 return false;
             if (overPoly)
                 return true;
-            // Knockback can land in the navmesh's baked radius margin. Keep the
-            // real feet position in the route and walk onto its nearest polygon;
-            // raycasting from outside that polygon cannot prove the first step.
-            if (dtVdist2D(start.point.data(), projection.data()) > header->walkableRadius
+            // The baked margin can be narrower than the mover's collision radius.
+            // Keep the real feet position and verify the short join with sweeps;
+            // a navmesh raycast needs a starting point inside the polygon.
+            if (dtVdist2D(start.point.data(), projection.data()) > std::max(header->walkableRadius, m_radius)
                 || std::fabs(start.point[1] - projection[1]) > header->walkableClimb)
                 return false;
             // Preserve physical floor height over this short horizontal join.
