@@ -1507,7 +1507,27 @@ void World::SetInitialWorldSettings()
 #endif
 
 #ifdef ENABLE_PLAYERBOTS
-    sPlayerbotAIConfig.Initialize();
+    if (sPlayerbotAIConfig.Initialize() && !sPlayerbotAIConfig.randomBotAccounts.empty())
+    {
+        // Match the native offline .revive behavior before any sessions enter the world.
+        // Player::LoadCorpse restores a dead character whose corpse is gone.
+        uint32 recovered = 0;
+        if (auto corpses = CharacterDatabase.Query("SELECT DISTINCT player FROM corpse WHERE corpse_type <> 0"))
+        {
+            do
+            {
+                ObjectGuid const guid(HIGHGUID_PLAYER, corpses->Fetch()[0].GetUInt32());
+                if (sPlayerbotAIConfig.IsInRandomAccountList(sObjectMgr.GetPlayerAccountIdByGUID(guid))
+                    && sObjectAccessor.GetCorpseForPlayerGUID(guid))
+                {
+                    sObjectAccessor.ConvertCorpseForPlayer(guid);
+                    ++recovered;
+                }
+            }
+            while (corpses->NextRow());
+        }
+        sLog.outString("[BOT-REVIVE] Prepared %u offline random bots for resurrection on login", recovered);
+    }
 #ifndef BUILD_AHBOT
     auctionbot.Init();
 #endif
