@@ -73,3 +73,9 @@
 `encounters/magtheridon/magtheridon.cpp → BindRaid()` 选两名黑暗治愈专责，同档按角色 GUID 稳定排序。盗贼、战士和增强萨同档优先，随后是元素萨、恢复萨和其他有打断技能的队员。专责继续把打断留给集火组的黑暗治愈。
 
 `encounters/magtheridon/magtheridon.cpp → PositionInterrupter()` 用导魔者实时位置和成员已有打断技能的射程确定站位，让可以移动的打断者进入集火组两只怪的共同射程。双怪暂时拉得太开时，先覆盖当前目标。坦克保持自己的拉怪职责，承担坦克治疗的队员覆盖治疗对象所在组。恢复萨的普通 TBC 策略和治疗 FSM 共用团队打断分配，优先处理紧急治疗，保留正在进行的治疗读条。
+
+### 2026-12-18 放逐和全程治疗复盘
+
+实例 13 中，4 名术士共留下 51 条节流后的放逐失败日志，原生抓包明确记录其中 17 次在起条前中止。二级放逐 `18647` 没有起条或施法成功记录。Iristia 的部分失败紧跟移动中转向被拒。深渊火魔先追杀 Dolarine，随后围攻三坦专责治疗 Kidatse。Kidatse 在第 64.6 秒阵亡，此前给三坦提供了 44,740 有效治疗。Bauzen 第 101.6 秒倒下，最后约 5 秒承伤 15,987、有效治疗 6,542。两只残余导魔者转打治疗，二坦 Moske 第 128.6 秒接怪后阵亡，死前约 10 秒承伤 19,019、有效治疗为 0。主坦 Bosmogat 在第 141.6 秒被 Boss 击杀，从首次承受 Boss 攻击起承伤 49,844，收到外部有效治疗 21,937、自疗 10,110。在场主坦专责治疗席从 3 人降至 0 人。日志位于本地 `_agent_tmp/20261218_magtheridon_mending_retest/live-8/`。
+
+`encounters/magtheridon/magtheridon.cpp → ControlAbyssal()` 选定控制目标后先持有当前站位，停稳并完成转向后再读放逐或恐惧。P1、P2 共用全团满血目标。专责治疗优先保自己的坦克，同时参与团队救急和补满。其他正在承伤的坦克也进入团队救急。导魔者仇恨未稳时按单次法术判断治疗仇恨，Boss 本体仍按接怪规则控制治疗。等魔方启动的治疗可以原地施法，爆裂新星开始后优先处理魔方。参考 `HealingStrategy.cpp → For()`、`DpsFsm.cpp → HealPrioritizeTanks()、TickStationaryEncounterHealing()` 和 `HealingThreatPause.h → Active()`。实战效果待下一次授权测试验证。
