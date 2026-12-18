@@ -1467,7 +1467,8 @@ void PathFinder::ConstrainGroundPath()
         [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
             { return sweep(true, a, b, bottom, top, radius); },
         [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
-            { return sweep(false, a, b, bottom, top, radius); }, &obstacles);
+            { return sweep(false, a, b, bottom, top, radius); }, &obstacles,
+        [map](Query::Point& point, float climb) { return map->GetHeightInRange(point[2], point[0], point[1], climb); });
     auto detour = [](Vector3 const& p) { return Query::Point{{p.y, p.z, p.x}}; };
     auto world = [](Query::Point const& p) { return Vector3(p[2], p[0], p[1]); };
     if (m_obstacles)
@@ -1481,8 +1482,11 @@ void PathFinder::ConstrainGroundPath()
     for (size_t i = 1; i < m_pathPoints.size(); ++i)
     {
         Query::Vertex end;
-        if (query.Trace(cursor, detour(m_pathPoints[i]), end))
+        std::vector<Query::Vertex> joinPath;
+        if (query.Trace(cursor, detour(m_pathPoints[i]), end, nullptr, &joinPath))
         {
+            for (auto const& vertex : joinPath)
+                constrained.push_back(world(vertex.point));
             cursor = end;
             constrained.push_back(world(end.point));
             continue;

@@ -86,6 +86,7 @@ namespace Movement
         struct Vertex { Point point; dtPolyRef ref; };
         struct Obstacle { Point center; float radius; };
         using Sweep = std::function<float(Point const&, Point const&, float, float, float)>;
+        using GroundHeight = std::function<bool(Point&, float)>;
         struct Statistics { unsigned traces = 0, expanded = 0; };
         Statistics const& GetStatistics() const { return m_statistics; }
 
@@ -110,9 +111,10 @@ namespace Movement
 
         GroundPathQuery(dtNavMesh const& mesh, dtNavMeshQuery const& query, dtQueryFilter const& filter,
                         float height, float radius, Sweep dynamicSweep, Sweep staticSweep,
-                        std::vector<Obstacle> const* obstacles = nullptr)
+                        std::vector<Obstacle> const* obstacles = nullptr, GroundHeight groundHeight = {})
             : m_mesh(mesh), m_query(query), m_filter(filter), m_height(height), m_radius(radius),
-              m_dynamicSweep(dynamicSweep), m_staticSweep(staticSweep), m_obstacles(obstacles) {}
+              m_dynamicSweep(dynamicSweep), m_staticSweep(staticSweep), m_obstacles(obstacles),
+              m_groundHeight(groundHeight) {}
 
         // Every accepted edge has a real connected navmesh ray, additional
         // radius clearance, and clearance against currently present obstacles.
@@ -121,7 +123,8 @@ namespace Movement
         //   以前预算检查在 `end = start` 之前，超时返回 false 时出参完全没写，
         //   `FindRoute()` 与 `PathFinder::ConstrainGroundPath()` 的局部 `Vertex` 没初始化，
         //   读出来是栈垃圾、会被当成路径终点（离线复现：end 仍是调用方的旧值）。
-        bool Trace(Vertex const& start, Point const& target, Vertex& end, std::vector<Vertex>* surfacePath = nullptr) const
+        bool Trace(Vertex const& start, Point const& target, Vertex& end, std::vector<Vertex>* surfacePath = nullptr,
+                   std::vector<Vertex>* joinPath = nullptr) const
         {
             end = start;
             if (BudgetExhausted())
@@ -130,8 +133,16 @@ namespace Movement
             auto const* header = Header(start.ref);
             if (!header)
                 return false;
-            if (!JoinSurface(start, end))
+            auto* prefix = surfacePath ? surfacePath : joinPath;
+            Vertex raised = start;
+            if (!JoinSurface(start, end, prefix ? &raised : nullptr))
                 return false;
+            if (prefix && raised.point != start.point)
+            {
+                prefix->push_back(raised);
+                if (joinPath && !surfacePath)
+                    prefix->push_back(end);
+            }
             if (surfacePath && dtVdistSqr(start.point.data(), end.point.data()) > 1e-8f)
                 surfacePath->push_back(end);
             Vertex const origin = end;
@@ -233,7 +244,8 @@ namespace Movement
             if (!header)
                 return false;
             Vertex origin;
-            if (!JoinSurface(start, origin))
+            Vertex raised = start;
+            if (!JoinSurface(start, origin, &raised))
                 return false;
             float const step = std::max(header->walkableRadius * 2.f, m_radius);
             if (!(step > 0.f))
@@ -371,6 +383,8 @@ namespace Movement
             for (int index = int(best); index >= 0; index = nodes[index].parent)
                 route.push_back(nodes[index].vertex);
             std::reverse(route.begin(), route.end());
+            if (raised.point != start.point)
+                route.insert(route.begin(), raised);
             if (dtVdistSqr(start.point.data(), origin.point.data()) > 1e-8f)
                 route.insert(route.begin(), start);
             if (!bestTail.empty())
@@ -422,7 +436,15 @@ namespace Movement
             return first;
         }
 
-        bool JoinSurface(Vertex const& start, Vertex& joined) const
+        bool ClearJoin(Point const& from, Point const& to) const
+        {
+            float const bottom = m_radius * 0.01f;
+            return ObstacleContact(from, to) >= 1.f && !BudgetExhausted()
+                && m_dynamicSweep(from, to, bottom, m_height, m_radius) >= 1.f && !BudgetExhausted()
+                && m_staticSweep(from, to, bottom, m_height, m_radius) >= 1.f && !BudgetExhausted();
+        }
+
+        bool JoinSurface(Vertex const& start, Vertex& joined, Vertex* raised) const
         {
             joined = start;
             auto const* header = Header(start.ref);
@@ -435,19 +457,46 @@ namespace Movement
             // The baked margin can be narrower than the mover's collision radius.
             // Keep the real feet position and verify the short join with sweeps;
             // a navmesh raycast needs a starting point inside the polygon.
-            if (dtVdist2D(start.point.data(), projection.data()) > std::max(header->walkableRadius, m_radius)
+            float const reach = std::max(header->walkableRadius, m_radius);
+            if (dtVdist2D(start.point.data(), projection.data()) > reach
                 || std::fabs(start.point[1] - projection[1]) > header->walkableClimb)
                 return false;
-            // Preserve physical floor height over this short horizontal join.
+            // Most off-mesh starts only need to rejoin the same floor.
             projection[1] = start.point[1];
-            float const bottom = m_radius * 0.01f;
-            if (ObstacleContact(start.point, projection) < 1.f || BudgetExhausted()
-                || m_dynamicSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
-                || BudgetExhausted() || m_staticSweep(start.point, projection, bottom, m_height, m_radius) < 1.f
-                || BudgetExhausted())
+            if (ClearJoin(start.point, projection))
+            {
+                joined.point = projection;
+                return true;
+            }
+            if (!raised || !m_groundHeight || BudgetExhausted())
                 return false;
-            joined.point = projection;
-            return true;
+            // A ledge can block the closest point. Look for supported ground on
+            // the same polygon, and check the lift and the crossing separately.
+            for (float distance : {reach * 0.5f, reach})
+                for (unsigned i = 0; i < 16 && !BudgetExhausted(); ++i)
+                {
+                    float const angle = float(i) * (6.28318530718f / 16.f);
+                    Point landing = start.point;
+                    landing[0] += distance * std::sin(angle);
+                    landing[2] += distance * std::cos(angle);
+                    Point onPoly;
+                    bool inside = false;
+                    if (dtStatusFailed(m_query.closestPointOnPoly(start.ref, landing.data(), onPoly.data(), &inside))
+                        || !inside || !m_groundHeight(landing, header->walkableClimb) || BudgetExhausted())
+                        continue;
+                    float const rise = landing[1] - start.point[1];
+                    if (rise <= 0.f || rise > header->walkableClimb
+                        || std::fabs(landing[1] - onPoly[1]) > header->walkableClimb)
+                        continue;
+                    Vertex lift = start;
+                    lift.point[1] = landing[1];
+                    if (!ClearJoin(start.point, lift.point) || !ClearJoin(lift.point, landing))
+                        continue;
+                    *raised = lift;
+                    joined.point = landing;
+                    return true;
+                }
+            return false;
         }
 
         dtMeshHeader const* Header(dtPolyRef ref) const
@@ -503,6 +552,7 @@ namespace Movement
         float m_height, m_radius;
         Sweep m_dynamicSweep, m_staticSweep;
         std::vector<Obstacle> const* m_obstacles;
+        GroundHeight m_groundHeight;
         mutable Statistics m_statistics;
         mutable Clock::time_point m_deadline = Clock::time_point::max();
         mutable bool m_budgetSpent = false;
