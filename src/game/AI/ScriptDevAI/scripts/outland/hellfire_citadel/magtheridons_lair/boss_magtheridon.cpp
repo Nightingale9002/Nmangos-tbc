@@ -262,6 +262,13 @@ struct boss_magtheridonAI : public CombatAI
             ResetTimer(MAGTHERIDON_TRANSITION_TIMER, timer);
     }
 
+    void OnSpellCastStateChange(Spell const* spell, bool casting, WorldObject* target) override
+    {
+        CombatAI::OnSpellCastStateChange(spell, casting, target);
+        if (casting && spell->m_spellInfo->Id == SPELL_BLASTNOVA)
+            m_creature->CastSpell(nullptr, SPELL_QUAKE_REMOVAL, TRIGGERED_OLD_TRIGGERED);
+    }
+
     void OnSpellCast(SpellEntry const* spellInfo, Unit* /*target*/) override
     {
         switch (spellInfo->Id)
