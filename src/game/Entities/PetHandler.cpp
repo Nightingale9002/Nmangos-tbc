@@ -168,6 +168,8 @@ void WorldSession::HandlePetAction(WorldPacket& recv_data)
             return;
     }
 
+    bool const isHunterPet = pet && pet->getPetType() == HUNTER_PET;
+
     switch (flag)
     {
         case ACT_COMMAND:                                   // 0x07
@@ -243,7 +245,9 @@ void WorldSession::HandlePetAction(WorldPacket& recv_data)
                             if (targetUnit->GetCombatManager().IsEvadingHome())
                                 break;
 
-                            if (!CheckPathToTarget(petUnit, targetUnit))
+                            // Hunter pets check the destination habitat above and let native chase
+                            // choose the route. Intermediate waypoint checks can reject valid attacks.
+                            if (!isHunterPet && !CheckPathToTarget(petUnit, targetUnit))
                             {
                                 SendNoPathToOwner(petUnit);
                                 break;
@@ -349,13 +353,16 @@ void WorldSession::HandlePetAction(WorldPacket& recv_data)
             if (unit_target && !(petUnit->IsWithinDistInMap(unit_target, sRange->maxRange) && petUnit->IsWithinLOSInMap(unit_target, true))
                     && petUnit->CanAttackNow(unit_target))
             {
+                if (isHunterPet && !unit_target->isInAccessablePlaceFor(petUnit))
+                    return;
+
                 charmInfo->SetSpellOpener(spellid, sRange->minRange, sRange->maxRange);
 
                 petUnit->AttackStop();
 
                 if (!petUnit->hasUnitState(UNIT_STAT_POSSESSED))
                 {
-                    if (!CheckPathToTarget(petUnit, unit_target))
+                    if (!isHunterPet && !CheckPathToTarget(petUnit, unit_target))
                     {
                         SendNoPathToOwner(petUnit);
                         return;

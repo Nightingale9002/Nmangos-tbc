@@ -14,7 +14,7 @@
 
 本次 Windows x64 Release 与 WSL Ubuntu-20.04 Release 均完成编译和链接。离线通过 15 项接怪断言、地图 544 的 10 条导魔者刷点与对应坦位之间的双向路径检查，以及三对坦位距离检查。实际交战中的归属和落点见 12 月 18 日本地实测。
 
-黑暗治疗 `30528` 由公共打断协调识别为治疗读条。其他组已接战的导魔者也参与分配，打断人选取决于实际距离、视线和技能可用性。参考 `PossibleAttackTargetsValue.cpp → IsHealerCaster()` 和 `TargetValue.cpp → Plan()`。
+2026-12-18，根据治疗交接复测修正黑暗治愈 `30528` 的分配。五只已接战导魔者的黑暗治愈都进入公共打断分配，排在暗影箭雨等普通读条之前。打断专责优先承担，技能冷却、距离、视线等条件不满足时，其他可打断成员可以接手。站岗和等待点魔方的成员也会在保持原有魔方优先级的前提下尝试执行已分配打断。参考 `encounters/magtheridon/magtheridon.cpp → DarkMendingCast()、Tick()` 和 `TargetValue.cpp → Plan()`。
 
 120 秒计时和导魔者全灭都可触发解封。实例只执行一次解封，避免第二次清空主坦已建立的仇恨。2026-12-18，主坦负责的门口导魔者死亡后，主坦立即走向 P2 预接位。如果门口导魔者仍存活，原生倒计时剩 15 秒时也开始转场。Boss 解封后主坦优先接 Boss，团队继续清剩余导魔者。参考 `magtheridons_lair.cpp → GetData()、SetData()` 和 `encounters/magtheridon/magtheridon.cpp → PrepareBoss()、Focus()、Tick()`。
 
@@ -67,6 +67,14 @@
 7. 主坦承伤与治疗。解封时满血 18,085。解封至阵亡累计记录伤害 91,586，含 Boss 普攻 64,967、顺劈 17,427、新星 2,139、导魔者暗影箭雨 7,053。有效治疗 69,105，其中外部治疗 57,464、自疗 11,641。四名预派治疗合计 49,635，Kalilatha 贡献 21,195。上一场同阶段有效外部治疗为 0。
 
 本场录到 5 次土元素图腾施放成功，缺少土元素嘲讽深渊火魔及其余三个救急技能命中的记录。临时证据位于 `_agent_tmp/20261218_magtheridon_handoff_retest/live-2/`，含 6,889 行实例战斗事件、站位与法术包及原生魔方回执。脱战后回副本外召回 25 人两遍，独立回查 26 名自有角色全部离线、无队伍。
+
+### 2026-12-18 黑暗治愈与主坦带位修正
+
+第 56.56 秒的成功读条来自非集火导魔者。复核当时的公共分配发现，当前集火组过滤和打断专责资格过滤都能让治疗读条失去可用人选，遭遇站位也可在公共打断之前结束本轮 AI 更新。本次将非集火读条和补位人选纳入分配，在魔方实际交互之后、站位等待之前执行当下可用的黑暗治愈打断。
+
+主坦首次稳住 Boss 后，连续跳跃采样在 X −13 至 −21 一带来回。主坦仍需等到 Boss 转为主动、以主坦为攻击目标且主坦仇恨领先至少 1000 才开始带位。带位期间由遭遇移动持有路径、允许安全的地面路径分段向指定坦位推进，并执行坦克可在移动中使用的瞬发技能。失去 Boss 目标归属时停止带位，重新接稳后再走。到位使用公共 XY 判定。参考 `encounters/magtheridon/magtheridon.cpp → CanMoveBoss()、Move()、Tick()` 和 `EncounterPositioning.h → MoveToPoint()`。
+
+离线 22 项断言通过，覆盖同时读条、专责不可用时补位、暗影箭雨让位、主坦解封与仇恨门槛、失去仇恨与路径推进。用本地地图 544 导航网格从 4 个历史跳跃坐标复算地面路线，均到达指定坦位，距任一内侧魔方至少 21.1 码。动态地面火区、实战中断与 Boss 跟随落位待实战核对。
 
 ### 2026-12-18 P1 打断站位
 
@@ -175,3 +183,15 @@ DpsFsm.cpp → TryDamageLayers() 在当前导魔者触发仇恨或遭遇准入�
 公共输出判定只比较当前机器人与当前目标的坦克。目标正在攻击本队坦克时优先读取该坦克的仇恨。接触之前或目标正在攻击非坦克时，沿用指派坦克或现有队内坦克的选取规则。远程输出上限为坦克仇恨 × 1.2 − 固定预留值，近战输出为坦克仇恨 − 固定预留值。固定值使用 `AiPlayerbot.WaitForAttackThreatLead`，本地为 1500。超过上限停手，回落到上限或更低继续。
 
 Windows x64 Release 与 WSL Ubuntu-20.04 编译通过，公共冷却转火、双目标都受限、另一只不可用和读条保留已通过离线夹具，实测两分钟击杀与新星窗口效果待下一场验证。
+
+### 2026-12-19 输出、魔方与击退修正（已上线）
+
+标准 25 人团本预设更新为：1 队防骑、奶骑、奶德、戒律牧、神牧；2 队熊、奶萨、战斗贼、兽王猎、狂暴战；3 队熊、奶萨、3 兽王猎；4 队元素萨、4 毁灭术；5 队元素萨、2 毁灭术、火法、奥法。`BotRecruitment.cpp → FixedFillSeat()`/`FitsFillSeat()` 的固定席位同步调整。
+
+取消 Boss 30%–32% 的 collapse 停手窗口。`DpsFsm.cpp → CloseToMelee()` 改为按核心 `CanReachWithMeleeAttack()` 判断到位，并加入 `chase-stalled` 检测：追击停滞 2.5 秒后清旧 Chase、改走共享地面路线，再回落重下 Chase；`TickWarriorFsm()` 的 Approach 也调用 `CloseToMelee()`。`CastChecked()` 在 `UNIT_STAT_PROPELLED`/`IsBotKnockback()`/下落/跳跃时不重新起手读条；`Unit.cpp → UpdateSplineMovement()` 在读条期间推迟地面 settle，避免位置修正被 `Spell::update()` 判为移动而取消读条。`TickArcaneMaintain()` 奥冲失败且并非 GCD/读条中时回落到现有填充法术，不再 Hold 锁死整 tick。
+
+外侧魔方优先猎人，内侧优先非猎人；`CubeStandby()` 仅让 DPS 在 `raid.window` 内提前值守，窗口外正常输出。`CubeTurn()` 只使用 8.5 码最外圈 8 个候选点，安全候选失败后才对当前值守者降级豁免落石预警 `30632`（`IgnoresDebris()`、`SafeAt()`、`AppendHazards()`）。`Shadow Grasp` 引导中血量 ≤35% 主动中断并记录 `Raid::cubeStopRound`，同轮其他引导者也停止。
+
+`HunterPetGuard()`：宠物尸体过期后也尝试 `revive pet`；宠物位置不安全时只召回且不挡本体输出；revive 后没活满 30 秒立即进入 30 秒退避，退避期间猎人继续输出。`PetHandler.cpp → HandlePetAction()` 对猎人宠物不再被中间路点检查提前拒绝。
+
+证据：`_agent_tmp/20261219_magtheridon_cube_debris/report.md`、`_agent_tmp/20261219_dps_cast_pet_diag/report.md`。Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译通过；既有零真人队列于 2026-12-19 01:10:39 部署 PID 88653，运行/磁盘/候选 MD5 均为 `d8f4f0deabf90237c34c93c67943ce58`。未做游戏实战验收。

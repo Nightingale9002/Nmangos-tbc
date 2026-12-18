@@ -12176,7 +12176,9 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
 
     if (movespline->Finalized())
     {
-        if (Movement::GroundBotMaySettle(*this))
+        // 读条中地面 settle 会直接改 Z；Spell::update 的“位置有差即打断(MOVEMENT)”
+        // 会把它当成移动并取消读条（导致同一位置反复起手、零伤害）。等读完再校地面。
+        if (Movement::GroundBotMaySettle(*this) && !IsNonMeleeSpellCasted(false))
         {
             m_movesplineTimer.Update(t_diff);
             if (m_movesplineTimer.Passed())
@@ -12352,7 +12354,7 @@ void Unit::UpdateSplinePosition(bool relocateOnly)
     else if (!faced)
         pos.o = GetOrientation();
 
-    bool const settledGroundBot = !relocateOnly && (movespline->Finalized()
+    bool const settledGroundBot = !relocateOnly && !IsNonMeleeSpellCasted(false) && (movespline->Finalized()
         ? Movement::GroundBotStopZ(*this, pos.x, pos.y, pos.z)
         : Movement::GroundBotMaySettle(*this) && Movement::GroundBotRaisedFloorZ(*this, pos.x, pos.y, pos.z, pos.z));
 
