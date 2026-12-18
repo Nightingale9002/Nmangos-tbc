@@ -217,7 +217,7 @@ struct boss_magtheridonAI : public CombatAI
 
     bool GetSpellCastForecast(uint32 spell, uint32& remaining) const override
     {
-        if (spell != SPELL_BLASTNOVA || !m_creature->IsInCombat() || HasReactState(REACT_PASSIVE))
+        if ((spell != SPELL_BLASTNOVA && spell != SPELL_QUAKE) || !m_creature->IsInCombat() || HasReactState(REACT_PASSIVE))
             return false;
         SpellEntry const* info = sSpellTemplate.LookupEntry<SpellEntry>(spell);
         if (!info)
