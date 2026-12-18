@@ -30,6 +30,7 @@ enum
     NPC_LEOTHERAS                   = 21215,
     NPC_LADYVASHJ                   = 21212,
     NPC_GREYHEART_SPELLBINDER       = 21806,
+    NPC_HYDROSS                    = 21216,
     NPC_HYDROSS_BEAM_HELPER         = 21933,
     NPC_SHIELD_GENERATOR            = 19870,
     NPC_TINY_TRIGGER                = 21987,

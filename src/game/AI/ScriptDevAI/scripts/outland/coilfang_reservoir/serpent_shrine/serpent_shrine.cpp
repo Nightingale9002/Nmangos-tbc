@@ -59,6 +59,7 @@ void instance_serpentshrine_cavern::OnCreatureCreate(Creature* pCreature)
 {
     switch (pCreature->GetEntry())
     {
+        case NPC_HYDROSS:
         case NPC_KARATHRESS:
         case NPC_LADYVASHJ:
         case NPC_SHARKKIS:
