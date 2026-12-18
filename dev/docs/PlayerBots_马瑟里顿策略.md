@@ -190,7 +190,7 @@ Windows x64 Release 与 WSL Ubuntu-20.04 编译通过，公共冷却转火、双
 
 取消 Boss 30%–32% 的 collapse 停手窗口。`DpsFsm.cpp → CloseToMelee()` 改为按核心 `CanReachWithMeleeAttack()` 判断到位，并加入 `chase-stalled` 检测：追击停滞 2.5 秒后清旧 Chase、改走共享地面路线，再回落重下 Chase；`TickWarriorFsm()` 的 Approach 也调用 `CloseToMelee()`。`CastChecked()` 在 `UNIT_STAT_PROPELLED`/`IsBotKnockback()`/下落/跳跃时不重新起手读条；`Unit.cpp → UpdateSplineMovement()` 在读条期间推迟地面 settle，避免位置修正被 `Spell::update()` 判为移动而取消读条。`TickArcaneMaintain()` 奥冲失败且并非 GCD/读条中时回落到现有填充法术，不再 Hold 锁死整 tick。
 
-外侧魔方优先猎人，内侧优先非猎人；外侧/入口魔方 DPS 保持常驻 8 码待命，2/3 号外侧用户由 `CubeStandby()` 的 firingRange 修正落在 Boss 射程边。`CubeTurn()` 先试 8.5 码外圈 8 个方向，交互距离不符时回落 2 码内圈；安全候选失败后才对当前值守者降级豁免落石预警 `30632`（`IgnoresDebris()`、`SafeAt()`、`AppendHazards()`）。`Shadow Grasp` 引导中血量 ≤35% 主动中断并记录 `Raid::cubeStopRound`，同轮其他引导者也停止。
+外侧魔方优先猎人，内侧优先非猎人；外侧/入口魔方 DPS 保持常驻 8 码待命，2/3 号外侧用户由 `CubeStandby()` 的 firingRange 修正落在 Boss 射程边。`CubeTurn()` 按魔方实际可交互矩形取点：使用 `GameObject::GetWorldRotation()`、显示包围盒与 `GetInteractionDistance()` 生成世界坐标盒，取四个角点并向中心内缩 0.15 码，再用 `GameObject::IsAtInteractDistance()` 复核；安全候选失败后才对当前值守者降级豁免落石预警 `30632`（`IgnoresDebris()`、`SafeAt()`、`AppendHazards()`）。`Shadow Grasp` 引导中血量 ≤35% 主动中断并记录 `Raid::cubeStopRound`，同轮其他引导者也停止。
 
 `HunterPetGuard()`：宠物尸体过期后也尝试 `revive pet`；宠物位置不安全时只召回且不挡本体输出；revive 后没活满 30 秒立即进入 30 秒退避，退避期间猎人继续输出。`PetHandler.cpp → HandlePetAction()` 对猎人宠物不再被中间路点检查提前拒绝。
 
