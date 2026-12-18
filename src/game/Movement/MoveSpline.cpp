@@ -62,12 +62,11 @@ namespace Movement
 
     void MoveSpline::computeFallElevation(float& el) const
     {
-        float z_now = spline.getPoint(spline.first()).z - Movement::computeFallElevation(MSToSec(time_passed));
-        float final_z = FinalDestination().z;
-        if (z_now < final_z)
-            el = final_z;
-        else
-            el = z_now;
+        float const finalZ = FinalDestination().z;
+        float const currentZ = spline.getPoint(spline.first()).z - Movement::computeFallElevation(MSToSec(time_passed));
+        // The fall duration is truncated to milliseconds. Finish on the floor
+        // even when the last integral tick is slightly above it.
+        el = Arrived() ? finalZ : std::max(currentZ, finalZ);
     }
 
     inline uint32 computeDuration(float length, float velocity)

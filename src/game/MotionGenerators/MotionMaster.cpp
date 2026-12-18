@@ -52,15 +52,15 @@ class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
 {
     public:
         KnockbackAirMovement(Movement::MoveSplineInit& spline, uint32 id, G3D::Vector3 const& destination,
-            bool fallAtEnd)
-            : EffectMovementGenerator(spline, id), m_destination(destination), m_fallAtEnd(fallAtEnd) {}
+            bool fallAtEnd, std::optional<float> supportZ = std::nullopt)
+            : EffectMovementGenerator(spline, id), m_destination(destination), m_fallAtEnd(fallAtEnd), m_supportZ(supportZ) {}
 
         bool Update(Unit& owner, uint32 const& diff) override
         {
             if (EffectMovementGenerator::Update(owner, diff))
                 return true;
 
-            m_arrived = std::abs(owner.GetPositionX() - m_destination.x) < 0.01f &&
+            m_arrived = owner.movespline->Arrived() && std::abs(owner.GetPositionX() - m_destination.x) < 0.01f &&
                 std::abs(owner.GetPositionY() - m_destination.y) < 0.01f &&
                 std::abs(owner.GetPositionZ() - m_destination.z) < 0.01f;
             return false;
@@ -70,13 +70,22 @@ class MotionMaster::KnockbackAirMovement : public EffectMovementGenerator
         {
             EffectMovementGenerator::Finalize(owner);
             if (m_arrived && m_fallAtEnd)
-                owner.GetMotionMaster()->StartFall(ObjectGuid(), 0, true);
+                owner.GetMotionMaster()->StartFall(ObjectGuid(), 0, true, m_supportZ);
         }
+
+        float DestinationZ() const { return m_supportZ.value_or(m_destination.z); }
 
     private:
         G3D::Vector3 const m_destination;
         bool const m_fallAtEnd;
+        std::optional<float> const m_supportZ;
         bool m_arrived = false;
+};
+
+class MotionMaster::KnockbackFallMovement : public FallMovementGenerator
+{
+    public:
+        using FallMovementGenerator::FallMovementGenerator;
 };
 
 inline bool isStatic(MovementGenerator* mv)
@@ -993,12 +1002,16 @@ void MotionMaster::MoveJump(float x, float y, float z, float horizontalSpeed, fl
 
 bool MotionMaster::IsBotKnockback() const
 {
-    return !empty() && top()->GetMovementGeneratorType() == EFFECT_MOTION_TYPE
-        && dynamic_cast<KnockbackAirMovement const*>(top()) != nullptr;
+    if (empty())
+        return false;
+    if (top()->GetMovementGeneratorType() == EFFECT_MOTION_TYPE)
+        return dynamic_cast<KnockbackAirMovement const*>(top()) != nullptr;
+    return top()->GetMovementGeneratorType() == FALL_MOTION_TYPE
+        && dynamic_cast<KnockbackFallMovement const*>(top()) != nullptr;
 }
 
 bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory, float horizontalSpeed,
-    bool supported)
+    std::optional<float> supportZ)
 {
     if (trajectory.size() < 2 || m_owner->hasUnitState(UNIT_STAT_NO_FREE_MOVE))
         return false;
@@ -1015,13 +1028,15 @@ bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory,
     MovementScope native(*this, MovementOwner::Native);
     if (IsBotKnockback())
         MovementExpired(false);
+    G3D::Vector3 const& endpoint = trajectory.back();
     navobs::OnServerJump(m_owner, trajectory.front().x, trajectory.front().y, trajectory.front().z,
-        trajectory.back().x, trajectory.back().y, trajectory.back().z);
+        endpoint.x, endpoint.y, supportZ.value_or(endpoint.z));
     Movement::MoveSplineInit init(*m_owner);
     init.SetWalk(false);
     init.SetVelocity(horizontalSpeed * distance / horizontal);
     init.MovebyPath(trajectory, Movement::PathOrigin::Knockback, true);
-    Mutate(new KnockbackAirMovement(init, EVENT_JUMP, trajectory.back(), !supported));
+    bool const fallAtEnd = !supportZ || *supportZ < endpoint.z;
+    Mutate(new KnockbackAirMovement(init, EVENT_JUMP, endpoint, fallAtEnd, supportZ));
     return !m_owner->movespline->Finalized();
 }
 
@@ -1068,7 +1083,7 @@ bool MotionMaster::MoveFall(ObjectGuid guid/* = ObjectGuid()*/, uint32 relayId/*
     return StartFall(guid, relayId, false);
 }
 
-bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback)
+bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback, std::optional<float> supportZ)
 {
     MovementScope native(*this, MovementOwner::Native);
     const float x = m_owner->GetPositionX(), y = m_owner->GetPositionY(), z = m_owner->GetPositionZ();
@@ -1085,9 +1100,13 @@ bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback
         // The collision trace already clipped the Bot under any ceiling. Probing
         // from above its feet here can start on the other side of that ceiling.
         float const probeAboveFeet = fromKnockback ? 0.0f : 2.0f;
-        if (m_owner->IsRooted() ||
-            !Movement::GroundBotFloorZ(*m_owner, x, y, z, MAX_FALL_DISTANCE, tz, probeAboveFeet) ||
-            m_owner->GetTerrain()->IsInWater(x, y, tz))
+        if (!supportZ && m_owner->IsRooted())
+            return false;
+        if (supportZ)
+            tz = *supportZ;
+        else if (!Movement::GroundBotFloorZ(*m_owner, x, y, z, MAX_FALL_DISTANCE, tz, probeAboveFeet))
+            return false;
+        if (m_owner->GetTerrain()->IsInWater(x, y, tz))
             return false;
     }
     else
@@ -1099,8 +1118,9 @@ bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback
         return false;
     }
 
-    // Abort too if the ground is very near
-    if (fabs(z - tz) < Movement::MinFallDistance)
+    // The usual height tolerance avoids gratuitous falls from navmesh points.
+    // Knockback has already identified the collision floor for this descent.
+    if (!supportZ && fabs(z - tz) < Movement::MinFallDistance)
         return false;
 
     if (groundBot)
@@ -1108,7 +1128,10 @@ bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback
     Movement::MoveSplineInit init(*m_owner);
     init.MoveTo(x, y, tz);
     init.SetFall();
-    Mutate(new FallMovementGenerator(init, EVENT_FALL, false, guid, relayId));
+    if (supportZ)
+        Mutate(new KnockbackFallMovement(init, EVENT_FALL, false, guid, relayId));
+    else
+        Mutate(new FallMovementGenerator(init, EVENT_FALL, false, guid, relayId));
     return !groundBot || !m_owner->movespline->Finalized();
 }
 
@@ -1297,5 +1320,8 @@ bool MotionMaster::GetDestination(float& x, float& y, float& z) const
     x = dest.x;
     y = dest.y;
     z = dest.z;
+    if (!empty())
+        if (auto const* knockback = dynamic_cast<KnockbackAirMovement const*>(top()))
+            z = knockback->DestinationZ();
     return true;
 }

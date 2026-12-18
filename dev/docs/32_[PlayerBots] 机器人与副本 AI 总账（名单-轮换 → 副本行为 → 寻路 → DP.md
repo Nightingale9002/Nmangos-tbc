@@ -4816,3 +4816,11 @@ Windows SDK `minwindef.h` 将 `near` 定义为空宏，导致阿基尔松、玛�
 发布包含手动开怪的 ignore 与控制目标授权以及本节兼容修复。工作区原有 `DruidActions.h` 与 SQL README 的未提交修改保留在工作区，Linux 发布使用对应已提交版本。Windows 构建基于当前工作区，包含该 DruidActions.h 原有修改。会话入口 `D:/Game/cmangos/AGENTS.md` 已补充交付前 Windows 与 WSL 两侧编译验证要求。
 
 本轮完成编译、版本命令和云端服务启动验收，尚未做游戏内开怪与副本实测。构建日志、源文件清单、发布回执及归档文件位于 `_agent_tmp/manual_pull_release_20261216/`，Windows 构建日志位于 `_agent_tmp/manual_pull_windows_fixed_20261216.log`。
+
+## 2026-12-18 通用击退后按核心重力落地
+
+马瑟里顿实例 8 的 Mathaes 击退轨迹被真实碰撞截在 Z=0.699，同一 XY 的地面探针确认 Z=-0.406。旧实现把最后 1.105 码的下坠作为恒速击退样条的一段，并因发现地面而跳过核心落体。MMAP 与实际地面的接入见马瑟里顿策略正文的三号魔方复盘。
+
+`Unit.cpp → KnockBackWithAngle()` 保留轨迹的碰撞终点，传递已确认的支撑高度。`MotionMaster.cpp → StartFall()` 让完成的击退从真实截停点开始原生重力下落，定身与短落差时仍完成已确认的竖直落地。落地流程继续持有原生移动权，对外报告真实支撑高度。`MoveSpline.cpp → computeFallElevation()` 在自然结束时返回确切终点高度，消除毫秒截断余量。
+
+独立链接核心样条做数值验证。Mathaes 的 1.105 码落差在移动速度分别设为 2.5 与 7.0 时均为 338 毫秒，落在原 XY 和支撑 Z。0.053 码短落差也抵达支撑面，主动中断时保留当时的空中高度。证据在本地 `_agent_tmp/20261218_knockback_ground/`。

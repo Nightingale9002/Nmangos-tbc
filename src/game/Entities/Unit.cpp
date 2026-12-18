@@ -11914,9 +11914,11 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             trajectory.reserve(samples.size() + 1);
             for (auto const& sample : samples)
                 trajectory.emplace_back(sample.x, sample.y, sample.z);
-            if (floor && targetZ != landing.z)
+            // A floor below the traced endpoint is the destination of the native
+            // fall, not a segment of the horizontal knockback spline.
+            if (floor && targetZ > landing.z)
                 trajectory.emplace_back(landing.x, landing.y, targetZ);
-            if (i_motionMaster.MoveBotKnockback(trajectory, vxy, floor.has_value()))
+            if (i_motionMaster.MoveBotKnockback(trajectory, vxy, floor))
                 m_movesplineTimer.Reset(0);
             return;
         }
