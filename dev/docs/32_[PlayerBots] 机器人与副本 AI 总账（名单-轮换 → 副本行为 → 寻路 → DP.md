@@ -16,6 +16,12 @@
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
+### 2026-12-18 团队就位确认回包
+
+马瑟里顿副本内换阵容后仍复现 21/25 回包，缺席岗位固定为两名副坦和他们各自的误导猎人。旧版 `dpsfsm::Update()` 在 `ObservePacketEvents()` 之前执行遭遇站位，两类成员在开战前持续由站位逻辑接管，已收到的就位请求一直积在通用事件队列。
+
+`PlayerbotAI.cpp → HandleBotOutgoingPacket()` 暂存含发起人 GUID 的团队就位请求。`UpdateAI()` 在遭遇站位之前交给 `ReadyCheckAction.cpp → ReplyToRequest()`，检查发起人与接收者仍同队后，按现有条件发送肯定或否定回复。马瑟里顿本轮按指令直接开怪，跳过个人就位回包验收。
+
 ### 2026-12-17 就位分配坦克优先接 Boss
 
 按站长要求，普通单 Boss 就位计划接入 `EncounterGroupRuntime.cpp → SingleReadyOwner()/HasAssignedOwner()/Owner()/IsOwner()`，复用通用坦克归属裁决。有效计划中的分配坦克存活且同队同地图时，即使 Boss 当前攻击另一坦克，分配坦克仍可接回 Boss。查询核对就位成员、计划有效性及 Boss 实体 GUID，分配坦克失效后沿用现有接怪流程。此项归入共享机制函数档位。
