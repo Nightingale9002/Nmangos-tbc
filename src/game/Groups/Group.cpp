@@ -121,7 +121,7 @@ bool Group::Create(ObjectGuid guid, const char* name)
     {
         m_Id = sObjectMgr.GenerateGroupLowGuid();
 
-        Player* leader = sObjectMgr.GetPlayer(guid);
+        Player* leader = sObjectMgr.GetPlayer(guid, false);
         if (leader)
             m_difficulty = leader->GetDifficulty();
 
@@ -1247,7 +1247,7 @@ void Group::ChangeMembersGroup(ObjectGuid guid, uint8 group, bool isSend=true)
     if (!IsRaidGroup())
         return;
 
-    Player* player = sObjectMgr.GetPlayer(guid);
+    Player* player = sObjectMgr.GetPlayer(guid, false);
 
     if (!player)
     {

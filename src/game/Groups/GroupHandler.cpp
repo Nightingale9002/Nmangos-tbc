@@ -210,7 +210,7 @@ void WorldSession::HandleGroupAcceptOpcode(WorldPacket& /*recv_data*/)
         return;
     }
 
-    Player* leader = sObjectMgr.GetPlayer(group->GetLeaderGuid());
+    Player* leader = sObjectMgr.GetPlayer(group->GetLeaderGuid(), false);
 
     // forming a new group, create it
     if (!group->IsCreated())
