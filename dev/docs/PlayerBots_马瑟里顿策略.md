@@ -205,3 +205,6 @@ Windows x64 Release 与 WSL Ubuntu-20.04 编译通过，公共冷却转火、双
 `magtheridon.cpp → ClickReadyCubes()` 在新星引导期间先复核全部五箱。已经有本轮引导的箱算作就绪，上一轮残留的引导会阻塞点击。待点箱必须有人到达实际交互范围，移动结束且满足交互、安全和血量条件。全部就绪后在同一次地图更新提交机器人的原生交互。真人占用的箱位等待其本轮引导或既有替补接手。低血量中断本轮引导的规则保留。
 
 Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译通过。离线夹具通过五箱齐备、缺人或未就位阻塞、前一轮引导阻塞、真人本轮引导和准备阶段击倒保留人选检查。未做副本实战，未部署云端。
+
+
+2026-12-19，三阶段转场击倒 36449 与 Blast Nova 的魔方窗口重叠时，AvailableCubeUser() 不再因该击倒昏迷把本轮值守者剔除，GOUse_go_manticron_cube() 在该光环存在时以 TRIGGERED_IGNORE_CASTER_AURA_STATE 引导 Shadow Grasp，允许完成五路点击；其他昏迷、控制、击退状态仍按原规则排除。
