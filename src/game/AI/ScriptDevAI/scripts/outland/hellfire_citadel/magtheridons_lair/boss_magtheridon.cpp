@@ -388,12 +388,7 @@ bool GOUse_go_manticron_cube(Player* player, GameObject* go)
                 return true;
 
             // the real spell is cast by player - casts SPELL_SHADOW_GRASP_VISUAL
-            // 三阶段转场击倒(36449)可能覆盖 Blast Nova 的魔方窗口；引导本身不要求
-            // 可移动，仅在这一击倒光环存在时跳过昏迷对施法的限制，其他法术不变。
-            uint32 const graspFlags = player->HasAura(SPELL_DEBRIS_KNOCKDOWN)
-                ? uint32(TRIGGERED_NONE | TRIGGERED_IGNORE_CASTER_AURA_STATE)
-                : uint32(TRIGGERED_NONE);
-            player->CastSpell(nullptr, SPELL_SHADOW_GRASP, graspFlags);
+            player->CastSpell(nullptr, SPELL_SHADOW_GRASP, TRIGGERED_NONE);
             pInstance->SetGuid(go->GetGUIDLow(), player->GetObjectGuid());
         }
     }
