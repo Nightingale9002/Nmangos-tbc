@@ -4878,3 +4878,6 @@ Windows SDK `minwindef.h` 将 `near` 定义为空宏，导致阿基尔松、玛�
 - 2026-12-19 用逐发仇恨版 WSL 产物 `f3157baff47056d1768f1e5d182e983f` 在本地 SSC 实例 7 复核场地刷点（包含随机组），清掉当场启用的巡逻怪，25/25 就绪并完成 10 至 1 秒倒数，实际开战一次。Boss 交战采样约 42.25 秒后团灭，最低 99.74%。两遍室外召唤均为 25 人，含观察员 26 人均离线退队。证据在本地 `_agent_tmp/hydross-crit-retest-1/`、`_agent_tmp/hydross_crit_audit_1.txt` 和 `_agent_tmp/hydross_crit_transition_1.txt`。
 - 通用仇恨日志在冰坦 Pudo 仇恨 184.150 时显示近战门线 -315.850、远程 -279.020，确认原倍率与起手预留生效。以首次交战采样为零点，Chetloilomu 在 0.03 秒通过回蓝法术 28499 恢复 2,567 点法力，0.41 秒采样时成为 Boss 目标。原生转目标日志记录双方仇恨 184.2 / 1,700.8。`Unit.cpp → EnergizeBySpell()` 会将回蓝产生的援助仇恨计入敌人；本场未分解切换时的全部仇恨来源。
 - 2.85 秒采样已进入首次自然相，目标为小怪坦 Astalmar。指定自然坦 Kidatse 在首次自然相未被记录为 Boss 目标，后续原生日志短暂记录其以 87.5 仇恨接到，随即转给 Lesen。全场观测 11 次换相、44 只召唤怪，未记录第三档印记、对 Boss 的烧尽施放或命中，也没有逐发暴击预估拒绝记录。本场完成实战执行，早期换相使上轮烧尽暴击场景未获验收。
+- 2026-12-19 逐发仇恨版实战的首个交战样本中，16/25 人未满血，20/23 名有法力池的团员未满蓝。通用 25 人倒数现由 `EncounterGroupRuntime.cpp → CanOpen() / Begin()` 在播报 10 秒前检查同实例的在线参战团员，有法力池的职业按真实法力上限判断，GM 观察员不计。等待时保留脱战恢复，开始倒数后继续执行既有起手。
+- `DpsFsm.cpp → HealCancelRedundantCast() / HealOpeningCancel()` 和 `HealthTriggers.cpp → HealTargetFullHealthTrigger::IsActive()` 的过量或满血取消仅在本团实际交战时启用。脱战治疗允许读完。
+- 本地 Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译链接和版本命令均通过。倒数离线验证覆盖血量或法力差 1 点、倒数期间资源变化、GM 观察员、无蓝职业及 10 人副本。未开新一场副本实战。
