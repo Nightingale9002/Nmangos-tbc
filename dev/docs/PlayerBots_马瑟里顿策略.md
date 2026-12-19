@@ -208,3 +208,7 @@ Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译通过。离线夹具通�
 
 
 2026-12-19，三阶段转场击倒 `Debris Knockdown(36449)` 与 Blast Nova 的魔方窗口重叠时，`AvailableCubeUser()` 保留因该击倒昏迷的已选值守者，不绕过核心施法规则（`Shadow Grasp` 仍以 `TRIGGERED_NONE` 施放）；昏迷结束后 `ClickReadyCubes()` 会继续尝试点击同一 Nova 窗口直到成功。其他昏迷、控制、击退状态仍按原规则排除。
+
+2026-12-19，云端实例 7 在 13:31:27 和 13:33:23 两次出现五人已选、零引导。前一轮分别由 Dodaron（30%）与 Feelaara（29%）触发低血停引导。暗影之笼打断新星时轮班编号已前进，旧版 `Raid::cubeStopRound` 因此误封下一次新星。本段替代本文以轮班编号记录低血停引导的旧描述。`magtheridon.cpp → Refresh()` 在新一次新星开始时清除停引导标记，`CubeTurn()` 在下一次新星前仍允许走位。35% 停引导线保留。日志见 `_agent_tmp/20261219_1335_mag_cubes/cubes.log`。
+
+同场 Boss 输出记录中，Moreewi 献祭起条 478 次、成功 4 次，Dassek 起条 1,174 次、成功 4 次。两人分别约 180、181 秒未对 Boss 造成伤害，在 13:32:49 附近的击退换位后恢复。仇恨记录开放，异常早于相应地震。取消原因待现有 `PB_CAST_TRACE=11905:27215` 核实。Fanam 点完第一轮后未再命中自动射击，宠物继续输出。Kere 后段的找背被公共移动安全检查反复拒绝，Roltanton 同期持续停在接近状态。原始战斗和服务端窗口见 `_agent_tmp/current_dps_1335/`。
