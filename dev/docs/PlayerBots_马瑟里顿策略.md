@@ -207,4 +207,4 @@ Windows x64 Release 与 WSL Ubuntu-20.04 编译通过，公共冷却转火、双
 Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译通过。离线夹具通过五箱齐备、缺人或未就位阻塞、前一轮引导阻塞、真人本轮引导和准备阶段击倒保留人选检查。未做副本实战，未部署云端。
 
 
-2026-12-19，三阶段转场击倒 36449 与 Blast Nova 的魔方窗口重叠时，AvailableCubeUser() 不再因该击倒昏迷把本轮值守者剔除，GOUse_go_manticron_cube() 在该光环存在时以 TRIGGERED_IGNORE_CASTER_AURA_STATE 引导 Shadow Grasp，允许完成五路点击；其他昏迷、控制、击退状态仍按原规则排除。
+2026-12-19，三阶段转场击倒 `Debris Knockdown(36449)` 与 Blast Nova 的魔方窗口重叠时，`AvailableCubeUser()` 保留因该击倒昏迷的已选值守者，不绕过核心施法规则（`Shadow Grasp` 仍以 `TRIGGERED_NONE` 施放）；昏迷结束后 `ClickReadyCubes()` 会继续尝试点击同一 Nova 窗口直到成功。其他昏迷、控制、击退状态仍按原规则排除。
