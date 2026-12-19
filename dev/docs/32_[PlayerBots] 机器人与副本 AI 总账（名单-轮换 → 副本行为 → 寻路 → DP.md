@@ -4881,3 +4881,5 @@ Windows SDK `minwindef.h` 将 `near` 定义为空宏，导致阿基尔松、玛�
 - 2026-12-19 逐发仇恨版实战的首个交战样本中，16/25 人未满血，20/23 名有法力池的团员未满蓝。通用 25 人倒数现由 `EncounterGroupRuntime.cpp → CanOpen() / Begin()` 在播报 10 秒前检查同实例的在线参战团员，有法力池的职业按真实法力上限判断，GM 观察员不计。等待时保留脱战恢复，开始倒数后继续执行既有起手。
 - `DpsFsm.cpp → HealCancelRedundantCast() / HealOpeningCancel()` 和 `HealthTriggers.cpp → HealTargetFullHealthTrigger::IsActive()` 的过量或满血取消仅在本团实际交战时启用。脱战治疗允许读完。
 - 本地 Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译链接和版本命令均通过。倒数离线验证覆盖血量或法力差 1 点、倒数期间资源变化、GM 观察员、无蓝职业及 10 人副本。未开新一场副本实战。
+- 2026-12-19 25 人副本原生就位确认由 `PlayerbotAI.cpp → UpdateAI()` 延迟回复，bot 收到请求后进入脱战恢复，检查满血、真实满蓝、就位装备及既有职业条件。绿色回复后暂停常规耗资源动作，保留团长拉怪、10 秒倒数和遭遇起手。停止确认清理待回复状态，已就绪者继续等起手。进战、换团或换副本清理等待。德鲁伊在绿色回复前进入指定形态，已有角色形态自然回蓝，避免恢复时反复变形。
+- 就位补给通过本地 Windows x64 Release、WSL Ubuntu-20.04 Release 编译链接与版本命令。离线验证覆盖补给后回执、换装后重新验资源、就位结束、进战解除和待回执时禁止倒数。未开新一场副本实战。
