@@ -4906,3 +4906,5 @@ pull_strategy.json 显示起手前后未新增拉怪策略，pull_once.json 记�
 
 - 2026-12-20 海度丝开怪收尾与转向修正。上一场首个冰相，冰熊 Puwhoqaa 接到 Boss 后 `pending` 仍持续到约 55 秒，开怪流程占用坦克轮转，通用等待开怪继续拦住 DPS。战斗包显示冰熊停在冰相站位后背对 Boss。`hydross.cpp → Tick()` 在当相坦克与 Boss 已互相交战、坦克已开始普攻时，完成同一 Boss 尚待执行的开怪流程并清理开怪目标。`PlayerbotAI.cpp → UpdateFaceTarget()` 取消由开怪目标触发的整段转向屏蔽。`EncounterGroupRuntime.cpp → HasAssignedOwner()`、`Owner()`、`IsOwner()` 以海度丝当前相位坦克为准，覆盖就位时的冰坦归属。证据见本地 `_agent_tmp/hydross-resistance-focus-live-1/`。本轮未开副本实战。
   Windows x64 Release 和 WSL Ubuntu-20.04 Release 编译链接通过，源码路径检查通过。
+
+- 2026-12-20 海度丝开怪收尾、转向与换坦实战。本地 WSL Release `5458f8185028185d0dcddb2b3104b6eb`，首次准备因兽王猎 Keyaron 无宠物而回红叉，未开战并清理队伍。第二次重新招募，实例 8，25 名机器人通过原生就位，清场复核后走完 10 秒倒数，唯一一次实际开战。冰熊 Algi 的 PULLCHAIN 在开战时 `pending=1->0`，首冰相有 39 次伤害命中、18,836 伤害，第 2.23 秒命中裂伤。同相非坦团员命中 Boss 434 次。首次自然相约 58.1 秒，Kidatse 随即接住 Boss，整相 21 次命中、13,700 伤害，旧版两次起手后约 0.19 秒主动停攻未复现。87.45 秒 Bich 焚烧伤害 5,150 后，Boss 在 16,861.4 对 14,704.2 仇恨时转向 Bich；随后追过另外两人，92.38 秒回到 Kidatse。约 116 秒交回冰熊。147 秒后两坦相继遭 Boss 或换相小怪击杀，约 171 秒团灭，Boss 最低 76.19%。两遍各召回本轮 25 名机器人，26 个角色全部离线、退队。清场、开怪、换坦、仇恨和收尾原始证据在本地 `_agent_tmp/hydross-opening-handoff-live-2/`。
