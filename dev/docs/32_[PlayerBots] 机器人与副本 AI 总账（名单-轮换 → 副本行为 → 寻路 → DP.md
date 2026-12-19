@@ -4899,3 +4899,5 @@ Windows SDK `minwindef.h` 将 `near` 定义为空宏，导致阿基尔松、玛�
 本场需要追查的主问题是熊 T 起手和换 T 接管。起手拉怪获准后，冰熊 Kidatse 与 Boss 相距约 73 码，前 5 秒仍停在集合点，没有接近 Boss 或打出伤害。Boss 于 2.81 秒切自然相，冰熊在 5.28 秒死亡，导致后续换 T 流程失去有效验证条件。巡逻水元素由 DPS 顺手清理，不作为本场团灭原因。
 
 pull_strategy.json 显示起手前后未新增拉怪策略，pull_once.json 记录目标为 Kidatse 且准许拉怪。fight_samples.jsonl 记录起手位置、目标和冰熊死亡时间。自然熊 Buli 后续救援虽有触发，但直到 74.35 秒才成为 Boss 目标，不能代替正常换 T 的验证。
+
+- 2026-12-20 海度丝熊 T 近身开怪修正。替代此前根据观察者快照认定“冰熊始终停在集合点”的结论，服务端 PULLCHAIN 记录冰熊已移动，并于距 Boss 30.55 码施放野性精灵之火。hydross.cpp → WalkInOpening() 提供本遭遇熊 T 起手决策，PullStrategy → AllowManualPull() 将其命令转为 Automatic，GetPullActionName() 返回 melee，复用 ReachPullAction 靠近并在原生近战距离内普攻起手。源码路径检查通过，Windows x64 Release 与 WSL Ubuntu-20.04 Release 编译链接退出 0。Windows MD5 4a48e30f69deec5d75fdb99eee3b91a6，Linux 完整符号产物 MD5 94cd6957254bb62dcda135daad90b9da。未进行本轮副本实战。编译日志见本地 _agent_tmp/hydross_walkin_win.log 与 hydross_walkin_wsl.log。
