@@ -68,6 +68,7 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 - 走位/追击/回位/跳跃/脱困/击退/下落：复用 `BotMovement.h`、`BotMovementPrimitives.h`、`JumpAction`、`MotionMaster`。
 - 位置所有权：`MovementOwner`、`spread::OwnsPosition()`、`partypos::MechanicOwnsPosition()`；别在模块里自行决定“谁该让位”。
 - 危险区：走既有危险模型（`HazardModel.h`、`HazardsValue`、`SafeFromHazards`），模块只提供参数/半径。
+- 多阶段固定站位可由遭遇模块通过 `EncounterTactics.h → FormationFor()` 提供预计 Boss 落点、坦克拉位点、远程射程锚点和近战路线段。`PartyPositionCoordinator.h` 的分槽和 `DpsFsm.cpp` 的远程补位共用 `FormationGeometry::AllowsRangedPosition()`，候选点须覆盖全部锚点的射程和视线，并在近战路线范围外。2026-12-20 首个接入的是海度丝，冰相和自然相共用两个固定射程锚点。
 - 施法准入/治疗资格/目标分配（Vexallus 火花、Delrissa 控制、Malacrass 控制、Akilzon 起手保持）属于“分配层”，不是站位层；单独小模块，不写移动。
 
 ## 五、注册与分发
