@@ -70,7 +70,8 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 - 危险区：走既有危险模型（`HazardModel.h`、`HazardsValue`、`SafeFromHazards`），模块只提供参数/半径。
 - 多阶段固定站位可由遭遇模块通过 `EncounterTactics.h → FormationFor()` 提供预计 Boss 落点、坦克拉位点、远程射程锚点和近战路线段。`PartyPositionCoordinator.h` 的分槽和 `DpsFsm.cpp` 的远程补位共用 `FormationGeometry::AllowsRangedPosition()`，候选点须覆盖全部锚点的射程和视线，并在近战路线范围外。2026-12-20 首个接入的是海度丝，冰相和自然相共用两个固定射程锚点。
 - 自动生成的职责槽位、战术分散及 `EncounterSpread` 的 `local` 分槽只为 bot 计算人数、容量与间距。馆长走 `local` 分槽，维萨鲁斯与海度丝走通用战术站位。真人带领的 bot 参与求解，真人坦克仍可作为战斗职责和治疗射程的参照。
-- 馆长的远程分槽和通用战术分散共用 `SpreadGeometry.h → AssignGeneratedSlots()`。远程优先排射程上限较短的成员，同上限时优先排射程下限较高的成员，遇到视线、地形或相邻槽位约束时做有限回溯。单锚点的射程与视线经 `EncounterTactics.h → InRangeOfAnchor()` 校验，多锚点逐点使用同一判定。馆长仍由现有规则生成前排和治疗槽位。
+- 馆长的远程分槽和普通战术分散共用 `SpreadGeometry.h → AssignGeneratedSlots()`。远程优先排射程上限较短的成员，同上限时优先排射程下限较高的成员，遇到视线、地形或相邻槽位约束时做有限回溯。单锚点的射程与视线经 `EncounterTactics.h → InRangeOfAnchor()` 校验，多锚点逐点使用同一判定。馆长仍由现有规则生成前排和治疗槽位。
+- 海度丝的双相战术分槽保留全部通过场地、射程和固定成员校验的候选点，通过 `SpreadGeometry.h → SolveCandidateDomains()` 先求一人一槽的完整解。搜索先处理可用点最少的成员，同候选数量沿用治疗优先和远程短射程优先。完整候选分配还需验证每名 bot 的路径，失败路径在本次搜索内缓存。搜索区分无候选、无完整解、预算耗尽。
 - 施法准入/治疗资格/目标分配（Vexallus 火花、Delrissa 控制、Malacrass 控制、Akilzon 起手保持）属于“分配层”，不是站位层；单独小模块，不写移动。
 
 ## 五、注册与分发
