@@ -4936,3 +4936,7 @@ pull_strategy.json 显示起手前后未新增拉怪策略，pull_once.json 记�
 - 2026-12-20 海度丝远程站位避开拉怪路线。hydross.cpp → PlannedPullRoute() 复用熊坦的阶段带位点。开场以冰相预定点为阵型中心，准备换相后改用下一相预定点，冰转自然时计入越出净化场的中间点。PartyPositionCoordinator.h → ApplyTacticalSpread() 在射程、视线、间距和治疗覆盖允许时，优先分配远离预计落点的远程 DPS 槽位。BossClearanceFor() 用服务端近战可达距离与跑动延伸校验 Boss 当前位置、带位中间点、预计落点之间的走廊。远程打 Boss 时，施法和猎人找位也复用同一落点限制。通用仇恨策略沿用原值。离线校验覆盖开场与两相落点、两段换相路线和外圈优先排序。Windows x64 Release、WSL Ubuntu-20.04 Release 均编译链接通过，模块 62193201，Linux 构建 MD5 3fdfa8e9720122cbb2850610f65f0b65。实际开场分配耗时和 OT 需由下一场副本实测确认。
 
 - 2026-12-20 海度丝远程共用两相槽位。PartyPositionCoordinator.h → ApplyTacticalSpread() 在冰、自然预定点的共同射程与视线范围内分配远程 DPS 槽位，并从开场避开两个换相方向的近战走廊。两相共用候选网格，旧槽通过当期路径、视线、危险区和分散检查后优先保留。DpsFsm.cpp → CorrectOffensivePosition()/HunterCorrectRange() 找补位时共用双点约束。离线校验覆盖两相射程和视线、换相走廊、原点跨相保持可用。Windows x64 Release 和 WSL Ubuntu-20.04 Release 均编译链接通过，模块 77c5e8f9，Linux 构建 MD5 df3f6bc11564b291f5ad0a8b539fef3d。本轮未进行副本实战。
+
+- 2026-12-20 海度丝自然熊接怪点向换相边界靠近，仍在自然侧。局部寻路验证通过。本地单次实战在 286.10 秒团灭，Boss 最低 50.70%，首分钟对 Boss 造成 617,774 伤害。战斗期间五次换相，相邻间隔 55.38–58.80 秒。第一次和第三次切自然相后，Buli 分别在 0.178 和 0.189 秒接住 Boss，两次均未中水之墓。前三波召唤怪在下一次换相前清完，第四波出现前防骑只剩 393 蓝，第四波四只小怪均存活到下一次换相。证据见本地 _agent_tmp/hydross-pickup-seat-live-20261220-1/实测结论.md。
+
+- 2026-12-20 调整铁盾药水与海度丝防骑回蓝。DpsFsm.cpp → UseTankArmorPotion() 只给正在承受团队副本首领物理近战的坦克用铁盾药水，替代此前的战斗通用用药。海度丝冰相、自然相主手普攻分别为冰霜和自然伤害。hydross.cpp → CollectorRecoveryBoss() 让负责召唤怪的防骑在场地清空、当相熊稳住且处于可攻击仇恨范围时，用共用回蓝逻辑维持智慧圣印与智慧审判，通过普攻回蓝。进入带位准备或新召唤怪出现时结束回蓝。召唤怪存活检查复用场地空间查询，同一地图更新时间复用查询结果。
