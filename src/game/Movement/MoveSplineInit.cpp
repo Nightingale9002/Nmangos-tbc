@@ -576,7 +576,10 @@ namespace Movement
 
         // Non-ground direct routes retain their original collision semantics.
         char const* rejectedRoute = nullptr;
-        if (!pathEmpty && args.pathOrigin == PathOrigin::Unverified &&
+        // The water pass can change point heights after path admission.
+        // Recheck the final swimmer spline, including a swim-to-shore exit.
+        if (!pathEmpty && (args.pathOrigin == PathOrigin::Unverified ||
+            (unit.IsPlayer() && unit.IsInSwimmableWater())) &&
             !args.flags.isSmooth() && !args.flags.falling && ChecksMovementCollision(unit))
         {
             if (!MovementPathClear(unit, args.path)) rejectedRoute = "path-collision";

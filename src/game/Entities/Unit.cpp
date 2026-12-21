@@ -13300,6 +13300,10 @@ float Unit::GetCollisionHeight() const
 // clearance above the floor have to suit the model's size (a ~3.5 yd naga vs a ~0.5 yd fish). 0 = legacy fixed.
 float Unit::GetSwimSurfaceDepth() const
 {
+    // A surface-swimming player needs headroom to breathe and jump onto
+    // a bank. Creature display-depth tuning can submerge the entire player.
+    if (IsPlayer() && Movement::IsServerDrivenMover(*this))
+        return GetCollisionHeight() * 0.75f;
     float const factor = sWorld.getConfig(CONFIG_FLOAT_CREATURE_SWIM_SURFACE_DEPTH_FACTOR);
     if (factor <= 0.0f)
         return 1.5f;                                        // legacy fixed value
@@ -13429,7 +13433,12 @@ bool Unit::SinkToSwimOriginDepth(bool sendMove)
     // 否则浅水里会想把怪按到水底以下（被下面的 guard 挡掉），或把它顶回水面。
     float const targetZ = waterLevel - GetSwimDepthForWaterDepth(waterLevel - ground);
     // 已经够深，或下方没有足够空间（浅水/贴近水底）就不动
-    if (GetPositionZ() <= targetZ + 0.1f || (ground > INVALID_HEIGHT && ground + 0.5f > targetZ))
+    // A stopped bot has no client to swim it back up after a knockback.
+    // Creatures can intentionally idle at depth. Do not interrupt an arc.
+    bool const surfaceSwimmer = IsPlayer() && !m_movementInfo.HasMovementFlag(
+        MovementFlags(MOVEFLAG_JUMPING | MOVEFLAG_FALLING | MOVEFLAG_FALLINGFAR));
+    if ((surfaceSwimmer ? std::fabs(GetPositionZ() - targetZ) <= 0.1f : GetPositionZ() <= targetZ + 0.1f)
+        || (ground > INVALID_HEIGHT && ground + 0.5f > targetZ))
         return false;
 
     float const x = GetPositionX();

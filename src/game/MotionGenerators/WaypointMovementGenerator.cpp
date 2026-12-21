@@ -611,7 +611,11 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
     uint32 extensionSteps = 0;
     uint32 const maxExtensionSteps = 64;
     size_t const maxPathPoints = size_t(MAX_POINT_PATH_LENGTH) * 4;
-    while (!m_quagmirranPath && complete && !nextNode->delay && travelTime < MinimumPathTime)
+    // The Lurker removes immunity only at waypoint 6. Early re-sends
+    // can replan from mid-water back around the same ledge indefinitely.
+    bool const ambusher = creature.GetMapId() == 548 && creature.GetEntry() == 21865
+        && creature.GetSpawnerGuid().GetEntry() == 21217;
+    while (!ambusher && !m_quagmirranPath && complete && !nextNode->delay && travelTime < MinimumPathTime)
     {
         // we'll add path to node after this one too to make animation more smoother
         auto nodeAfterItr = currPointItr;
@@ -691,7 +695,9 @@ void WaypointMovementGenerator<Creature>::SendNextWayPointPath(Creature& creatur
     }
 
     // remove presend time if next node have no delay
-    if (nextNode->delay == 0)
+    if (ambusher)
+        m_pathDuration = std::numeric_limits<int32>::max(); // advance on actual arrival only
+    else if (nextNode->delay == 0)
         m_pathDuration -= PreSendTime;
     if (i_path->size() == 1)
         m_lastReachedWaypoint = 0;

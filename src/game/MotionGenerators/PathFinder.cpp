@@ -259,6 +259,18 @@ bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool force
 
     BuildPolyPath(start, dest);
 
+    // ConstrainGroundPath deliberately excludes swimmers. A real water
+    // corridor needs its own admission before a bot can swim back to shore.
+    // Keep partial paths partial and never promote missing-tile shortcuts.
+    if (m_sourceUnit && Movement::ChecksMovementCollision(*m_sourceUnit)
+        && m_sourceUnit->CanSwim() && m_sourceUnit->IsInSwimmableWater()
+        && IsPathComplete() && !m_pathExecutable)
+    {
+        m_pathPoints.front() = start;
+        Movement::RestoreSwimPathDepth(*m_sourceUnit, m_pathPoints, dest);
+        m_pathExecutable = Movement::MovementPathClear(*m_sourceUnit, m_pathPoints);
+    }
+
     // [ZCORR-DBG-CALC] after BuildPolyPath: value + address of the SAME index
     PFDBG_MSG(m_sourceUnit, "[ZCORR-DBG-CALC] after BuildPolyPath npts=%zu data=%p size=%zu", m_pathPoints.size(), (void*)m_pathPoints.data(), m_pathPoints.capacity());
     for (size_t i = 0; i < m_pathPoints.size(); ++i)
