@@ -80,6 +80,7 @@ namespace Movement
             double          playerMovementTravelRemainder = 0.0;
             bool            pathComplete;
             PathOrigin      pathOrigin;
+            bool            ballistic = false;
             std::vector<int32> pathPointIds;
             uint32          pathCycleSize;
             uint32          cyclicPathStart = 1;
@@ -145,6 +146,7 @@ namespace Movement
             bool Finalized() const { return splineflags.done; }
             bool Arrived() const { return terminationReason == TerminationReason::Arrived; }
             bool IsPathPrefix() const { return terminationReason == TerminationReason::PrefixEnd; }
+            bool IsBallistic() const { return ballistic; }
             bool HasNavmeshPath() const { return pathOrigin == PathOrigin::Navmesh; }
             bool IsPathComplete() const { return pathComplete; }
             TerminationReason GetTerminationReason() const { return terminationReason; }

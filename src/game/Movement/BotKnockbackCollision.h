@@ -12,6 +12,7 @@ namespace Movement
     {
         float x, y, z;
         bool blocked;
+        float elapsed = 0.f; // Seconds from launch, including partial collision segments.
     };
 
     // Allow for a slight gap between navmesh feet and the collision floor.
@@ -50,7 +51,7 @@ namespace Movement
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(angle)
             || !std::isfinite(horizontalSpeed) || !std::isfinite(verticalSpeed))
             return {x, y, z, true};
-        float const horizontal = std::max(0.1f, horizontalSpeed);
+        float const horizontal = std::max(0.f, horizontalSpeed);
         float const vertical = std::max(0.1f, verticalSpeed);
         float const flight = 2.0f * vertical / gravity;
         uint32_t const steps = uint32_t(std::max(1.0f, std::min(4096.0f, std::ceil(flight / 0.025f))));
@@ -66,7 +67,7 @@ namespace Movement
         {
             float const time = flight * float(step) / float(steps);
             KnockbackLanding next{x + dx * time, y + dy * time,
-                z + vertical * time - 0.5f * gravity * time * time, false};
+                z + vertical * time - 0.5f * gravity * time * time, false, time};
             float const contact = sweep(previous, next);
             if (contact < 1.f)
             {
@@ -74,7 +75,7 @@ namespace Movement
                 float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
                 float const safe = length > 0.f ? std::max(0.f, contact - 0.1f / length) : 0.f;
                 KnockbackLanding const endpoint{previous.x + dx * safe, previous.y + dy * safe,
-                    previous.z + dz * safe, true};
+                    previous.z + dz * safe, true, previous.elapsed + (time - previous.elapsed) * safe};
                 if (trajectory && safe > 0.f)
                     trajectory->push_back(endpoint);
                 return endpoint;

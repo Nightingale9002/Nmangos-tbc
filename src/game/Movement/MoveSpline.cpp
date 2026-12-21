@@ -18,6 +18,7 @@
 
 #include "MoveSpline.h"
 #include <sstream>
+#include <algorithm>
 #include "Log/Log.h"
 #include "Entities/Unit.h"
 
@@ -116,8 +117,17 @@ namespace Movement
             spline.init_spline(&args.path[0], args.path.size(), modes[args.flags.isSmooth()]);
         }
 
-        // init spline timestamps
-        if (splineflags.falling)
+        // A ballistic arc is sampled in time, not at equal 3-D distances.
+        // Preserve its clock even when every point has the same X and Y.
+        if (!args.knockbackTimes.empty())
+        {
+            auto timestamp = [&](Spline<int32>& path, int32 i)
+            {
+                return args.knockbackTimes[i - path.first() + 1];
+            };
+            spline.initLengths(timestamp);
+        }
+        else if (splineflags.falling)
         {
             FallInitializer init(spline.getPoint(spline.first()).z);
             spline.initLengths(init);
@@ -150,6 +160,7 @@ namespace Movement
             playerMovementSyncTime = 0;
         pathComplete = args.pathComplete;
         pathOrigin = args.pathOrigin;
+        ballistic = !args.knockbackTimes.empty();
         pathPointIds = args.pathPointIds;
         pathCycleSize = args.pathCycleSize;
         cyclicPathStart = args.cyclicPathStart;
@@ -206,6 +217,9 @@ namespace Movement
     }
         CHECK(path.size() > 1);
         CHECK(velocity > 0.f);
+        CHECK(knockbackTimes.empty() || (pathOrigin == PathOrigin::Knockback &&
+            !flags.cyclic && knockbackTimes.size() == path.size() && knockbackTimes.front() == 0 &&
+            std::is_sorted(knockbackTimes.begin(), knockbackTimes.end()) && knockbackTimes.back() > 0));
         CHECK(pathPointIds.empty() || pathPointIds.size() == path.size());
         CHECK(!flags.cyclic || !flags.enter_cycle || cyclicPathStart < path.size());
         // CHECK(_checkPathBounds());

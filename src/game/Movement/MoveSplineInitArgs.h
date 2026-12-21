@@ -57,6 +57,8 @@ namespace Movement
             }
 
             PointsArray path;
+            // Absolute milliseconds for collision-tested ballistic samples.
+            std::vector<int32> knockbackTimes;
             // Optional original-waypoint progress for routes expanded by navigation.
             std::vector<int32> pathPointIds;
             uint32 pathCycleSize = 0;

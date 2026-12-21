@@ -549,7 +549,8 @@ void Unit::Update(const uint32 diff)
          !(static_cast<Creature const*>(this)->GetCreatureInfo()->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER)))
     {
         bool const swimming = m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING);
-        bool const wantSwim = ShouldSwimAtCurrentPosition();
+        bool const wantSwim = !(movespline->IsBallistic() && !movespline->Finalized()) &&
+            ShouldSwimAtCurrentPosition();
 
         if (wantSwim)
         {
@@ -880,7 +881,16 @@ void Unit::SendHeartBeat()
 {
     WorldPacket data(MSG_MOVE_HEARTBEAT, 64);
     data << GetPackGUID();
-    data << m_movementInfo;
+    if (movespline->IsBallistic() && !movespline->Finalized())
+    {
+        MovementInfo info = m_movementInfo;
+        info.RemoveMovementFlag(MovementFlags(MOVEFLAG_FORWARD | MOVEFLAG_SPLINE_ENABLED));
+        info.AddMovementFlag(MOVEFLAG_FALLING);
+        info.fallTime = uint32(std::lround(movespline->GetElapsedValue() * movespline->Duration()));
+        data << info;
+    }
+    else
+        data << m_movementInfo;
     SendMessageToSet(data, true);
 }
 
@@ -11887,7 +11897,7 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
 
             float constexpr GRAVITY = 19.291105f;           // 客户端重力（码/s^2）
             float const vz  = std::max(0.1f, verticalSpeed);
-            float const vxy = std::max(0.1f, horizontalSpeed);
+            float const vxy = std::max(0.f, horizontalSpeed);
             Map* const map = GetMap();
             Movement::MovementBodySize const body = Movement::GetMovementBodySize(*this);
             float const height = body.height;
@@ -11914,14 +11924,41 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
                           landing.x, landing.y, targetZ, vxy, vz, maxH, uint32(landing.blocked), landing.z, uint32(floor.has_value()), radius, height);
             std::vector<G3D::Vector3> trajectory;
             trajectory.reserve(samples.size() + 1);
+            std::vector<int32> times;
+            times.reserve(samples.size() + 1);
             for (auto const& sample : samples)
+            {
                 trajectory.emplace_back(sample.x, sample.y, sample.z);
+                times.push_back(int32(std::lround(sample.elapsed * 1000.f)));
+            }
             // A floor below the traced endpoint is the destination of the native
             // fall, not a segment of the horizontal knockback spline.
             if (floor && targetZ > landing.z)
+            {
                 trajectory.emplace_back(landing.x, landing.y, targetZ);
-            if (i_motionMaster.MoveBotKnockback(trajectory, vxy, floor))
+                times.push_back(times.back() + 1);
+            }
+            if (i_motionMaster.MoveBotKnockback(trajectory, vxy, floor, times))
+            {
                 m_movesplineTimer.Reset(0);
+                if (m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING))
+                    SetSwim(false);
+                // Match HandleMoveKnockBackAck for observers. The server
+                // continues to run the collision-tested spline internally.
+                m_movementInfo.jump.cosAngle = std::cos(angle);
+                m_movementInfo.jump.sinAngle = std::sin(angle);
+                m_movementInfo.jump.xyspeed = vxy;
+                m_movementInfo.jump.zspeed = -vz;
+                MovementInfo info = m_movementInfo;
+                info.stime = World::GetCurrentMSTime();
+                info.fallTime = 0;
+                info.RemoveMovementFlag(MovementFlags(MOVEFLAG_FORWARD | MOVEFLAG_SPLINE_ENABLED));
+                info.AddMovementFlag(MOVEFLAG_FALLING);
+                WorldPacket packet(MSG_MOVE_KNOCK_BACK, 96);
+                packet << GetPackGUID() << info << info.jump.cosAngle << info.jump.sinAngle
+                       << info.jump.xyspeed << info.jump.zspeed;
+                SendMessageToAllWhoSeeMeMove(packet, GetObjectGuid());
+            }
             return;
         }
     }
@@ -12187,11 +12224,13 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
             {
                 m_movesplineTimer.Reset(POSITION_UPDATE_DELAY);
                 float floor;
-                if ((Movement::GroundBotFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), MAX_FALL_DISTANCE, floor)
-                    || Movement::GroundBotRaisedFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), floor)) &&
-                    !GetTerrain()->IsInWater(GetPositionX(), GetPositionY(), floor))
+                if (Movement::GroundBotFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), MAX_FALL_DISTANCE, floor)
+                    || Movement::GroundBotRaisedFloorZ(*this, GetPositionX(), GetPositionY(), GetPositionZ(), floor))
                 {
-                    if (GetPositionZ() - floor > 2.0f)
+                    // StartFall resolves submerged floors to the swim surface.
+                    if (GetPositionZ() - floor > 2.0f ||
+                        (GetPositionZ() - floor > GetCollisionHeight() &&
+                         GetTerrain()->IsInWater(GetPositionX(), GetPositionY(), floor)))
                         i_motionMaster.MoveFall();
                     else if (std::fabs(GetPositionZ() - floor) > 0.01f)
                     {
@@ -12288,11 +12327,32 @@ void Unit::UpdateSplineMovement(uint32 t_diff)
             m_movementInfo.ChangePosition(GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation());
             m_movementInfo.stime = World::GetCurrentMSTime();
         }
-        if (arrived && serverBotFall)
+        if (arrived && (serverBotFall || movespline->IsBallistic()))
         {
             Player* player = static_cast<Player*>(this);
-            player->HandleFall(m_movementInfo);
+            bool const water = ShouldSwimAtCurrentPosition();
+            if (serverBotFall && !water)
+                player->HandleFall(m_movementInfo);
             player->SetFallInformation(0, GetPositionZ());
+            m_movementInfo.jump = MovementInfo::JumpInfo();
+            if (water)
+            {
+                if (!m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING))
+                    SetSwim(true);
+            }
+            else
+            {
+                // An arc can end over a ledge. Only announce landing at
+                // support, or when the subsequent native fall has finished.
+                float floor;
+                if (serverBotFall || (Movement::GroundBotFloorZ(*this, GetPositionX(), GetPositionY(),
+                    GetPositionZ(), 0.05f, floor, 0.05f) && !IsInWater()))
+                {
+                    WorldPacket land(MSG_MOVE_FALL_LAND, 64);
+                    land << GetPackGUID() << m_movementInfo;
+                    SendMessageToAllWhoSeeMeMove(land, GetObjectGuid());
+                }
+            }
         }
         if (broadcastPosition)
             SendHeartBeat();
@@ -13375,6 +13435,8 @@ bool Unit::ShouldSwimAtCurrentPosition(float* outWaterLevel, float* outGround) c
         surfaceOk = false;
     else if (swimming)
         surfaceOk = (GetPositionZ() <= waterLevel + 0.2f);
+    else if (IsPlayer())
+        surfaceOk = GetPositionZ() < waterLevel; // server-driven players have no client to sink them
     else
         surfaceOk = (GetPositionZ() < waterLevel - 0.2f);
 

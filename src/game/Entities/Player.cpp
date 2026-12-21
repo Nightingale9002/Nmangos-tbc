@@ -21411,7 +21411,9 @@ void Player::UpdateTerainEnvironmentFlags(Map* m, float x, float y, float z)
     {
         SetEnvironmentFlags(ENVIRONMENT_MASK_LIQUID_FLAGS, false);
         if (m_lastLiquid && m_lastLiquid->SpellId)
-            RemoveAurasDueToSpell(m_lastLiquid->SpellId == 37025 ? 37284 : m_lastLiquid->SpellId);
+            // Removing the parent also removes its triggered aura (e.g.
+            // Coilfang Water -> Scalding Water) and permits a fresh entry.
+            RemoveAurasDueToSpell(m_lastLiquid->SpellId);
         m_lastLiquid = nullptr;
         return;
     }

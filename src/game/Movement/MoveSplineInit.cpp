@@ -215,7 +215,9 @@ namespace Movement
         // z=-92.4), and re-writing land path points to groundZ+0.5 dragged
         // creatures straight through the floor into the basement. The
         // navmesh decides walkability; land units keep their path z.
-        if (!pathEmpty && Movement::IsServerDrivenMover(unit) && !transport && !transportInfo &&
+        // Rewriting near-surface samples here would flatten the launch
+        // and descent. The fall generator resolves water at the endpoint.
+        if (!pathEmpty && args.knockbackTimes.empty() && Movement::IsServerDrivenMover(unit) && !transport && !transportInfo &&
             !unit.IsFlying() && !unit.IsLevitating() && !unit.IsHovering() && !args.flags.falling &&
             !unit.m_movementInfo.HasMovementFlag(MOVEFLAG_WATERWALKING))
         {
@@ -647,6 +649,11 @@ namespace Movement
                     args.path.back().x, args.path.back().y, args.path.back().z);
             return move_spline.Duration();
         }
+
+        // Unit::KnockBackWithAngle sends the player impulse after launch.
+        // A second monster route would play a running animation over it.
+        if (!args.knockbackTimes.empty())
+            return move_spline.Duration();
 
         WorldPacket data(SMSG_MONSTER_MOVE, 64);
         data << unit.GetPackGUID();

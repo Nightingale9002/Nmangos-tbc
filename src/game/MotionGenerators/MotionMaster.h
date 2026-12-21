@@ -198,7 +198,8 @@ class MotionMaster : private std::stack<MovementGenerator*>
         bool MoveFall(ObjectGuid guid = ObjectGuid(), uint32 relayId = 0);
         void MoveJump(float x, float y, float z, float horizontalSpeed, float max_height, uint32 id = EVENT_JUMP,
             bool fallingSpline = true);
-        bool MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory, float horizontalSpeed, std::optional<float> supportZ);
+        bool MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory, float horizontalSpeed, std::optional<float> supportZ,
+            std::vector<int32> const& times = {});
         bool IsBotKnockback() const;
         void MoveJumpFacing(float x, float y, float z, float o, float horizontalSpeed, float max_height, uint32 id = EVENT_JUMP);
 

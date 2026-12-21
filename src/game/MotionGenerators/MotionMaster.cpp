@@ -1011,7 +1011,7 @@ bool MotionMaster::IsBotKnockback() const
 }
 
 bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory, float horizontalSpeed,
-    std::optional<float> supportZ)
+    std::optional<float> supportZ, std::vector<int32> const& times)
 {
     if (trajectory.size() < 2 || m_owner->hasUnitState(UNIT_STAT_NO_FREE_MOVE))
         return false;
@@ -1022,7 +1022,7 @@ bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory,
         distance += (trajectory[index] - trajectory[index - 1]).length();
     auto const delta = trajectory.back() - trajectory.front();
     float const horizontal = std::hypot(delta.x, delta.y);
-    if (distance < 0.01f || horizontal < 0.001f)
+    if (distance < 0.01f || (times.empty() ? horizontal < 0.001f : times.back() <= 0))
         return false;
 
     MovementScope native(*this, MovementOwner::Native);
@@ -1033,7 +1033,15 @@ bool MotionMaster::MoveBotKnockback(std::vector<G3D::Vector3> const& trajectory,
         endpoint.x, endpoint.y, supportZ.value_or(endpoint.z));
     Movement::MoveSplineInit init(*m_owner);
     init.SetWalk(false);
-    init.SetVelocity(horizontalSpeed * distance / horizontal);
+    if (!times.empty())
+    {
+        init.SetNativeMovement();
+        init.SetKnockbackTimes(times);
+        // Nominal speed for spline metadata only. Samples own the clock.
+        init.SetVelocity(distance * 1000.f / times.back());
+    }
+    else
+        init.SetVelocity(horizontalSpeed * distance / horizontal);
     init.MovebyPath(trajectory, Movement::PathOrigin::Knockback, true);
     bool const fallAtEnd = !supportZ || *supportZ < endpoint.z;
     Mutate(new KnockbackAirMovement(init, EVENT_JUMP, endpoint, fallAtEnd, supportZ));
@@ -1106,8 +1114,15 @@ bool MotionMaster::StartFall(ObjectGuid guid, uint32 relayId, bool fromKnockback
             tz = *supportZ;
         else if (!Movement::GroundBotFloorZ(*m_owner, x, y, z, MAX_FALL_DISTANCE, tz, probeAboveFeet))
             return false;
-        if (m_owner->GetTerrain()->IsInWater(x, y, tz))
-            return false;
+        // Deep water is a landing surface, not a reason to abort a fall.
+        // A solid ledge above the liquid still wins over the submerged floor.
+        GridMapLiquidData liquid;
+        if (m_owner->CanSwim() && m_owner->GetTerrain()->IsInWater(x, y, tz, &liquid))
+        {
+            float const depth = liquid.level - tz;
+            if (depth > m_owner->GetCollisionHeight())
+                tz = liquid.level - m_owner->GetSwimDepthForWaterDepth(depth);
+        }
     }
     else
         tz = m_owner->GetMap()->GetHeight(x, y, z);

@@ -104,6 +104,7 @@ namespace Movement
              * zspeed shouldn't be negative
              */
             void SetVelocity(float vel);
+            void SetKnockbackTimes(std::vector<int32> const& times) { args.knockbackTimes = times; }
 
             PointsArray& Path() { return args.path; }
 
