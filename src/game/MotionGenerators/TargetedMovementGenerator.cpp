@@ -566,10 +566,12 @@ namespace
     // far from shore: subdivide the swim line and keep every intermediate point
     // inside the band [floor + margin, water level] so the creature follows the
     // terrain instead of clipping through it (and getting stuck underground).
-    void RefineWaterPath(Unit& owner, PointsArray& path)
+    // Return true when only a prefix is swimmable. Never launch a duplicate
+    // start point when the fish is already at the edge.
+    bool RefineWaterPath(Unit& owner, PointsArray& path, bool pureSwimmer)
     {
         if (path.size() < 2)
-            return;
+            return false;
 
         // Only creatures actually inside a body of water need the [floor, surface]
         // clamping. A unit standing on the shore / shallow puddle (IsInWater true
@@ -582,57 +584,76 @@ namespace
         const TerrainInfo* terrain = map->GetTerrain();
         bool const walkInWater = owner.GetTypeId() == TYPEID_UNIT &&
             (static_cast<Creature const&>(owner).GetCreatureInfo()->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER);
-        // Only-swimming creatures (CanWalk=false, e.g. fish) live in water only.
-        // They never wade into shallow water / onto the shore: the moment a
-        // refined point cannot hold the swim depth, truncate the path at the
-        // last deep-water point instead of snapping z to the bank.
-        bool const pureSwimmer = owner.GetTypeId() == TYPEID_UNIT &&
-            owner.CanSwim() && !owner.CanWalk() && !walkInWater;
-        if (!walkInWater)
+        if (!walkInWater && !pureSwimmer)
         {
             float const ox = owner.GetPositionX();
             float const oy = owner.GetPositionY();
             float const oz = owner.GetPositionZ();
             float const wl = terrain->GetWaterLevel(ox, oy, oz);
-            if (pureSwimmer)
-            {
-                // Pure swimmers (CanWalk=false, e.g. fish): only need to be
-                // under the water surface for the shore-truncation to apply.
-                // Skip the deep-water (IsInSwimmableWater) and ADT checks:
-                // a fish in shallow water (depth < 1.5 yd) or slightly buried
-                // must still have its path truncated at the shore, otherwise
-                // it chases players straight onto land (observed: Umbrafen Eel
-                // in 0.5 yd depth swam to the shore target and beached).
-                if (wl <= INVALID_HEIGHT || oz >= wl)
-                    return;
-            }
-            else
-            {
-                if (!owner.IsInSwimmableWater())
-                    return;
-                float const adt = terrain->GetHeightStatic(ox, oy, oz, false);
-                if (adt <= INVALID_HEIGHT || wl <= INVALID_HEIGHT || oz <= adt || oz >= wl)
-                    return;
-            }
+            if (!owner.IsInSwimmableWater())
+                return false;
+            float const adt = terrain->GetHeightStatic(ox, oy, oz, false);
+            if (adt <= INVALID_HEIGHT || wl <= INVALID_HEIGHT || oz <= adt || oz >= wl)
+                return false;
         }
         const float floorMargin = 0.5f;
-        bool truncated = false;
+        // Match the swim-state hysteresis, retaining the existing 1.5 yd shore limit.
+        float const minDepth = pureSwimmer ? std::max(1.5f, owner.m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING)
+            ? owner.GetSwimStartDepth() : owner.GetCollisionHeight()) : 0.f;
+        auto submerge = [&](Vector3& point, float probeZ)
+        {
+            float floor = INVALID_HEIGHT;
+            float const surface = terrain->GetWaterLevel(point.x, point.y, probeZ, &floor);
+            if (surface <= INVALID_HEIGHT || floor <= INVALID_HEIGHT || surface - floor <= minDepth)
+                return false;
+            float const upper = surface - owner.GetSwimDepthForWaterDepth(surface - floor);
+            point.z = std::max(floor + floorMargin, std::min(point.z, upper));
+            return true;
+        };
 
         PointsArray refined;
         refined.reserve(path.size() + 16);
         refined.push_back(path.front()); // keep the exact start
 
-        for (size_t i = 0; i + 1 < path.size() && !truncated; ++i)
+        for (size_t i = 0; i + 1 < path.size(); ++i)
         {
             const Vector3& a = path[i];
             const Vector3& b = path[i + 1];
             const float segLen = (b - a).magnitude();
-            const uint32 steps = uint32(segLen / SMOOTH_PATH_STEP_SIZE) + 1;
-
-            for (uint32 s = 1; s < steps; ++s)
+            // Short legs and the exact destination must pass the same water
+            // check as intermediate samples, even if the target is high on land.
+            const uint32 steps = uint32(segLen / (pureSwimmer ? 1.f : SMOOTH_PATH_STEP_SIZE)) + 1;
+            for (uint32 s = 1; s <= steps; ++s)
             {
                 const float t = float(s) / float(steps);
-                Vector3 p = a + (b - a) * t;
+                Vector3 p = s == steps ? b : a + (b - a) * t;
+                if (pureSwimmer)
+                {
+                    // Probe the fish's water layer, not the target's bridge or bank.
+                    if (!submerge(p, refined.back().z))
+                    {
+                        Vector3 wet = refined.back();
+                        for (uint32 j = 0; j < 4; ++j)
+                        {
+                            Vector3 mid = wet + (p - wet) * 0.5f;
+                            if (submerge(mid, wet.z))
+                                wet = mid;
+                            else
+                                p = mid;
+                        }
+                        if ((wet - refined.back()).squaredLength() > 0.000001f)
+                            refined.push_back(wet);
+                        path.swap(refined);
+                        return true;
+                    }
+                    refined.push_back(p);
+                    continue;
+                }
+                if (s == steps)
+                {
+                    refined.push_back(b);
+                    break;
+                }
 
                 float groundZ = map->GetHeight(p.x, p.y, p.z, true);
                 float waterLevel = INVALID_HEIGHT;
@@ -642,21 +663,6 @@ namespace
                     // GetWaterOrGroundLevel(swim=true), which returns the ground for shallow
                     // water and snapped swimmers onto the floor, bobbing up and down.
                     waterLevel = terrain->GetWaterLevel(p.x, p.y, p.z, &groundZ);
-                    // Only-swimming creature: block the path at the first point
-                    // where the water column is too shallow to swim (ground rises
-                    // to/near the surface, or water disappears = shore), so the
-                    // swimmer stops at the deep-water edge and never wades ashore.
-                    if (pureSwimmer)
-                    {
-                        float const depth = (waterLevel > INVALID_HEIGHT && groundZ > INVALID_HEIGHT)
-                            ? (waterLevel - groundZ) : 0.0f;
-                        if (waterLevel <= INVALID_HEIGHT || groundZ <= INVALID_HEIGHT || depth <= 1.5f)
-                        {
-                            PFDBG_MSG(&owner, "RefineWaterPath 截断: 只游泳怪浅水/岸 pt(%.8f,%.8f,%.8f) wl=%.8f gz=%.8f depth=%.8f", p.x, p.y, p.z, waterLevel, groundZ, depth);
-                            truncated = true;
-                            break;
-                        }
-                    }
                     if (waterLevel > INVALID_HEIGHT)
                     {
                         if (p.z > waterLevel && groundZ > waterLevel)
@@ -691,20 +697,10 @@ namespace
 
                 refined.push_back(p);
             }
-
-            if (truncated)
-                break;
-
-            refined.push_back(b); // keep the exact end (the target)
         }
 
-        // If every point after the start was on the shore/shallow edge, the path
-        // would be a single point, which fails the spline Validate (path.size>1).
-        // Duplicate the start so the unit stays put at the deep-water edge.
-        if (refined.size() < 2)
-            refined.push_back(refined.front());
-
         path.swap(refined);
+        return false;
     }
 }
 
@@ -760,6 +756,13 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     const bool targetInWater = i_target->IsInWater() || i_target->m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING);
     const bool walkInWater = owner.GetTypeId() == TYPEID_UNIT &&
         (static_cast<Creature const&>(owner).GetCreatureInfo()->ExtraFlags & CREATURE_EXTRA_FLAG_WALK_IN_WATER);
+    bool const pureSwimmer = owner.GetTypeId() == TYPEID_UNIT && !walkInWater &&
+        static_cast<Creature const&>(owner).GetCreatureInfo()->InhabitType == INHABIT_WATER;
+    if (pureSwimmer && !ownerInWater)
+    {
+        m_reachable = false;
+        return rejected("swimmer-out-of-water");
+    }
     // [PFDBG] DispatchSplineToPosition 入口：目标点、owner 位置、水状态
     PFDBG_MSG(&owner, "DispatchSpline target(%.8f,%.8f,%.8f) owner(%.8f,%.8f,%.8f) ownerInWater=%d targetInWater=%d walkInWater=%d",
               x, y, z, owner.GetPositionX(), owner.GetPositionY(), owner.GetPositionZ(),
@@ -861,8 +864,8 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     // An underwater straight chase can dive into the seabed when the target is
     // far from shore: refine the swim line so it follows the terrain instead of
     // clipping through it.
-    if (ownerInWater)
-        RefineWaterPath(owner, this->i_path->getPath());
+    if (ownerInWater && !pureSwimmer)
+        RefineWaterPath(owner, this->i_path->getPath(), false);
 
     if (owner.IsDebuggingMovement())
     {
@@ -892,8 +895,8 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
         // hole. The navmesh decides walkability, so only re-height the path when
         // the chaser is actually in water (the ownerInWater branch above already
         // refined the first calculate; this one re-refines after a re-calculate).
-        if (ownerInWater)
-            RefineWaterPath(owner, this->i_path->getPath());
+        if (ownerInWater && !pureSwimmer)
+            RefineWaterPath(owner, this->i_path->getPath(), false);
         if (this->i_path->getPathType() & PATHFIND_NOPATH)
         {
             // [PFDBG] chase gave up here (the unit will evade): is its own footing a
@@ -905,6 +908,9 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
 
     auto& path = this->i_path->getPath();
     Movement::RestoreSwimPathDepth(owner, path, G3D::Vector3(x, y, z));
+    // Only the final chase path is authoritative after re-routing and depth restoration.
+    if (pureSwimmer && RefineWaterPath(owner, path, true))
+        this->i_path->setPathType(PATHFIND_INCOMPLETE);
     if (path.size() < 2)
     {
         m_reachable = false;

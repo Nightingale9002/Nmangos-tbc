@@ -558,7 +558,9 @@ void Unit::Update(const uint32 diff)
                 // 进入游泳时先把原点沉到客户端会播游泳的深度，否则它会继续"走在水面"直到自己沉下去
                 if (movespline->Finalized())
                     SinkToSwimOriginDepth(true);
-                SetSwim(true);
+                // A depth-adjustment spline can already have sent START_SWIM.
+                if (!m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING))
+                    SetSwim(true);
             }
             else if (movespline->Finalized())
             {

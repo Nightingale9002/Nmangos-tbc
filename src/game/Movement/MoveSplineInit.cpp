@@ -252,6 +252,16 @@ namespace Movement
                     float groundZ = map->GetHeight(p.x, p.y, p.z, true);
                     if (groundZ <= INVALID_HEIGHT)
                         continue;
+                    // Water polygons can meet a thin dry platform slightly below
+                    // its top. Resolve that support before sampling the liquid
+                    // under the deck, including when the bot is still swimming.
+                    if (unit.IsPlayer() && groundZ > p.z && groundZ - p.z <= MinFallDistance)
+                    {
+                        float support;
+                        if (GroundBotRaisedFloorZ(unit, p.x, p.y, p.z, support)
+                            && !terrain->IsInWater(p.x, p.y, support))
+                            p.z = support;
+                    }
                     float waterLevel = terrain->GetWaterLevel(p.x, p.y, p.z, &groundZ);
                     if (waterLevel <= INVALID_HEIGHT)
                         continue;                                   // no liquid here
