@@ -26,6 +26,9 @@
 #include "Spells/SpellAuras.h"
 #include "Entities/Unit.h"
 #include "Entities/Transports.h"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/HunterPetPolicy.h"
+#endif
 
 // numbers represent minutes * 100 while happy (you get 100 loyalty points per min while happy)
 uint32 const LevelUpLoyalty[6] =
@@ -194,6 +197,16 @@ bool Pet::LoadPetFromDB(Player* owner, Position const& spawnPos, uint32 petentry
         return false;
     }
 
+    bool changeFamily = false;
+#ifdef ENABLE_PLAYERBOTS
+    uint32 const windSerpent = PetType(fields[22].GetUInt8()) == HUNTER_PET
+        ? ai::hunterpet::WindSerpentEntry(owner) : 0;
+    if (windSerpent && windSerpent != petentry)
+    {
+        changeFamily = true;
+        petentry = windSerpent;
+    }
+#endif
     CreatureInfo const* creatureInfo = ObjectMgr::GetCreatureTemplate(petentry);
     if (!creatureInfo)
     {
@@ -264,8 +277,11 @@ bool Pet::LoadPetFromDB(Player* owner, Position const& spawnPos, uint32 petentry
     m_charmInfo->SetPetNumber(pet_number, isControlled());
 
     SetOwnerGuid(owner->GetObjectGuid());
-    SetDisplayId(fields[3].GetUInt32());
-    SetNativeDisplayId(fields[3].GetUInt32());
+    if (!changeFamily)
+    {
+        SetDisplayId(fields[3].GetUInt32());
+        SetNativeDisplayId(fields[3].GetUInt32());
+    }
     uint32 petlevel = fields[4].GetUInt32();
     SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_NONE);
     SetName(fields[11].GetString());
@@ -406,6 +422,10 @@ bool Pet::LoadPetFromDB(Player* owner, Position const& spawnPos, uint32 petentry
     m_loading = false;
 
     SynchronizeLevelWithOwner();
+#ifdef ENABLE_PLAYERBOTS
+    if (windSerpent)
+        ai::hunterpet::PrepareWindSerpent(this);
+#endif
 
     SavePetToDB(PET_SAVE_AS_CURRENT, owner);
 
