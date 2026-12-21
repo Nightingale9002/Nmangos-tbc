@@ -64,6 +64,15 @@ extern pEffect SpellEffects[MAX_SPELL_EFFECTS];
 
 void botcasttrace::Record(Unit* caster, uint32 spellId, uint32 target, char const* stage, int32 result, void const* cast)
 {
+    if (spellId == 27173 && caster && caster->GetMapId() == 548
+        && (result == SPELL_FAILED_NOT_READY || result == -1))
+    {
+        static bool const trace = std::getenv("PB_TACTIC_TRACE") != nullptr;
+        if (trace && caster->GetTypeId() == TYPEID_PLAYER && !static_cast<Player*>(caster)->isRealPlayer())
+            sLog.outString("[CONSECRATION-GATE] caster=%u target=%u stage=%s result=%d",
+                caster->GetGUIDLow(), target, stage, result);
+        return;
+    }
     if (spellId != 710 && spellId != 18647)
         return;
     static bool const enabled = []
