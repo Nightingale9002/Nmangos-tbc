@@ -759,38 +759,38 @@ void TerrainInfo::Unload(const uint32 x, const uint32 y)
     }
 }
 
-// call this method only
-void TerrainInfo::CleanUpGrids(const uint32 diff)
+void TerrainInfo::CleanUpGrids(uint32 diff, std::chrono::steady_clock::time_point deadline)
 {
     i_timer.Update(diff);
     if (!i_timer.Passed())
         return;
 
-    for (int y = 0; y < MAX_NUMBER_OF_GRIDS; ++y)
+    using Clock = std::chrono::steady_clock;
+    bool const incremental = deadline != Clock::time_point::max();
+    if (!incremental)
+        m_cleanupCursor = 0;
+
+    while (m_cleanupCursor < MAX_NUMBER_OF_GRIDS * MAX_NUMBER_OF_GRIDS)
     {
-        for (int x = 0; x < MAX_NUMBER_OF_GRIDS; ++x)
-        {
-            const int16& iRef = m_GridRef[x][y];
-            GridMap* pMap = m_GridMaps[x][y];
+        uint32 const x = m_cleanupCursor % MAX_NUMBER_OF_GRIDS;
+        uint32 const y = m_cleanupCursor / MAX_NUMBER_OF_GRIDS;
+        GridMap* grid = m_GridMaps[x][y];
+        // Check once per row and before each release. Never split a grid across ticks.
+        if (incremental && (!x || grid) && Clock::now() >= deadline)
+            return;
+        ++m_cleanupCursor;
+        if (!grid || m_GridRef[x][y] != 0)
+            continue;
 
-            // delete those GridMap objects which have refcount = 0
-            if (pMap && iRef == 0)
-            {
-                m_GridMaps[x][y] = nullptr;
-                m_GridMapsLoadAttempted[x][y] = false;
-                // delete grid data if reference count == 0
-                pMap->unloadData();
-                delete pMap;
-
-                // unload VMAPS...
-                m_vmgr->unloadMap(m_mapId, x, y);
-
-                // unload mmap...
-                MMAP::MMapFactory::createOrGetMMapManager()->unloadMap(m_mapId, x, y);
-            }
-        }
+        m_GridMaps[x][y] = nullptr;
+        m_GridMapsLoadAttempted[x][y] = false;
+        grid->unloadData();
+        delete grid;
+        m_vmgr->unloadMap(m_mapId, x, y);
+        MMAP::MMapFactory::createOrGetMMapManager()->unloadMap(m_mapId, x, y);
     }
 
+    m_cleanupCursor = 0;
     i_timer.Reset();
 }
 
@@ -1520,11 +1520,13 @@ void TerrainManager::UnloadTerrain(const uint32 mapId)
     }
 }
 
-void TerrainManager::Update(const uint32 diff)
+void TerrainManager::Update(uint32 diff, uint32 budgetMs)
 {
-    // global garbage collection for GridMap objects and VMaps
+    // One shared deadline for all maps. Explicit startup sweeps run synchronously.
+    using Clock = std::chrono::steady_clock;
+    auto const deadline = budgetMs ? Clock::now() + std::chrono::milliseconds(budgetMs) : Clock::time_point::max();
     for (auto& iter : i_TerrainMap)
-        iter.second->CleanUpGrids(diff);
+        iter.second->CleanUpGrids(diff, deadline);
 }
 
 void TerrainManager::UnloadAll()

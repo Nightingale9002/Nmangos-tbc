@@ -1799,7 +1799,7 @@ void World::Update(uint32 diff)
 
     uint32 const preTerrainMs = WorldTimer::getMSTime();
     // cleanup unused GridMap objects as well as VMaps
-    sTerrainMgr.Update(diff);
+    sTerrainMgr.Update(diff, 2); // Soft budget in milliseconds per world tick.
     uint32 const updateEndMs = WorldTimer::getMSTime();
     // Measure work, excluding WorldRunnable's normal tick sleep. No per-tick
     // allocation or output; record stage costs only for a visible server stall.

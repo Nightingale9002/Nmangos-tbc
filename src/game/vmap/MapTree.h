@@ -22,6 +22,7 @@
 #include "BIH.h"
 
 #include <unordered_map>
+#include <vector>
 
 namespace VMAP
 {
@@ -46,7 +47,13 @@ namespace VMAP
 
     class StaticMapTree
     {
-            typedef std::unordered_map<uint32, bool> loadedTileMap;
+            struct LoadedTile
+            {
+                bool fileBacked = false;
+                // One index per acquisition, including nodes shared with adjacent tiles.
+                std::vector<uint32> nodes;
+            };
+            typedef std::unordered_map<uint32, LoadedTile> loadedTileMap;
             typedef std::unordered_map<uint32, uint32> loadedSpawnMap;
         private:
             uint32 iMapID;
@@ -57,7 +64,7 @@ namespace VMAP
 
             // Store all the map tile idents that are loaded for that map
             // some maps are not splitted into tiles and we have to make sure, not removing the map before all tiles are removed
-            // empty tiles have no tile file, hence map with bool instead of just a set (consistency check)
+            // Keep registrations even for tiles without a file.
             loadedTileMap iLoadedTiles;
             // stores <tree_index, reference_count> to invalidate tree values, unload map, and to be able to report errors
             loadedSpawnMap iLoadedSpawns;
@@ -93,13 +100,13 @@ namespace VMAP
                 auto itr = iLoadedTiles.find(packTileID(x, y));
                 if (itr == iLoadedTiles.end())
                     return false;
-                return itr->second;
+                return itr->second.fileBacked;
             }
 
             /**
             [VMAP-KEEPALIVE 2026-10-01] 原始记账查询：只回答"这个 (x,y) 有没有登记过"，
             不区分分块/非分块图。非分块图（副本，例如 556 塞泰克大厅只有 556.vmtree）的登记项
-            值一定是 false（没有对应 .vmtile 文件），因此上面 IsTileLoaded() 对非分块图恒为 true，
+            fileBacked 一定是 false（没有对应 .vmtile 文件），因此上面 IsTileLoaded() 对非分块图恒为 true，
             不能用它判断"要不要补登记"或"是不是重复加载"。
             */
             bool IsTileRegistered(uint32 x, uint32 y) const

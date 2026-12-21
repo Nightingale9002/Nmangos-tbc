@@ -373,76 +373,54 @@ namespace VMAP
 
     bool StaticMapTree::LoadMapTile(uint32 tileX, uint32 tileY, VMapManager2* vm)
     {
-        if (!iIsTiled)
-        {
-            // currently, core creates grids for all maps, whether it has terrain tiles or not
-            // so we need "fake" tile loads to know when we can unload map geometry
-            iLoadedTiles[packTileID(tileX, tileY)] = false;
-            return true;
-        }
-        if (!iTreeValues)
+        if (iIsTiled && !iTreeValues)
         {
             ERROR_LOG("StaticMapTree::LoadMapTile(): Tree has not been initialized! [%u,%u]", tileX, tileY);
             return false;
         }
-        bool result = true;
+
+        // Non-tiled maps and missing files still need a registration for map lifetime.
+        auto inserted = iLoadedTiles.emplace(packTileID(tileX, tileY), LoadedTile{});
+        if (!inserted.second || !iIsTiled)
+            return true;
 
         std::string tilefile = iBasePath + getTileFileName(iMapID, tileX, tileY);
         FILE* tf = fopen(tilefile.c_str(), "rb");
-        if (tf)
+        if (!tf)
+            return true;
+
+        LoadedTile& tile = inserted.first->second;
+        char chunk[8];
+        uint32 numSpawns = 0;
+        bool result = readChunk(tf, chunk, VMAP_MAGIC, 8) && fread(&numSpawns, sizeof(uint32), 1, tf) == 1;
+        for (uint32 i = 0; i < numSpawns && result; ++i)
         {
-            char chunk[8];
-            if (!readChunk(tf, chunk, VMAP_MAGIC, 8))
-                result = false;
-            uint32 numSpawns = 0;
-            if (result && fread(&numSpawns, sizeof(uint32), 1, tf) != 1)
-                result = false;
-            for (uint32 i = 0; i < numSpawns && result; ++i)
+            ModelSpawn spawn;
+            uint32 node;
+            if (!ModelSpawn::readFromFile(tf, spawn) || fread(&node, sizeof(node), 1, tf) != 1 ||
+                node >= iNTreeValues || (iLoadedSpawns.count(node) && iTreeValues[node].name != spawn.name))
             {
-                // read model spawns
-                ModelSpawn spawn;
-                result = ModelSpawn::readFromFile(tf, spawn);
-                if (result)
-                {
-                    // acquire model instance
-                    WorldModel* model = vm->acquireModelInstance(iBasePath, spawn.name);
-                    if (model)
-                        model->setModelFlags(spawn.flags);
-                    else
-                        ERROR_LOG("StaticMapTree::LoadMapTile() could not acquire WorldModel pointer for '%s'!", spawn.name.c_str());
-
-                    // update tree
-                    uint32 referencedVal;
-
-                    fread(&referencedVal, sizeof(uint32), 1, tf);
-                    if (!iLoadedSpawns.count(referencedVal))
-                    {
-                        if (referencedVal > iNTreeValues)
-                        {
-                            ERROR_LOG("invalid tree element! (%u/%u)", referencedVal, iNTreeValues);
-                            continue;
-                        }
-
-                        iTreeValues[referencedVal] = ModelInstance(spawn, model);
-                        iLoadedSpawns[referencedVal] = 1;
-                    }
-                    else
-                    {
-                        ++iLoadedSpawns[referencedVal];
-#ifdef VMAP_DEBUG
-                        if (iTreeValues[referencedVal].ID != spawn.ID)
-                            DEBUG_LOG("Error: trying to load wrong spawn in node!");
-                        else if (iTreeValues[referencedVal].name != spawn.name)
-                            DEBUG_LOG("Error: name mismatch on GUID=%u", spawn.ID);
-#endif
-                    }
-                }
+                ERROR_LOG("Invalid model reference in %s at spawn %u", tilefile.c_str(), i);
+                result = false;
+                break;
             }
-            iLoadedTiles[packTileID(tileX, tileY)] = true;
-            fclose(tf);
+
+            WorldModel* model = vm->acquireModelInstance(iBasePath, spawn.name);
+            if (!model)
+            {
+                ERROR_LOG("StaticMapTree::LoadMapTile() could not acquire WorldModel pointer for '%s'!", spawn.name.c_str());
+                continue;
+            }
+            model->setModelFlags(spawn.flags);
+            if (++iLoadedSpawns[node] == 1)
+                iTreeValues[node] = ModelInstance(spawn, model);
+            tile.nodes.push_back(node);
         }
+        fclose(tf);
+        if (result)
+            tile.fileBacked = true;
         else
-            iLoadedTiles[packTileID(tileX, tileY)] = false;
+            UnloadMapTile(tileX, tileY, vm); // Roll back only acquisitions from this tile.
         return result;
     }
 
@@ -457,45 +435,14 @@ namespace VMAP
             //ERROR_LOG("StaticMapTree::UnloadMapTile(): Trying to unload non-loaded tile. Map:%u X:%u Y:%u", iMapID, tileX, tileY);
             return;
         }
-        if (tile->second) // file associated with tile
+        for (uint32 node : tile->second.nodes)
         {
-            std::string tilefile = iBasePath + getTileFileName(iMapID, tileX, tileY);
-            FILE* tf = fopen(tilefile.c_str(), "rb");
-            if (tf)
+            auto ref = iLoadedSpawns.find(node);
+            vm->releaseModelInstance(iTreeValues[node].name);
+            if (--ref->second == 0)
             {
-                bool result = true;
-                char chunk[8];
-                if (!readChunk(tf, chunk, VMAP_MAGIC, 8))
-                    result = false;
-                uint32 numSpawns;
-                if (fread(&numSpawns, sizeof(uint32), 1, tf) != 1)
-                    result = false;
-                for (uint32 i = 0; i < numSpawns && result; ++i)
-                {
-                    // read model spawns
-                    ModelSpawn spawn;
-                    result = ModelSpawn::readFromFile(tf, spawn);
-                    if (result)
-                    {
-                        // release model instance
-                        vm->releaseModelInstance(spawn.name);
-
-                        // update tree
-                        uint32 referencedNode;
-
-                        fread(&referencedNode, sizeof(uint32), 1, tf);
-                        if (!iLoadedSpawns.count(referencedNode))
-                        {
-                            ERROR_LOG("Trying to unload non-referenced model '%s' (ID:%u)", spawn.name.c_str(), spawn.ID);
-                        }
-                        else if (--iLoadedSpawns[referencedNode] == 0)
-                        {
-                            iTreeValues[referencedNode].setUnloaded();
-                            iLoadedSpawns.erase(referencedNode);
-                        }
-                    }
-                }
-                fclose(tf);
+                iTreeValues[node].setUnloaded();
+                iLoadedSpawns.erase(ref);
             }
         }
         iLoadedTiles.erase(tile);

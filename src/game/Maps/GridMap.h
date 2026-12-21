@@ -27,6 +27,7 @@
 #include "Maps/GridMapDefines.h"
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 
 class Creature;
@@ -184,7 +185,7 @@ class TerrainInfo : public Referencable<std::atomic_long>
         bool prev;
     };
 
-    void CleanUpGrids(const uint32 diff);
+    void CleanUpGrids(uint32 diff, std::chrono::steady_clock::time_point deadline);
 
         bool CanCheckLiquidLevel(float x, float y) const;
 
@@ -214,6 +215,7 @@ class TerrainInfo : public Referencable<std::atomic_long>
 
         // global garbage collection timer
         ShortIntervalTimer i_timer;
+        uint32 m_cleanupCursor = 0;
 
         VMAP::IVMapManager* m_vmgr;
 
@@ -233,7 +235,7 @@ class TerrainManager : public MaNGOS::Singleton<TerrainManager, MaNGOS::ClassLev
         TerrainInfo* LoadTerrain(const uint32 mapId);
         void UnloadTerrain(const uint32 mapId);
 
-        void Update(const uint32 diff);
+        void Update(uint32 diff, uint32 budgetMs = 0);
         void UnloadAll();
 
         uint16 GetAreaFlag(uint32 mapid, float x, float y, float z) const
