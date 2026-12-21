@@ -309,6 +309,10 @@ void AuctionHouseMgr::LoadAuctionItems()
         uint32 item_guid        = fields[11].GetUInt32();
         uint32 item_template    = fields[12].GetUInt32();
 
+        // auctions that share an item join the same item row: load one object and let LoadAuctions flag conflicting listings
+        if (GetAItem(item_guid))
+            continue;
+
         ItemPrototype const* proto = ObjectMgr::GetItemPrototype(item_template);
 
         if (!proto)
@@ -336,7 +340,11 @@ void AuctionHouseMgr::LoadAuctionItems()
 
 void AuctionHouseMgr::LoadAuctions()
 {
-    auto queryResult = CharacterDatabase.Query("SELECT COUNT(*) FROM auction");
+    // A stale listing can become active again after the newer one sells. Keep all
+    // conflicting rows offline until ownership and outstanding bids are reconciled.
+    auto queryResult = CharacterDatabase.Query(
+        "SELECT id,houseid,a.itemguid,item_template,item_count,item_randompropertyid,itemowner,buyoutprice,time,buyguid,lastbid,startbid,deposit,d.itemguid "
+        "FROM auction a LEFT JOIN (SELECT itemguid FROM auction GROUP BY itemguid HAVING COUNT(*) > 1) d ON d.itemguid=a.itemguid");
     if (!queryResult)
     {
         BarGoLink bar(1);
@@ -345,36 +353,23 @@ void AuctionHouseMgr::LoadAuctions()
         return;
     }
 
-    Field* fields = queryResult->Fetch();
-    uint32 AuctionCount = fields[0].GetUInt32();
-
-    if (!AuctionCount)
-    {
-        BarGoLink bar(1);
-        bar.step();
-        sLog.outString(">> Loaded 0 auctions. DB table `auction` is empty.");
-        return;
-    }
-
-    queryResult = CharacterDatabase.Query("SELECT id,houseid,itemguid,item_template,item_count,item_randompropertyid,itemowner,buyoutprice,time,buyguid,lastbid,startbid,deposit FROM auction");
-    if (!queryResult)
-    {
-        BarGoLink bar(1);
-        bar.step();
-        sLog.outString(">> Loaded 0 auctions. DB table `auction` is empty.");
-        return;
-    }
-
-    BarGoLink bar(AuctionCount);
+    BarGoLink bar(queryResult->GetRowCount());
+    uint32 loaded = 0;
 
     typedef std::map<uint32, std::wstring> PlayerNames;
     PlayerNames playerNames;                                // caching for load time
 
     do
     {
-        fields = queryResult->Fetch();
-
+        Field* fields = queryResult->Fetch();
         bar.step();
+
+        if (fields[13].GetUInt32())
+        {
+            sLog.outError("[AH-DUP] Auction %u shares item %u, skipped without deleting the listing (owner %u, bidder %u, bid %u)",
+                          fields[0].GetUInt32(), fields[2].GetUInt32(), fields[6].GetUInt32(), fields[9].GetUInt32(), fields[10].GetUInt32());
+            continue;
+        }
 
         AuctionEntry* auction = new AuctionEntry;
         auction->Id = fields[0].GetUInt32();
@@ -463,10 +458,11 @@ void AuctionHouseMgr::LoadAuctions()
         }
 
         GetAuctionsMap(auction->auctionHouseEntry)->AddAuction(auction);
+        ++loaded;
     }
     while (queryResult->NextRow());
 
-    sLog.outString(">> Loaded %u auctions", AuctionCount);
+    sLog.outString(">> Loaded %u auctions", loaded);
     sLog.outString();
 }
 
@@ -479,7 +475,7 @@ void AuctionHouseMgr::AddAItem(Item* it)
     //   服务端就会 "Critical Error: A condition which must never be false..." 直接自杀，
     //   表现是起服卡在 "Loading Auctions..."。
     //   改成：保留先加载的那份，重复的后加载者记录一条错误并丢弃 —— 服务能起，
-    //   重复的那条拍卖在后续 GetAItem 校验里会自己失败并被跳过。
+    //   LoadAuctions 单独识别重复挂单，保留原始记录供核对。
     ItemMap::iterator existing = mAitems.find(it->GetGUIDLow());
     if (existing != mAitems.end())
     {
@@ -852,7 +848,10 @@ void WorldSession::BuildListAuctionItems(std::vector<AuctionEntry*> const& aucti
             if (quality != 0xffffffff && proto->Quality < quality)
                 continue;
 
-            if (levelmin != 0x00 && (proto->RequiredLevel < levelmin || (levelmax != 0x00 && proto->RequiredLevel > levelmax)))
+            if (levelmin != 0x00 && proto->RequiredLevel < levelmin)
+                continue;
+
+            if (levelmax != 0x00 && proto->RequiredLevel > levelmax)
                 continue;
 
             if (usable != 0x00)
@@ -1070,7 +1069,7 @@ void AuctionEntry::AuctionBidWinning(Player* newbidder)
     CharacterDatabase.BeginTransaction();
     this->DeleteFromDB();
     if (newbidder)
-        newbidder->SaveInventoryAndGoldToDB();
+        newbidder->SaveGoldToDB();                          // only the money changes: the auction row must not depend on the rest of the save
     CharacterDatabase.CommitTransaction();
 
     delete this;
@@ -1109,7 +1108,7 @@ bool AuctionEntry::UpdateBid(uint32 newbid, Player* newbidder /*=nullptr*/)
         CharacterDatabase.BeginTransaction();
         CharacterDatabase.PExecute("UPDATE auction SET buyguid = '%u', lastbid = '%u' WHERE id = '%u'", bidder, bid, Id);
         if (newbidder)
-            newbidder->SaveInventoryAndGoldToDB();
+            newbidder->SaveGoldToDB();                      // only the money changes: the auction row must not depend on the rest of the save
         CharacterDatabase.CommitTransaction();
         return true;
     }

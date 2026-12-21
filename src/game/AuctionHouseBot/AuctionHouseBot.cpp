@@ -501,9 +501,12 @@ void AuctionHouseBot::Update()
                 uint32 count = itemEntry.second - stackCounter > prototype->GetMaxStackSize() ? prototype->GetMaxStackSize() : itemEntry.second - stackCounter;
                 // [overflow-guard] uint64 math, clamp to sane max buyout (200k gold)
                 uint32 buyoutPrice = (uint32)std::min<uint64>((uint64)itemValue * count, 2000000000ull);
+                if (!buyoutPrice)
+                    continue;
+
                 Item* item = Item::CreateItem(itemEntry.first, count);
-                if (buyoutPrice == 0 || !item)
-                    continue; // don't put up items we don't know the value of
+                if (!item)
+                    continue;
                 uint32 bidPrice = buyoutPrice;   // [2026-09-29 站长] 取消随机差：起拍价 = 一口价
                 if (item)
                     auctionHouse->AddAuction(sAuctionHouseStore.LookupEntry(houseIdx == AUCTION_HOUSE_ALLIANCE ? 1 : (houseIdx == AUCTION_HOUSE_HORDE ? 6 : 7)), item, urand(m_auctionTimeMin, m_auctionTimeMax) * HOUR, bidPrice, buyoutPrice);

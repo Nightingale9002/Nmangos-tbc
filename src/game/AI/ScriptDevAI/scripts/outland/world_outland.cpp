@@ -284,7 +284,6 @@ struct world_map_outland : public ScriptedMap, public TimerManager
     GuidVector m_bashirSpawns;
     GuidVector m_bashirEnemySpawns;
     GuidVector m_bashirEnemyWaveSpawns;
-    Creature* m_apprentice;
     uint32 m_bashirIntroStage;
     uint32 m_deadTowerCounter;
     uint32 m_bashirKillCounter;
@@ -546,16 +545,17 @@ struct world_map_outland : public ScriptedMap, public TimerManager
 
     void StartBashirLandingEvent()
     {
-        if (!m_apprentice) // his grid wasnt loaded yet and autoload isnt on for performance reasons
+        Creature* apprentice = GetSingleCreatureFromStorage(NPC_AETHER_TECH_APPRENTICE, true);
+        if (!apprentice) // its grid wasnt loaded yet and autoload isnt on for performance reasons
             return;
         m_bashirIntroStage = 0;
-        m_apprentice->SummonCreature(NPC_SKYGUARD_AETHER_TECH,  bashirSpawnPositions[0][0], bashirSpawnPositions[0][1], bashirSpawnPositions[0][2], bashirSpawnPositions[0][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
-        Creature* ranger = m_apprentice->SummonCreature(NPC_SKYGUARD_RANGER,      bashirSpawnPositions[1][0], bashirSpawnPositions[1][1], bashirSpawnPositions[1][2], bashirSpawnPositions[1][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
+        apprentice->SummonCreature(NPC_SKYGUARD_AETHER_TECH,  bashirSpawnPositions[0][0], bashirSpawnPositions[0][1], bashirSpawnPositions[0][2], bashirSpawnPositions[0][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
+        Creature* ranger = apprentice->SummonCreature(NPC_SKYGUARD_RANGER,      bashirSpawnPositions[1][0], bashirSpawnPositions[1][1], bashirSpawnPositions[1][2], bashirSpawnPositions[1][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
         ranger->AI()->SendAIEvent(AI_EVENT_CUSTOM_A, ranger, ranger, 2);
-        ranger = m_apprentice->SummonCreature(NPC_SKYGUARD_RANGER,      bashirSpawnPositions[2][0], bashirSpawnPositions[2][1], bashirSpawnPositions[2][2], bashirSpawnPositions[2][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
+        ranger = apprentice->SummonCreature(NPC_SKYGUARD_RANGER,      bashirSpawnPositions[2][0], bashirSpawnPositions[2][1], bashirSpawnPositions[2][2], bashirSpawnPositions[2][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
         ranger->AI()->SendAIEvent(AI_EVENT_CUSTOM_A, ranger, ranger, 3);
-        m_apprentice->SummonCreature(NPC_SKYGUARD_LIEUTENANT, bashirSpawnPositions[3][0], bashirSpawnPositions[3][1], bashirSpawnPositions[3][2], bashirSpawnPositions[3][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
-        ranger = m_apprentice->SummonCreature(NPC_SKYGUARD_RANGER,      bashirSpawnPositions[4][0], bashirSpawnPositions[4][1], bashirSpawnPositions[4][2], bashirSpawnPositions[4][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
+        apprentice->SummonCreature(NPC_SKYGUARD_LIEUTENANT, bashirSpawnPositions[3][0], bashirSpawnPositions[3][1], bashirSpawnPositions[3][2], bashirSpawnPositions[3][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
+        ranger = apprentice->SummonCreature(NPC_SKYGUARD_RANGER,      bashirSpawnPositions[4][0], bashirSpawnPositions[4][1], bashirSpawnPositions[4][2], bashirSpawnPositions[4][3], TEMPSPAWN_CORPSE_TIMED_DESPAWN, 1000, true);
         ranger->AI()->SendAIEvent(AI_EVENT_CUSTOM_A, ranger, ranger, 4);
         m_bashirPhase = BASHIR_PHASE_START;
         m_deadTowerCounter = 0;
@@ -635,6 +635,8 @@ struct world_map_outland : public ScriptedMap, public TimerManager
 
     void SpawnRandomBashirMob()
     {
+        if (m_bashirPhaseSpawnData.empty()) // every spawn point is taken
+            return;
         uint32 randomIdx = urand(0, m_bashirPhaseSpawnData.size() - 1);
         BashirCombatSpawn* data = m_bashirPhaseSpawnData[randomIdx];
         m_bashirPhaseSpawnDataUsed.push_back(data);
@@ -684,6 +686,10 @@ struct world_map_outland : public ScriptedMap, public TimerManager
 
     void DespawnBashir(bool all)
     {
+        DisableTimer(BASHIR_ACTION_INTRO);
+        DisableTimer(BASHIR_ACTION_SPAWN_ENEMY);
+        DisableTimer(BASHIR_ACTION_ENEMY_ATTACK);
+        DisableTimer(BASHIR_ACTION_OUTRO);
         for (ObjectGuid guid : m_bashirSpawns)
             if (all || guid.GetEntry() != NPC_SKYGUARD_AETHER_TECH)
                 if (Creature* spawn = instance->GetCreature(guid))
@@ -723,9 +729,11 @@ struct world_map_outland : public ScriptedMap, public TimerManager
     {
         ResetTimer(BASHIR_ACTION_SPAWN_ENEMY, GetActionTimer(BASHIR_ACTION_SPAWN_ENEMY));
         ResetTimer(BASHIR_ACTION_ENEMY_ATTACK, 10000);
+        m_bashirKillCounter = 0;
         m_bashirEnemySpawns.clear();
         m_bashirEnemyWaveSpawns.clear();
         m_bashirPhaseSpawnData.clear();
+        m_bashirPhaseSpawnDataUsed.clear();
         for (BashirCombatSpawn& data : bashirCombatSpawnLocations)
             if (data.phaseId == m_bashirPhase || data.phaseId == m_bashirPhase - 2)
                 m_bashirPhaseSpawnData.push_back(&data);
@@ -874,39 +882,30 @@ struct world_map_outland : public ScriptedMap, public TimerManager
                     for (ObjectGuid guid : m_bashirEnemyWaveSpawns)
                         if (guid.GetEntry() == NPC_SLAVERING_SLAVE)
                             ++slaveCount;
-                    uint32 randomSlave = urand(1, slaveCount);
-                    uint32 randomSubprimal = urand(1, m_bashirEnemyWaveSpawns.size() - slaveCount);
+                    uint32 subprimalCount = m_bashirEnemyWaveSpawns.size() - slaveCount;
+                    uint32 randomSlave = slaveCount > 0 ? urand(1, slaveCount) : 0;
+                    uint32 randomSubprimal = subprimalCount > 0 ? urand(1, subprimalCount) : 0;
                     bool slaveSpawned = slaveCount > 0 ? false : true;
-                    bool subprimalSpawned = m_bashirEnemyWaveSpawns.size() - slaveCount > 0 ? false : true;
+                    bool subprimalSpawned = subprimalCount > 0 ? false : true;
                     for (auto itr = m_bashirEnemyWaveSpawns.begin(); itr != m_bashirEnemyWaveSpawns.end();)
                     {
                         ObjectGuid guid = (*itr);
-                        if (guid.GetEntry() == NPC_SLAVERING_SLAVE)
+                        if (guid.GetEntry() == NPC_SLAVERING_SLAVE && !slaveSpawned && --randomSlave == 0)
                         {
-                            if (slaveSpawned)
-                                continue;
-                            --randomSlave;
-                            if (randomSlave == 0)
-                            {
-                                slaveSpawned = true;
-                                if (Creature* waveMob = instance->GetCreature(guid))
-                                    waveMob->AI()->AttackStart(GetSingleCreatureFromStorage(NPC_SKYGUARD_AETHER_TECH));
-                                itr = m_bashirEnemyWaveSpawns.erase(itr);
-                            }
+                            slaveSpawned = true;
+                            if (Creature* waveMob = instance->GetCreature(guid))
+                                waveMob->AI()->AttackStart(GetSingleCreatureFromStorage(NPC_SKYGUARD_AETHER_TECH));
+                            itr = m_bashirEnemyWaveSpawns.erase(itr);
                         }
-                        else if (guid.GetEntry() == NPC_BASHIR_SUBPRIMAL)
+                        else if (guid.GetEntry() == NPC_BASHIR_SUBPRIMAL && !subprimalSpawned && --randomSubprimal == 0)
                         {
-                            if (subprimalSpawned)
-                                continue;
-                            --randomSubprimal;
-                            if (randomSubprimal == 0)
-                            {
-                                subprimalSpawned = true;
-                                if (Creature* waveMob = instance->GetCreature(guid))
-                                    waveMob->AI()->AttackStart(GetSingleCreatureFromStorage(NPC_SKYGUARD_AETHER_TECH));
-                                itr = m_bashirEnemyWaveSpawns.erase(itr);
-                            }
+                            subprimalSpawned = true;
+                            if (Creature* waveMob = instance->GetCreature(guid))
+                                waveMob->AI()->AttackStart(GetSingleCreatureFromStorage(NPC_SKYGUARD_AETHER_TECH));
+                            itr = m_bashirEnemyWaveSpawns.erase(itr);
                         }
+                        else
+                            ++itr;
                     }
                     break;
                 }
@@ -1613,7 +1612,7 @@ struct world_map_outland : public ScriptedMap, public TimerManager
                 m_bashirEnemySpawns.push_back(creature->GetObjectGuid());
                 break;
             case NPC_AETHER_TECH_APPRENTICE: // always spawned
-                m_apprentice = creature;
+                m_npcEntryGuidStore[creature->GetEntry()] = creature->GetObjectGuid();
                 creature->SetActiveObjectState(true);
                 break;
             case NPC_OBSIDIA:
@@ -1796,6 +1795,9 @@ struct world_map_outland : public ScriptedMap, public TimerManager
                 break;
             case NPC_GRAND_COLLECTOR:
                 FinishPhase(BASHIR_PHASE_3);
+                break;
+            case NPC_SKYGUARD_AETHER_TECH: // the raid fails without its Aether-Tech
+                DespawnBashir(true);
                 break;
             case NPC_FEL_EYE_STALK:
                 creature->RemoveAurasDueToSpell(SPELL_LEGION_RING_EYE_STALK_TRANSFORM);
