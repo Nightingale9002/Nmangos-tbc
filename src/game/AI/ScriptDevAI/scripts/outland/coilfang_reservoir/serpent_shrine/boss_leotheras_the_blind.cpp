@@ -339,9 +339,6 @@ struct boss_leotheras_the_blindAI : public CombatAI
             case LEOTHERAS_WHIRLWIND:
                 if (DoCastSpellIfCan(nullptr, SPELL_WHIRLWIND) == CAST_OK)
                 {
-                    if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER))
-                        m_creature->AddThreat(target, 100000.f);
-
 #ifdef PRENERF_2_0_3
                     ResetCombatAction(action, urand(25000, 35000));
 #else
@@ -502,27 +499,45 @@ struct LeoWhirlwindAura : public AuraScript
 {
     void OnApply(Aura* aura, bool apply) const override
     {
-        if (!apply)
-            if (UnitAI* ai = aura->GetTarget()->AI())
-                ai->DoResetThreat();
+        Unit* boss = aura->GetTarget();
+        if (aura->GetEffIndex() != EFFECT_INDEX_0 || boss->GetEntry() != NPC_LEOTHERAS || !boss->AI())
+            return;
+
+        if (apply)
+        {
+            boss->AI()->SetCombatMovement(false, true);
+            return;
+        }
+
+        // Expiry and early phase transitions share the same cleanup.
+        boss->FixateTarget(nullptr);
+        boss->AI()->SetCombatMovement(true);
+        boss->AI()->DoResetThreat();
     }
 };
 
 struct LeoWhirlwindProc : public SpellScript
 {
-    void OnEffectExecute(Spell* spell, SpellEffectIndex /*effIdx*/) const override
+    void OnEffectExecute(Spell* spell, SpellEffectIndex effIdx) const override
     {
-        UnitAI* ai = spell->GetCaster()->AI();
-        if (!ai || spell->GetCaster()->GetTypeId() != TYPEID_UNIT)
+        // Only the self effect runs once per pulse, independent of area hits.
+        if (effIdx != EFFECT_INDEX_2)
             return;
 
-        if (urand(0, 2) == 0 && spell->GetCaster()->HasAura(37640))
-        {
-            ai->DoResetThreat();
-            if (Unit* target = static_cast<Creature*>(spell->GetCaster())->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER))
-                spell->GetCaster()->AddThreat(target, 100000.f);
-        }
-        return;
+        Unit* boss = spell->GetCaster();
+        if (boss->GetTypeId() != TYPEID_UNIT || boss->GetEntry() != NPC_LEOTHERAS || !boss->AI())
+            return;
+
+        Aura* spin = boss->GetAura(SPELL_WHIRLWIND, EFFECT_INDEX_0);
+        if (!spin || spin->GetAuraTicks() >= spin->GetAuraMaxTicks())
+            return;
+
+        // Roll every second, including the current player. The first two
+        // seconds of the aura are stationary, even if the target changes.
+        Unit* target = boss->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr, SELECT_FLAG_PLAYER);
+        boss->FixateTarget(target);
+        if (spin->GetAuraTicks() == 2)
+            boss->AI()->SetCombatMovement(true, target == boss->GetVictim());
     }
 };
 
