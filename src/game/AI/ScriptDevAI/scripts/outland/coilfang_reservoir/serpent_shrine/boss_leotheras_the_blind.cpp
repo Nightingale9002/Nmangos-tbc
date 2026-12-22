@@ -84,6 +84,12 @@ enum LeotherasActions
     LEOTHERAS_PHASE_TRANSITION,
 };
 
+static void ClearConsumingCharm(Unit* target)
+{
+    target->RemoveAurasDueToSpell(SPELL_CONS_MADNESS);
+    target->Suicide();
+}
+
 struct boss_leotheras_the_blindAI : public CombatAI
 {
     boss_leotheras_the_blindAI(Creature* creature) : CombatAI(creature, LEOTHERAS_ACTION_MAX), m_instance(static_cast<ScriptedInstance*>(creature->GetInstanceData()))
@@ -142,10 +148,15 @@ struct boss_leotheras_the_blindAI : public CombatAI
         m_charmTargets.clear();
     }
 
-    void SpellHitTarget(Unit* target, const SpellEntry* spellInfo) override
+    void SpellHitTarget(Unit* target, const SpellEntry* spellInfo, SpellMissInfo missInfo) override
     {
         if (spellInfo->Id == SPELL_CONS_MADNESS)
             m_charmTargets.insert(target->GetObjectGuid());
+        // On reset a charmed player can already be evading. The cleanup
+        // then has no effect callback, but the caster receives the miss.
+        else if (spellInfo->Id == SPELL_CLR_CONS_MADNESS && missInfo == SPELL_MISS_EVADE
+            && target->IsPlayer() && target->GetSpellAuraHolder(SPELL_CONS_MADNESS, m_creature->GetObjectGuid()))
+            ClearConsumingCharm(target);
     }
 
     void Aggro(Unit* /*who*/) override
@@ -492,10 +503,7 @@ struct ClearConsumingMadness : public SpellScript
         {
             spell->GetUnitTarget()->RemoveAurasDueToSpell(SPELL_INSIDIOUS_WHISPER);
             if (spell->GetUnitTarget()->HasAura(SPELL_CONS_MADNESS))
-            {
-                spell->GetUnitTarget()->RemoveAurasDueToSpell(SPELL_CONS_MADNESS);
-                spell->GetUnitTarget()->Suicide();
-            }
+                ClearConsumingCharm(spell->GetUnitTarget());
             if (spell->GetUnitTarget()->HasAura(37716) && spell->GetUnitTarget()->GetTypeId() == TYPEID_UNIT)
                 static_cast<Creature*>(spell->GetUnitTarget())->ForcedDespawn();
         }
