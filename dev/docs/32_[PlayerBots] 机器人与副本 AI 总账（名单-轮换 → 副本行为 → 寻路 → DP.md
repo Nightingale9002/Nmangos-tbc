@@ -23,6 +23,7 @@
 - 旋风期间全员避开首领附近 10 码，远程安全时输出，收尾按读条和飞行时间停手，主坦接住后恢复。恶魔形态由火抗术士独立站位，用灼热之痛接怪，混乱冲击范围 8 码。心魔按召唤者 GUID 绑定，治疗被点名则临时换人。以本服 InsidiousWhisper → OnInit() 的最多四人为准，30 秒内击杀自己的心魔。低于 15% 分离时主坦接本体、术士接暗影，集火本体。
 - 本地隔离施加 37676，七组每组四人，每专精一次。30 秒内 16/28 通过。首组无额外治疗，戒律牧通过，奶骑、奶萨、奶德死亡。其余组各留三治疗，武器战、防战、三猎、元素萨、猫德、熊德、恶魔术超时。猎人全程近战，猫熊只用月火和愤怒，奶萨和元素萨大地震击分别收到 12、13 次技能未就绪，武器战末段被保护。未验证首领点名及心控。
 - 2026-12-22 复测 leotheras.cpp → FightInner()，上轮未过的 12 个专精及 4 个对照分四组，每组额外三名治疗，11/16 通过。大地震击只在打断窗口尝试，奶萨 13.99 秒、元素萨 8.30 秒击杀。武器战、奶骑、奶德、猫德、恶魔术也转为通过。猫熊均未变形，熊德超时剩 209 血，防战超时剩 279 血。摔绊后反复拉距，三猎各中断自动射击 17 次，兽王和射击死亡，生存超时。痛苦术和恶魔术用时 29.10 和 29.61 秒。未做整场首领测试。
+- 2026-12-22 第三轮个人心魔。DpsFsm.cpp → TickBossStrategy() 接管低语期间的姿态和变形。防战先切战斗姿态再血性狂暴，斩杀收尾 23.05 秒。猫德 15.76 秒、熊德 26.74 秒，均已验证对应形态及裂伤。对照武器战和增强萨通过。leotheras.cpp → OpenShot() 只在贴身后拉距并限制落点，三猎各起跑 4 次，全员存活，仍超时。Unit.cpp → _UpdateAutoRepeatSpell() 对机器人猎人读取 GetVictim()，三人各中断 8 次。随后 FightInner() 改用 MeleeAttackStop() 保留远程攻击对象，双端编译通过，自动射击命中待实测。
 - 首版 leotheras.cpp → Tick() 已接入个人心魔、旋风避让和术士接恶魔。旋风停手暂用剩余 2.5 秒，尚未验证整场开怪及切换。参考 [CMaNGOS 上游](https://github.com/cmangos/mangos-tbc/blob/master/src/game/AI/ScriptDevAI/scripts/outland/coilfang_reservoir/serpent_shrine/boss_leotheras_the_blind.cpp) 和 [Icy Veins](https://www.icy-veins.com/tbc-classic/leotheras-the-blind-guide-strategy-abilities-loot)。
 
 ### 2026-12-22 踏潮者腐蚀之种目标
