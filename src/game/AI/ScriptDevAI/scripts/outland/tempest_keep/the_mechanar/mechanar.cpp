@@ -135,7 +135,7 @@ void instance_mechanar::SetData(uint32 type, uint32 data)
         std::ostringstream saveStream;
 
         saveStream << m_auiEncounter[0] << " " << m_auiEncounter[1] << " " << m_auiEncounter[2] << " "
-                   << m_auiEncounter[3]  << " " << m_auiEncounter[4];
+                   << m_auiEncounter[3] << " " << m_auiEncounter[4] << " " << m_auiEncounter[TYPE_PATHALEON];
 
         m_strInstData = saveStream.str();
 
@@ -165,6 +165,9 @@ void instance_mechanar::Load(const char* chrIn)
     std::istringstream loadStream(chrIn);
     loadStream >> m_auiEncounter[0] >> m_auiEncounter[1] >> m_auiEncounter[2] >> m_auiEncounter[3]
                >> m_auiEncounter[4];
+    // Older saves end after the bridge event.
+    if (!(loadStream >> m_auiEncounter[TYPE_PATHALEON]))
+        m_auiEncounter[TYPE_PATHALEON] = NOT_STARTED;
 
     for (uint32& i : m_auiEncounter)
     {

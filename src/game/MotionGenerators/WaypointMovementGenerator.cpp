@@ -779,6 +779,8 @@ bool WaypointMovementGenerator<Creature>::Update(Creature& creature, const uint3
             {
                 if (creature.movespline->Arrived())
                 {
+                    // A stopped creature can turn during the waypoint script.
+                    creature.clearUnitState(UNIT_STAT_ROAMING_MOVE);
                     OnArrived(creature);
                     if (!Stopped(creature))
                         SendNextWayPointPath(creature);

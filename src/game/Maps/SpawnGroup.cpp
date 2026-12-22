@@ -610,11 +610,12 @@ void CreatureGroup::TriggerLinkingEvent(uint32 event, Unit* target)
         case CREATURE_GROUP_EVENT_EVADE:
             if ((m_entry.Flags & CREATURE_GROUP_EVADE_TOGETHER) != 0)
             {
-                for (auto& data : m_objects)
+                // Evade scripts can remove this or another member during the callback.
+                auto const objects = m_objects;
+                for (auto const& data : objects)
                 {
-                    uint32 dbGuid = data.first;
-                    if (Creature* creature = m_map.GetCreature(dbGuid))
-                        if (!creature->GetCombatManager().IsEvadingHome())
+                    if (Creature* creature = m_map.GetCreature(data.first))
+                        if (creature != target && HasGroupMember(creature) && !creature->GetCombatManager().IsEvadingHome())
                             creature->AI()->EnterEvadeMode();
                 }
             }

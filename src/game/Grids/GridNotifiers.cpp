@@ -88,7 +88,11 @@ void VisibleNotifier::Notify()
             player.RemoveAtClient(target);
         }
         else
+        {
             sLog.outCustomLog("Object was %s in current map.", player.GetMap()->m_objRemoveList.find(*itr) == player.GetMap()->m_objRemoveList.end() ? "not found" : "found");
+            // The out-of-range block removes this GUID even if its object is gone.
+            player.GetClientGuids().erase(*itr);
+        }
         
 
         DEBUG_FILTER_LOG(LOG_FILTER_VISIBILITY_CHANGES, "%s is out of range (no in active cells set) now for %s",

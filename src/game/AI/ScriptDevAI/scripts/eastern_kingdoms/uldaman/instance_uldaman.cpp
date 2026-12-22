@@ -68,7 +68,9 @@ void instance_uldaman::OnCreatureCreate(Creature* pCreature)
             m_lWardens.push_back(pCreature->GetObjectGuid());
             break;
         case NPC_STONE_KEEPER:
-            m_lKeepers.push_back(pCreature->GetObjectGuid());
+            // Grid reloads can recreate a keeper with a new runtime GUID. Preserve activation order.
+            if (std::find(m_keeperSpawns.begin(), m_keeperSpawns.end(), pCreature->GetDbGuid()) == m_keeperSpawns.end())
+                m_keeperSpawns.push_back(pCreature->GetDbGuid());
             break;
         case NPC_ARCHAEDAS:
             m_npcEntryGuidStore[NPC_ARCHAEDAS] = pCreature->GetObjectGuid();
@@ -206,16 +208,16 @@ void instance_uldaman::StartEvent(uint32 uiEventId, Player* pPlayer)
 
 void instance_uldaman::DoResetKeeperEvent()
 {
-    if (m_lKeepers.empty())
+    if (m_keeperSpawns.empty())
     {
         script_error_log("Instance Uldaman: ERROR creature %u couldn't be found or something really bad happened.", NPC_STONE_KEEPER);
         return;
     }
 
     // Force reset all keepers to the original state
-    for (GuidList::const_iterator itr = m_lKeepers.begin(); itr != m_lKeepers.end(); ++itr)
+    for (uint32 spawn : m_keeperSpawns)
     {
-        if (Creature* pKeeper = instance->GetCreature(*itr))
+        if (Creature* pKeeper = instance->GetCreature(spawn))
         {
             if (!pKeeper->IsAlive())
                 pKeeper->Respawn();
@@ -255,7 +257,7 @@ void instance_uldaman::OnCreatureDeath(Creature* pCreature)
     {
         ++m_uiStoneKeepersFallen;
 
-        if (m_lKeepers.size() == m_uiStoneKeepersFallen)
+        if (m_keeperSpawns.size() == m_uiStoneKeepersFallen)
             SetData(TYPE_ALTAR_EVENT, DONE);
         else
             m_uiKeeperCooldown = 5000;
@@ -272,10 +274,10 @@ void instance_uldaman::Update(uint32 uiDiff)
 
     if (m_uiKeeperCooldown <= uiDiff)
     {
-        for (GuidList::const_iterator itr = m_lKeepers.begin(); itr != m_lKeepers.end(); ++itr)
+        for (uint32 spawn : m_keeperSpawns)
         {
             // Get Keeper which is alive and out of combat
-            Creature* pKeeper = instance->GetCreature(*itr);
+            Creature* pKeeper = instance->GetCreature(spawn);
             if (!pKeeper || !pKeeper->IsAlive() || pKeeper->GetVictim())
                 continue;
 

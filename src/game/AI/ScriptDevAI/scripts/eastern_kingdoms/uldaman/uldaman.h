@@ -76,7 +76,7 @@ class instance_uldaman : public ScriptedInstance
         uint32 m_uiStoneKeepersFallen;
 
         GuidList m_lWardens;
-        GuidList m_lKeepers;
+        std::vector<uint32> m_keeperSpawns;
 };
 
 #endif

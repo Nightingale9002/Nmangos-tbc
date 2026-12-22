@@ -29,6 +29,7 @@
 #include "Spells/SpellMgr.h"
 #include "World/World.h"
 #include "MotionGenerators/MovementGenerator.h"
+#include "MotionGenerators/HomeMovementGenerator.h"
 #include "Globals/ObjectMgr.h"
 #include <limits>
 
@@ -113,8 +114,20 @@ void UnitAI::EnterCombat(Unit*)
     }
 }
 
+bool UnitAI::IsReturningHome() const
+{
+    if (m_unit->IsInCombat() || m_unit->GetMotionMaster()->GetCurrentMovementGeneratorType() != HOME_MOTION_TYPE)
+        return false;
+
+    return static_cast<HomeMovementGenerator<Creature> const*>(m_unit->GetMotionMaster()->GetCurrent())->IsEvadeReturn();
+}
+
 void UnitAI::EnterEvadeMode()
 {
+    // evade requested again while running home: nothing left to do
+    if (IsReturningHome())
+        return;
+
     // [DOOR-DIAG] a non-alive unit should never be told to evade (walk home etc.)
     if (!m_unit->IsAlive() && m_unit->GetTypeId() == TYPEID_UNIT && m_unit->GetMap())
         m_unit->GetMap()->ReportCorpseDriver(static_cast<Creature*>(m_unit), "evade-while-dead",
@@ -130,7 +143,7 @@ void UnitAI::EnterEvadeMode()
     if (GetReactState() != REACT_PASSIVE && m_unit->IsAlive() && !m_unit->IsBoarded())
     {
         if (!m_unit->IsImmobilizedState()) // if still rooted after aura removal - permarooted
-            m_unit->GetMotionMaster()->MoveTargetedHome();
+            m_unit->GetMotionMaster()->MoveTargetedHome(true, true);
         else
             triggerHome = true;
     }
