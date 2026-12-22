@@ -2292,6 +2292,10 @@ Creature* WorldObject::SummonCreature(TempSpawnSettings settings, Map* map)
     if (settings.level)
         creature->SelectLevel(settings.level);
 
+    // The AI and JustSummoned callbacks must see the final health.
+    if (settings.fixedMaxHealth)
+        creature->SetFixedMaxHealth(settings.fixedMaxHealth);
+
     if (settings.ownerGuid)
         creature->SetOwnerGuid(settings.ownerGuid);
 

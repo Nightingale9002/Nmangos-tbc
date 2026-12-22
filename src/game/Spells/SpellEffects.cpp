@@ -3920,6 +3920,11 @@ void Spell::EffectApplyAreaAura(SpellEffectIndex eff_idx)
     m_spellAuraHolder->AddAura(aura, eff_idx);
 }
 
+bool Spell::HasFixedSummonHealth(SpellEffectIndex effIdx) const
+{
+    return effIdx == EFFECT_INDEX_0 && m_spellInfo->HasAttribute(SPELL_ATTR_SS_FIXED_SUMMON_HEALTH);
+}
+
 void Spell::EffectSummonType(SpellEffectIndex eff_idx)
 {
     uint32 prop_id = m_spellInfo->EffectMiscValueB[eff_idx];
@@ -3942,27 +3947,12 @@ void Spell::EffectSummonType(SpellEffectIndex eff_idx)
     if (realCaster->GetTypeId() == TYPEID_GAMEOBJECT)
         responsibleCaster = ((GameObject*)realCaster)->GetOwner();
 
-    // Expected Amount: TODO - there are quite some exceptions (like totems, engineering dragonlings..)
+    // Totems, wards and controllable summons do not use base points as a count.
     uint32 amount = 1;
-    uint32 health = 0; // totems have HP in base points
-    uint32 unk = 0; // no idea what it means, but 4000-25000 cant be right for summon count
     uint32 creatureLevel = 0;
-    if (prop_id == 121 || summon_prop->Title == UNITNAME_SUMMON_TITLE_TOTEM)
-    {
-        health = damage;
-    }
-    else
-    {
-        switch (summon_prop->Group)
-        {
-            case SUMMON_PROP_GROUP_CONTROLLABLE:
-                unk = damage;
-                break;
-            default:
-                amount = damage > 0 ? damage : 1; // old code
-                break;
-        }
-    }
+    if (!HasFixedSummonHealth(eff_idx) && prop_id != 121 && summon_prop->Title != UNITNAME_SUMMON_TITLE_TOTEM &&
+        summon_prop->Group != SUMMON_PROP_GROUP_CONTROLLABLE && damage > 0)
+        amount = damage;
 
     // Expected Level
     WorldObject* petInvoker = responsibleCaster ? responsibleCaster : m_trueCaster;
@@ -4617,8 +4607,13 @@ bool Spell::DoSummonWild(CreatureSummonPositions& list, SummonPropertiesEntry co
         summonInvoker = static_cast<GameObject*>(m_trueCaster)->GetOwner();
 
     for (auto& itr : list)
-        if (Creature* summon = WorldObject::SummonCreature(TempSpawnSettings(m_trueCaster, creature_entry, itr.x, itr.y, itr.z, m_trueCaster->GetOrientation(), summonType, m_duration, false,
-                IsSpellSetRun(m_spellInfo), 0, 0, 0, false, false, m_spellInfo->Id, -1, level), m_trueCaster->GetMap()))
+    {
+        TempSpawnSettings settings(m_trueCaster, creature_entry, itr.x, itr.y, itr.z, m_trueCaster->GetOrientation(), summonType, m_duration, false,
+            IsSpellSetRun(m_spellInfo), 0, 0, 0, false, false, m_spellInfo->Id, -1, level);
+        if (HasFixedSummonHealth(effIdx) && damage > 0)
+            settings.fixedMaxHealth = damage;
+
+        if (Creature* summon = WorldObject::SummonCreature(settings, m_trueCaster->GetMap()))
         {
             itr.creature = summon;
             itr.processed = true;
@@ -4634,6 +4629,7 @@ bool Spell::DoSummonWild(CreatureSummonPositions& list, SummonPropertiesEntry co
         }
         else
             return false;
+    }
 
     return true;
 }
@@ -7085,7 +7081,9 @@ bool Spell::DoSummonTotem(CreatureSummonPositions& list, SpellEffectIndex eff_id
 
     pTotem->SetDuration(m_duration);
 
-    if (damage)                                             // if not spell info, DB values used
+    if (HasFixedSummonHealth(eff_idx) && damage > 0)
+        pTotem->SetFixedMaxHealth(damage);
+    else if (damage)                                        // if not spell info, DB values used
     {
         pTotem->SetMaxHealth(damage);
         pTotem->SetHealth(damage);

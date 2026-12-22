@@ -269,6 +269,7 @@ enum SpellAttributesServerside
     SPELL_ATTR_SS_AOE_CAP                      = 0x00000002,
     SPELL_ATTR_SS_IGNORE_EVADE                 = 0x00000004,
     SPELL_ATTR_SS_FACING_BACK                  = 0x00000008,
+    SPELL_ATTR_SS_FIXED_SUMMON_HEALTH          = 0x00000010, // effect 0 supplies the summon max health
 };
 
 enum SpellCastResult : uint32

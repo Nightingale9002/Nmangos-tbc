@@ -1510,8 +1510,16 @@ void Creature::SaveToDB(uint32 mapid, uint8 spawnMask)
     WorldDatabase.CommitTransaction();
 }
 
+void Creature::SetFixedMaxHealth(uint32 maxHealth)
+{
+    m_fixedMaxHealth = true;
+    SetMaxHealth(maxHealth);
+    SetHealth(maxHealth);
+}
+
 void Creature::SelectLevel(uint32 forcedLevel /*= USE_DEFAULT_DATABASE_LEVEL*/)
 {
+    m_fixedMaxHealth = false; // a new level or template supplies its own stats
     CreatureInfo const* cinfo = GetCreatureInfo();
     if (!cinfo)
         return;

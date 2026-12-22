@@ -679,6 +679,7 @@ struct TempSpawnSettings
     int32 movegen = -1;
     WorldObject* dbscriptTarget = nullptr;
     uint32 level = 0;
+    uint32 fixedMaxHealth = 0;
 
     // TemporarySpawnWaypoint subsystem
     bool tempSpawnMovegen = false;
