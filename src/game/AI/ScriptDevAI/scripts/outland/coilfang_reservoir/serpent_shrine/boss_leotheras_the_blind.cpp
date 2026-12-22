@@ -107,6 +107,13 @@ struct boss_leotheras_the_blindAI : public CombatAI
         });
     }
 
+    void HandleMovementOnAttackStart(Unit* victim, bool targetChange) const override
+    {
+        // A normal target switch defers chase by one second. That is the
+        // full interval between Whirlwind rolls. Keep the aura's own pause.
+        CombatAI::HandleMovementOnAttackStart(victim, targetChange && !m_creature->HasAura(SPELL_WHIRLWIND));
+    }
+
     ScriptedInstance* m_instance;
 
     uint32 m_finalFormPhase;
