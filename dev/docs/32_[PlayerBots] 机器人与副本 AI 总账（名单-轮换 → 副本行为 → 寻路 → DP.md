@@ -18,6 +18,10 @@
 
 ### 2026-12-22 盲眼者莱欧瑟拉斯机制、个人心魔与开场验证
 
+- 2026-12-22 开场替代首场方案。leotheras.cpp → BinderOpening() 让非坦克退出缚法者的选人范围，近战等待，打断走通用策略。两次实战分别 29.2、28.8 秒解封，缚法者阶段无人阵亡。ReturnPoint() 以出生点为人形归位中心，持怪坦克使用公共带位流程。EncounterTerrainGrid.h → FindTerrainGrid() 提供 180 个静态候选点，公共分配仍检查现有团队、视线、治疗和危险区。试验 22 码外、间隔 5 码，首轮前 20 个后排位置分配成功，4 码内近邻对数按移动包估算由 91 降至 5。原核心下首个恶魔阶段仍无首领伤害，未通关。
+- 2026-12-22 后续实测替代上条的恶魔零输出结论。BotSpecialization.cpp → ResistanceEnchant() 配合角色库 20261222_leotheras_fire_gear.sql，128 档指定术士使用装备页 3。AttackAction.cpp → WaitingForCastThreat() 放行免嘲首领的负责坦克。第 13 场首个恶魔阶段术士持有约 91%，团队对首领造成约 40 万伤害。第 14 场首个恶魔阶段，术士与最近治疗相距约 62 码，倒下前十秒没收到治疗。DpsFsm.cpp → CorrectHealerWorkingPosition() 让负责术士的治疗沿用治疗分工选取站位参照。第 15 场首个恶魔阶段术士存活。
+- leotheras.cpp → RedirectTarget() 在人形失控时选取误导接收者。HunterMisdirection.h → RedirectedShot() 校验实际转移目标，只允许向有效敌人释放的奥术射击和扰乱射击通过对应的接怪与仇恨检查。第 15 场三次误导均在十秒内打出两种射击。首轮停转后首领仍追过治疗，尚未实现稳定接回。
+
 - 开场保留三名缚法者 21806，先分坦再集火。serpent_shrine.cpp → OnCreatureDeath() 在第三名死亡时解封首领。主坦预先靠近本体，解封后按清仇恨流程接手。
 - 2026-12-22 旋风斩。站长确认以每秒随机锁定玩家替代旧版起手与中途追加 10 万仇恨、按效果三分之一概率重抽，以及此前只清当前目标的试验。[台服录像](https://www.youtube.com/watch?v=a_edUvOFVho) 前五轮目标框频繁变化，片速不一。随机选人及起手停留两秒是本服采用的近似，录像无法还原官方仇恨算法。
 - boss_leotheras_the_blind.cpp → LeoWhirlwindAura::OnApply() 只处理 37640 的第一个光环效果。起转暂停追击，12 秒总时长包含原地的两秒。LeoWhirlwindProc::OnEffectExecute() 只处理 37641 的自身效果，第 1 至 11 秒从仇恨列表随机选玩家，允许重复，用 FixateTarget() 临时锁定，第 2 秒恢复追击。2026-12-22 实测修正，boss_leotheras_the_blindAI → HandleMovementOnAttackStart() 在旋风斩期间跳过普通换目标的 1 秒追击延迟。以施法成功至首个非零路程移动包计，修正前 8 轮 2.96–3.06 秒，修正后前 4 轮 2.27–2.29 秒。末跳保留伤害，不再选人。自然结束、提前切恶魔或进入分身阶段均通过移除光环解除锁定、恢复移动开关并重置仇恨。
