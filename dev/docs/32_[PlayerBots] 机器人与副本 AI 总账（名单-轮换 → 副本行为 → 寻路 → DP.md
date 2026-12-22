@@ -16,18 +16,19 @@
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
-### 2026-12-22 盲眼者莱欧瑟拉斯机制核对与首版方案（未实战）
+### 2026-12-22 盲眼者莱欧瑟拉斯机制与个人心魔验证（未开首领）
 
 - 开场保留三名缚法者 21806，先分坦再集火。serpent_shrine.cpp → OnCreatureDeath() 在第三名死亡时解封首领。主坦预先靠近本体，解封后按清仇恨流程接手。
 - boss_leotheras_the_blind.cpp → ExecuteAction() 在旋风斩起手从仇恨表随机选玩家加 10 万仇恨，起手分支没有先清零。LeoWhirlwindProc → OnEffectExecute() 在光环存在时每次效果执行有三分之一概率先清仇恨再随机选玩家加 10 万，可能重复选中同一人。37640 每秒触发 37641，后者有两个范围效果及一个自身效果，脚本未限定效果下标。不能按固定秒数或每秒一次判定来预测转向。光环消失时再次清仇恨。两项脚本已在本地世界库绑定，与 CMaNGOS 上游对应实现一致。
 - 旋风期间全员避开首领附近 10 码，远程安全时输出，收尾按读条和飞行时间停手，主坦接住后恢复。恶魔形态由火抗术士独立站位，用灼热之痛接怪，混乱冲击范围 8 码。心魔按召唤者 GUID 绑定，治疗被点名则临时换人。以本服 InsidiousWhisper → OnInit() 的最多四人为准，30 秒内击杀自己的心魔。低于 15% 分离时主坦接本体、术士接暗影，集火本体。
-- 以上只核对脚本、法术数据和公开攻略，尚未实现机器人策略。参考 [CMaNGOS 上游](https://github.com/cmangos/mangos-tbc/blob/master/src/game/AI/ScriptDevAI/scripts/outland/coilfang_reservoir/serpent_shrine/boss_leotheras_the_blind.cpp) 和 [Icy Veins](https://www.icy-veins.com/tbc-classic/leotheras-the-blind-guide-strategy-abilities-loot)。
+- 本地隔离施加 37676，七组每组四人，每专精一次。30 秒内 16/28 通过。首组无额外治疗，戒律牧通过，奶骑、奶萨、奶德死亡。其余组各留三治疗，武器战、防战、三猎、元素萨、猫德、熊德、恶魔术超时。猎人全程近战，猫熊只用月火和愤怒，奶萨和元素萨大地震击分别收到 12、13 次技能未就绪，武器战末段被保护。未验证首领点名及心控。
+- 首版 leotheras.cpp → Tick() 已接入个人心魔、旋风避让和术士接恶魔。旋风停手暂用剩余 2.5 秒，尚未验证整场开怪及切换。参考 [CMaNGOS 上游](https://github.com/cmangos/mangos-tbc/blob/master/src/game/AI/ScriptDevAI/scripts/outland/coilfang_reservoir/serpent_shrine/boss_leotheras_the_blind.cpp) 和 [Icy Veins](https://www.icy-veins.com/tbc-classic/leotheras-the-blind-guide-strategy-abilities-loot)。
 
 ### 2026-12-22 踏潮者腐蚀之种目标
 
-DpsFsm.cpp → WarlockSeedThreatSafe() 在踏潮策略生效时限定种子主目标为本场首领召唤的鱼人，覆盖职业循环回到首领后的施法路径。原有仇恨、种子归属及爆炸范围检查保持不变。
+2026-12-22 站长撤销种子只准选鱼人的限制。DpsFsm.cpp → TryThreatAllowedAoe() 与 WarlockSeedThreatSafe() 均允许以首领为种子主目标，继续检查自己的种子、仇恨和爆炸覆盖。
 
-旧版团灭场的 66 次种子施放中 3 次选中首领，均在第四波，没有记录到对应爆炸命中鱼人。击杀场的 101 次中 13 次选中首领，对应爆炸命中鱼人 23 次，鱼人作主目标时命中鱼人 661 次。首领附近也能溅射，收紧主目标对清怪速度的净影响待实测。第三波两名术士第 41 秒入墓，另两人第 40.8、42.1 秒才挂上首颗种子。优先观察鱼人进奉献后的种子起手时间。
+旧版团灭场的 66 次种子施放中 3 次选中首领，均在第四波，没有记录到对应爆炸命中鱼人。击杀场的 101 次中 13 次选中首领，对应爆炸命中鱼人 23 次，鱼人作主目标时命中鱼人 661 次。以首领为主目标也能溅射到鱼人。第三波两名术士第 41 秒入墓，另两人第 40.8、42.1 秒才挂上首颗种子。优先观察鱼人进奉献后的种子起手时间。
 
 ### 2026-12-22 踏潮者副熊带怪进奉献
 
