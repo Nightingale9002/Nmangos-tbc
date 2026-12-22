@@ -16,6 +16,13 @@
 >
 > 旧的 `[PlayerBots/内存] 20 bot 配置…` 仍留在 `[内存]` 章（与内存总账互为索引），本章只给指针。
 
+### 2026-12-22 盲眼者莱欧瑟拉斯机制核对与首版方案（未实战）
+
+- 开场保留三名缚法者 21806，先分坦再集火。serpent_shrine.cpp → OnCreatureDeath() 在第三名死亡时解封首领。主坦预先靠近本体，解封后按清仇恨流程接手。
+- boss_leotheras_the_blind.cpp → ExecuteAction() 在旋风斩起手从仇恨表随机选玩家加 10 万仇恨，起手分支没有先清零。LeoWhirlwindProc → OnEffectExecute() 在光环存在时每次效果执行有三分之一概率先清仇恨再随机选玩家加 10 万，可能重复选中同一人。37640 每秒触发 37641，后者有两个范围效果及一个自身效果，脚本未限定效果下标。不能按固定秒数或每秒一次判定来预测转向。光环消失时再次清仇恨。两项脚本已在本地世界库绑定，与 CMaNGOS 上游对应实现一致。
+- 旋风期间全员避开首领附近 10 码，远程安全时输出，收尾按读条和飞行时间停手，主坦接住后恢复。恶魔形态由火抗术士独立站位，用灼热之痛接怪，混乱冲击范围 8 码。心魔按召唤者 GUID 绑定，治疗被点名则临时换人。以本服 InsidiousWhisper → OnInit() 的最多四人为准，30 秒内击杀自己的心魔。低于 15% 分离时主坦接本体、术士接暗影，集火本体。
+- 以上只核对脚本、法术数据和公开攻略，尚未实现机器人策略。参考 [CMaNGOS 上游](https://github.com/cmangos/mangos-tbc/blob/master/src/game/AI/ScriptDevAI/scripts/outland/coilfang_reservoir/serpent_shrine/boss_leotheras_the_blind.cpp) 和 [Icy Veins](https://www.icy-veins.com/tbc-classic/leotheras-the-blind-guide-strategy-abilities-loot)。
+
 ### 2026-12-22 踏潮者腐蚀之种目标
 
 DpsFsm.cpp → WarlockSeedThreatSafe() 在踏潮策略生效时限定种子主目标为本场首领召唤的鱼人，覆盖职业循环回到首领后的施法路径。原有仇恨、种子归属及爆炸范围检查保持不变。
