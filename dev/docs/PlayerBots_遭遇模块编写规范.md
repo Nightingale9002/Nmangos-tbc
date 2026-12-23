@@ -58,6 +58,9 @@
 - `EncounterCombat.cpp → PickupFor()` 返回 Default 时继续公共仇恨判断，Wait 要求等待指定坦克，Proceed 放行本次接怪检查。放行不替代其他施法检查。
 - `EncounterCombat.cpp → RedirectThreat()` 区分公共处理、专属策略等待和已经施放。只有 Default 可以继续尝试公共误导。
 - 第一批迁移盲眼者、馆长、邪蹄和利爪之王艾吉斯的直接调用，清除王子未使用的 include。海度丝和踏潮者的奉献条件合入同一判断。DpsFsm.cpp 仍有其他首领直接依赖。
+- 第二批将海度丝、鱼斯拉和踏潮者的直接调用移到共享接口。DpsFsm.cpp 直接引用的首领头文件由 9 个减至 6 个，施法准入和站位等公共头仍有间接依赖。
+- `EncounterCombat.cpp → DamageTargets()` 先问踏潮者的群攻条件，再问鱼斯拉岗位。AreaFirst 允许先尝试群攻，失败后仍打指定目标。Hold 表示当前机制禁止普通选怪，Default 表示继续普通选怪。鱼斯拉的同岛、近战、射程、视野和仇恨筛选留在 `lurker.cpp → DamageFocus()`，只有岗位生效才查询优先目标。
+- `EncounterCombat.cpp → TankTargets()` 通过 ownsTargets 区分未接管和接管后暂时没有怪。鱼斯拉下潜和踏潮者接怪期间，专属列表即使为空也不会触发普通敌人扫描。仇恨、漏怪与候选顺序仍按本轮状态计算。
 - 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读和灵魂石候选优先级。该测试不加载地图、数据库或施法引擎。
 
 ### Boss 爆发的归属（2026-12-12）
