@@ -54,6 +54,8 @@
 已有共享机制优先复用。职业循环需要询问遭遇策略时，先看 PlayerBots 的 `EncounterCombat.h`。跨首领决策由 `EncounterCombat.cpp` 汇总，单个首领专用的接口可直接在该首领已有的 .cpp 中实现，职业代码保留选技能、施法和动作优先级。首领专属阶段状态、目标识别和计时仍归各自的实现文件。公共接口用前置声明，避免调用方为了解一个判断而引入整套首领头文件。
 
 - `EncounterCombat.cpp → PickupFor()` 返回 Default 时继续公共仇恨判断，Wait 要求等待指定坦克，Proceed 放行本次接怪检查。放行不替代其他施法检查。
+- `EncounterCombat.h → ThreatFor()` 同时返回伤害准入和是否参与仇恨控制。Default 继续公共判断，Allow 沿用免疫检查，Hold 停手。调用方只在 Applies() 成立时读取 control。副坦和误导接收者的具体计算留在 `gruul.cpp → ThreatFor()`。
+- `EncounterCombat.h → PrepareHealing()` 每轮返回无需预铺、只预铺坦克或全团预铺。首领实现负责判断机制窗口。公共治疗执行器仍负责急救优先级、法术选择和蓝量限制。
 - `EncounterCombat.cpp → RedirectThreat()` 区分公共处理、专属策略等待和已经施放。只有 Default 可以继续尝试公共误导。
 - 第一批迁移盲眼者、馆长、邪蹄和利爪之王艾吉斯的直接调用，清除王子未使用的 include。海度丝和踏潮者的奉献条件合入同一判断。DpsFsm.cpp 仍有其他首领直接依赖。
 - 第二批将海度丝、鱼斯拉和踏潮者的直接调用移到共享接口。DpsFsm.cpp 直接引用的首领头文件由 9 个减至 6 个，施法准入和站位等公共头仍有间接依赖。
