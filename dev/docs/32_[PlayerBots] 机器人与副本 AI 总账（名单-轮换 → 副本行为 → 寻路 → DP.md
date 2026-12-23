@@ -5360,3 +5360,7 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - gruul.cpp → NormalCandidates() 优先使用整团排好的远程和治疗坐标。DriveNormal() 普通候选点间距从 4 码恢复为 8 码，普通和碎裂到位采用公共 XY 判断。BuildNormalLayout() 战中优先局部修正超出射程的半径。NormalHazards() 将近战禁区作为地面寻路障碍。
 - Route() 对无地面高度的短步候选尝试半程并重新评估路径及伤害，限制向门外移动。WaitAtClosedGate() 仅为本场已经进门的成员执行避险和原生回场寻路。禁止穿门，原生路径失败时仍可能无法回场。
 - 云端实例 7 首轮碎裂死 4 人，晚于首轮才出现整团布局失败。提取旧战斗 25 个规划点及门口坐标做离线几何回归通过。尚未实战验证。
+
+### 2026-12-24 地狱火典狱官按精英小怪处理
+
+- BotCombatRank.h → IsTrashOverride() 仅对 18829 生效。PartyPositionCoordinator.h → IsBossLike() 和 BossHealingThreat.h → IsBoss() 均优先排除该条目。机器人在自动爆发、开怪、分坦、治疗和职业技能选择时按精英小怪处理。核心模板仍为世界首领等级，保留原有免疫、伤害和尸体规则。玛瑟里顿及导魔者维持原判定。
