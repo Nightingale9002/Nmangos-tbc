@@ -5333,3 +5333,12 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - karathress.cpp → CanAssist() 只给本人护卫已离场的副坦放行首领协助输出。主坦须持有正仇恨且为当前受害者，副坦遵守公共仇恨上限，无嘲讽和接管权。DpsFsm.cpp → TickTankFsm() 在熊坦无攻击者时检查治疗激活需求，确保有足够法力变回熊。
 - leotheras.cpp → Tick() 旋风斩期间先避险，再占用移动权限。治疗原地施法，没能施法也不交回常规追人逻辑。取消末 6 秒主动回位，TrackSpin() 保留坦克跟转距离，取消末 1 秒贴身追击。停转后恢复接怪和补距离。
 - 验证范围为离线地形、协助判定和旋风移动分支检查，未重新开战。
+
+### 2026-12-24 盲眼者开怪、分身与转场性能
+
+- 12 月 23 日晚至 24 日凌晨云端毒蛇神殿的三场盲眼者战斗，两场出现恶魔分身。从分身首条战斗事件起，37641 分别造成 8、15 次死亡。最后一场击杀记录为法术 11，不作为正常通关验收。两次真人猎人心魔期间，云端对该连接分别有 11014、8515 毫秒收包空档，随后集中收到客户端时间戳递增的移动指令。同一时间服务器仍持续发包，没出现对应世界慢帧。不能只凭服务器侧日志判断延迟发生在哪一段。第一次点名同秒还收到保护祝福 10278。
+- PullActions.cpp → PullRequestAction::Execute() 通过 EncounterGroupRuntime.cpp → ResolveTarget() 将被放逐的首领解析为附近可攻击缚法者，再使用统一开怪校验。leotheras.cpp → RecallPet() 检查拟攻击目标、主人与宠物现有目标，缚法者阶段禁止派宠和自动反击。
+- leotheras.cpp → SoulstoneReserved() 在首领未完成时保留两份可用配额，已绑定则另留一份，受实际供给、距离和物品冷却约束。EncounterCombat.cpp → AllowsProtection() 阻止机器人向心魔中的物理职业施放保护祝福，包括真人目标。
+- leotheras.cpp → AssistBoss() 让空闲坦克在持怪人确定且仇恨允许时协助输出。BringIn() 替代此前人形完全原地接怪的方案，稳仇恨后距中心超过 25 码时回拉，首领到 18 码内或持怪人到 12 码内收手。准备旋风、变身和 P3 不强拉。Tick() 取消 P3 全面关闭外围避让的旧规则，远程和治疗沿用 26 码，近战在最早旋风前 3 秒退到 15 码，实际旋风继续按追击方向躲避。术士坦克负责分身，持怪人优先接怪。
+- 深水领主灭团后的恢复期，单次 AI 更新记录到 37、131、249 次站位查路。GenericSpellActions.cpp → ReachPartyMemberToResurrectAction::Execute() 复用公共续查状态，单次搜索最多查 8 条路线。转场期间另有耗时集中于非战斗决策尾部，MovementActions.cpp → Follow() 和 FollowActions.cpp → isUseful() 在团队副本跳过可选的随机跳跃捷径搜索，保留主动跳跃及跨落差处理。尚未实测归因比例或优化幅度。
+- 离线覆盖缚法者选取、宠物召回、灵魂石配额、心魔保护、阶段避让与复活搜索续查。未重新开战，未部署。
