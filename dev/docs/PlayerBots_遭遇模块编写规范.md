@@ -14,7 +14,7 @@
    `EncounterSpreadPolicy.h → PositionRules()` / `Profiles()` / `AbilityRules()` 加一行数据，不写代码。
 
 3. **共享机制函数**
-   多个 boss 共享同一行为（跑出光环、换位、集火分配）时，在 `EncounterPositioning.h → mechanics::`
+   多个 boss 共享同一行为（跑出光环、换位、集火分配）时，在 `EncounterPositioning.cpp → mechanics::`
    写一个可复用函数，多家引用；不按 boss 复制。
 
 4. **专属目录**
@@ -24,21 +24,19 @@
    playerbot/encounters/<boss>/
      <boss>.h    ← 唯一公共接口，只放外部真正调用的声明/常量
      <boss>.cpp  ← 实现主体
-     movement.h / bomb_grid.h / slows.h … ← 内部子头，仅本目录或 <boss>.cpp include
    ```
 
-   外部（`DpsFsm.cpp`、`PossibleAttackTargetsValue.cpp`、`BossBurstControl.h`、`PartyPositionActions.cpp` 等）
-   **只允许 include `<boss>.h`**，不得直接 include 内部子头。
+   外部需要首领接口时只引用 `<boss>.h`。职业循环通过 `EncounterCombat.h` 调用遭遇决策。
 
 升级门槛：先在实战/日志里确认通用方案确实不行，再升表；表不够再升机制函数；只有出现“阶段/序列/点名队列”才建目录。禁止“先建模块再找用途”（Vexallus 式过度实现）。
 
 ## 二、文件与头文件约定
 
 - 一个 boss 一个目录，目录名 = boss（小写，如 `janalai/`、`maulgar/`）。
-- **一个公共头 + 一个 cpp**：多份内部头合并进 `<boss>.cpp`（匿名命名空间或同目录内部头），不要合并成一个大而全的头文件——header-only 会被 `DpsFsm.cpp` 这类大 TU 整体 include，改一行重编一大片。
+- **一个首领仅一份 .h 和一份 .cpp**（2026-12-23，替代允许按功能增加内部子头的旧约定）。专属逻辑与私有辅助函数放入同一 .cpp，可以用匿名命名空间隔离。已有额外文件随对应首领迁移时整理。
 - 例外：模板/必须 inline 的热路径小函数可以留在公共头；其余全部下沉。
 - 公共头只声明外部实际调用的函数；被多个 TU 调用的普通函数改为非 inline、在 cpp 定义。
-- 参考已有成对结构：`NightbaneTactics.h/.cpp`、`NalorakkTactics.h/.cpp`。
+- 参考 `encounters/kargath/kargath.h` 与 `kargath.cpp`。场地参数、进场、坦克拉位、剑刃之舞与目标判断归属该目录，公共站位表注册 `kargath::Formation()`。
 - 0KB/空壳文件（如 `MaulgarTargetPolicy.h`）直接删除，不保留占位。
 
 ## 三、Boss/Add 查找（硬性）
@@ -64,6 +62,7 @@
 - 第三批将凯尔萨斯的飞行和凤凰目标准入、妖术领主的开怪准备与防御窗口、祖尔金的群驱选点和施法排序移入 EncounterCombat。DpsFsm.cpp 直接引用的首领头文件由 6 个减至 3 个，剩余莫加尔、埃基尔松和加亚莱。群驱只检查能提高覆盖人数的落点，同分保留先到的可施法点。施法排序先比较周期伤害类别，再比较单位占用时间的伤害，同分保留原顺序。
 - 第四批将莫加尔的定时开怪、护盾与角色走位归入 council，埃基尔松的骑乘、集怪与减速归入 gauntlet，加亚莱的收怪波次、幼龙优先级和种子目标排序归入 waves。DpsFsm.cpp 已无直接引用的 encounters/ 首领头文件。公共头仍有间接依赖，职业循环仍负责技能执行与部分专属分支。新增判断优先合并进同一决策，避免在职业循环中拼接首领内部状态。
 - 第五批将 council、gauntlet、waves 的实现分别放回 maulgar.cpp、akilzon.cpp、janalai.cpp，共享声明仍在 EncounterCombat.h。TargetCastAdmission.h 和 BossBurstControl.h 只暴露调用契约与必要的作用域状态，准入、爆发检查的实现分别放在同名 .cpp。调用方自行引入实际使用的类型，不通过这些公共头转引首领策略。以 WSL 编译器生成的 DpsFsm.cpp.o.d 统计，间接引用的首领目录由 14 个减到 12 个，去除了海度丝和莫加尔。
+- 第六批将公共站位执行与机制状态移入 EncounterPositioning.cpp，EncounterPositioning.h 保留调用接口和必要类型。夜之魇的空中阶段与接怪、卡加斯的单目标和救场规则由对应首领的 .cpp 实现，职业循环通过 airphase 和 arena 调用。旧 KargathArena.h 已删除。
 - 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读、灵魂石候选优先级、群驱覆盖边界、施法优先级、群体救场门槛、幼龙优先级和种子目标排序。同时检查施法回调签名与默认参数。该测试不加载地图、数据库或施法引擎。
 
 ### Boss 爆发的归属（2026-12-12）
@@ -115,7 +114,7 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 
 - 通用档 boss 无需任何注册即可正常战斗（默认路径不要求 boss 专属代码）；
 - 新增/修改 boss 时，先判定档位并写清理由（通用/表/机制/目录）；
-- 公共头保持最小；改 boss 实现不触发 `DpsFsm.cpp` 重编（或至少不因内部子头变化触发）。
+- 公共头保持最小；仅改首领 .cpp 时不应触发 `DpsFsm.cpp` 重编。
 
 禁止：
 
