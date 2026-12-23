@@ -51,6 +51,15 @@
 - 参考实现：`JanalaiTactics.h → ArenaCreatures()`（2026-12-05 用该模式替换了 4 处全图遍历）、`EncounterGroupRuntime.cpp → EnsureCombatReady()`（已知 GUID → 队友交战对象 → 120 码有界扫描）。
 - 多候选取“最低 GUID/最近者”的语义要保留，不能改成“第一个命中”。
 
+### 职业循环与遭遇判断（2026-12-23）
+
+已有共享机制优先复用。职业循环需要询问遭遇策略时，先看 PlayerBots 的 `EncounterCombat.h`。由 `EncounterCombat.cpp` 调用对应首领的公共接口，职业代码保留选技能、施法和动作优先级。首领专属阶段状态、目标识别和计时仍归各自的实现文件。公共接口用前置声明，避免调用方为了解一个判断而引入整套首领头文件。
+
+- `EncounterCombat.cpp → PickupFor()` 返回 Default 时继续公共仇恨判断，Wait 要求等待指定坦克，Proceed 放行本次接怪检查。放行不替代其他施法检查。
+- `EncounterCombat.cpp → RedirectThreat()` 区分公共处理、专属策略等待和已经施放。只有 Default 可以继续尝试公共误导。
+- 第一批迁移盲眼者、馆长、邪蹄和利爪之王艾吉斯的直接调用，清除王子未使用的 include。海度丝和踏潮者的奉献条件合入同一判断。DpsFsm.cpp 仍有其他首领直接依赖。
+- 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读和灵魂石候选优先级。该测试不加载地图、数据库或施法引擎。
+
 ### Boss 爆发的归属（2026-12-12）
 
 Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放在对应 `encounters/<boss>/<boss>.cpp`。共享 `BossBurstControl` 只负责调用顺序和通用准入；`DpsFsm` 只传入既有职业动作与施法能力，不保存 Boss 身份或阶段判据。Curator、Prince、Kaelthas、Vexallus、Maulgar 已按此拆分。
