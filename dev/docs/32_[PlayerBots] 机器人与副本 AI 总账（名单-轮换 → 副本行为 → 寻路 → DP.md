@@ -5354,3 +5354,9 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 
 - PartySupply.h → TickRitual() 在战前和就位确认后均可协助真人或机器人术士。灵魂之门 181622 复用 UseMeetingStoneAction.cpp → IsRitualHelper()，按缺额和距离选择可用机器人，已参与者不重复点击。替代此前按队伍顺序固定选择两人的规则。
 - PlayerbotAI.cpp → CancelSoulPortal() 在拉怪准备或同地图队员进战时取消机器人 29893 读条及引导，真人不受影响。PendingSupply() 不再为开怪等待灵魂之门，法师餐桌仍沿用原规则。
+
+### 2026-12-24 格鲁尔站位与门口避险
+
+- gruul.cpp → NormalCandidates() 优先使用整团排好的远程和治疗坐标。DriveNormal() 普通候选点间距从 4 码恢复为 8 码，普通和碎裂到位采用公共 XY 判断。BuildNormalLayout() 战中优先局部修正超出射程的半径。NormalHazards() 将近战禁区作为地面寻路障碍。
+- Route() 对无地面高度的短步候选尝试半程并重新评估路径及伤害，限制向门外移动。WaitAtClosedGate() 仅为本场已经进门的成员执行避险和原生回场寻路。禁止穿门，原生路径失败时仍可能无法回场。
+- 云端实例 7 首轮碎裂死 4 人，晚于首轮才出现整团布局失败。提取旧战斗 25 个规划点及门口坐标做离线几何回归通过。尚未实战验证。
