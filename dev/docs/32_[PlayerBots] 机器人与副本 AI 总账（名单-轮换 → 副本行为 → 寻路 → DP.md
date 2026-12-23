@@ -5306,5 +5306,7 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 
 ### 2026-12-23 高压阶段保血与深水领主站位
 
-- HealingStrategy.cpp → MaintainRaidHealth() 统一激活灾难之箭全程、格鲁尔碎裂准备期、玛瑟里顿首次低于 30% 后至观察到 36449 击倒的阶段。沿用专职分工和急救顺序，血量低于 85% 的队员进入优先补满队列，术士低于 95% 暂停生命分流。两个阈值为初值。magtheridon.cpp → Refresh() 按本次战斗记录落石状态，避免后续反复触发。
+- HealingStrategy.cpp → RaidHealth() 统一激活灾难之箭全程、格鲁尔碎裂准备期、玛瑟里顿首次低于 30% 后至观察到 36449 击倒的阶段。沿用专职分工和急救顺序，血量低于 85% 的队员进入优先补满队列，2026-12-23 后续修订用分阶段参数替代原有统一 95% 分流阈值。magtheridon.cpp → Refresh() 按本次战斗记录落石状态，避免后续反复触发。
 - karathress.cpp → Tick() 使用的第二个法师点和一处治疗点分别移至 (469,-564) 和 (481,-555)。原点高度与地表采样分别相差 4.30、3.97 码。全部 29 个站位采样误差小于 0.15 码。Windows 和 WSL Release 通过，离线验证落石触发、结束、重开，未追加副本实战。
+- HealingStrategy.h → RaidHealthPolicy 分开设置团疗优先线、是否允许主动耗血和施法前最低血量。EncounterCombat.cpp → EncounterSpell::AllowsStart() 检查消耗生命值的法术、生命分流和暗言术：灭。格鲁尔碎裂准备期和玛瑟里顿转阶段落石期间即使满血也不放行。
+- karathress.cpp → ObserveLaunch() 从本体的灾难之箭施法包提取发射时刻和目标。发射后不足 5 秒、非本次点名者、血量至少 80% 时允许主动耗血，其余时间禁用。回放四场共 134 次发射，最短发射间隔 10.008 秒。弹道距离不同会缩短相邻伤害间隔。双端编译、点名和时间及血量边界离线检查通过，未追加实战。
