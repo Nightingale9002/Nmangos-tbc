@@ -5253,3 +5253,12 @@ PullActions.cpp → PullRequestAction::Execute()、ReachPullAction::Execute()。
 ### 2026-12-23 近战选怪时检查背后危险
 
 DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee() 共用 SafeRearPoint()。替代同档无条件保留当前受害者。近战输出在标记与仇恨优先级相同时优先选背后无危险的目标，选怪只读取已有危险区。强制目标或仅剩一个目标时，正后方危险则通过公共寻路找安全侧后方。保留坦克和远程选怪规则。抽取比较函数以模拟对象跑 48 组排序用例通过，未实战。
+
+### 2026-12-23 多坦开怪、拉回和击退回位
+
+- PlayerbotAI.cpp → UpdatePlayerPullFollow() 和 PullActions.cpp → SetPullEscort()。手动开怪唤醒同队机器人坦克，副坦跟随距离按 2 码处理，替代副坦沿用全团 30 码掉队距离的规则。保留已有的开怪集结、职责站位和单人起手。
+- TankSplit.cpp → OpeningShares()。手动开怪前 8 秒内，副坦按实际负载分摊正在攻击开怪坦克的怪。按 GUID 稳定分工，每次给每名副坦最多分一个新目标，接手后重新计算。保留点名怪、指定归属和控制保护。DpsFsm.cpp → TickTankGather() 将这次接怪交还坦克循环，避免集结移动先消耗整轮。只在真实接战后分配，不预先攻击空闲邻怪。
+- TankPullOrders.h → ShareReturn() 和 PositionAction.cpp → SyncAssignedPullback()。pullback 与 pullback go 由一名坦克确认后给同队同实例、存活并获授权的其他机器人坦克下达同点回位命令，替代仅单坦回位。副坦订单没有开怪目标。战斗中拉回不拉新怪，脱战的 pullback 仍只有一个起手者。设置集结点仍要求 60 码内。
+- PlayerbotAI.cpp → UpdateAI() 与 DpsFsm.cpp → ReturnAfterKnockback()。从服务器击退轨迹取起点，连续击退保留首次起点。落地后 8 秒有效期内经公共移动回位，XY 误差 1 码算到达。换目标、落水、危险原点及机制站位等条件下让位。
+- DpsFsm.cpp → FsmAreaCanAffect()、CastChecked()、TickHunterMaintain()。同轮按技能和主目标记录会破控的链式攻击。多重射击被拒后不重复尝试同一目标，保留平射窗口并继续尝试合适的单体技能，下一轮重新检查。
+- 验证限于 Windows x64 Release 和 Ubuntu-20.04 Release 及离线模拟。三坦 1 至 36 怪模拟假设每次接手都成功，未模拟威胁增长、嘲讽抵抗和地图。回位与多重射击用模拟对象验证分支，未实战。
