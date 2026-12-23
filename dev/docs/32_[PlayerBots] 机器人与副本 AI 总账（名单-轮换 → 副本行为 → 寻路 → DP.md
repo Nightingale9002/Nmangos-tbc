@@ -5234,3 +5234,22 @@ AttackAction.cpp → CompleteSpellThreat() 按 SpellEffects.cpp → EffectSchool
 - DpsFsm.cpp → TryMeleeRescue() 复用队伍救援与近战可及性判断，非坦克成为怪物当前目标且进入其近战距离时可用制裁、猛击、保护或压制，和正常坦克减伤门分开。PaladinActions.cpp → PlanPaladinBlessings() 和备用分配逻辑同时阻止单体祝福及同职业强效祝福覆盖保护。BotSpecialization.cpp → FindFixedGearLoadout() 在防骑底装上给指定收怪防骑替换 7 件和对应附魔。hydross.cpp → PreparingTransition() 两相均改成第三层后 10 秒开始拉，替代距离估算，实际印记间隔会波动。
 - Windows x64 Release 与 WSL Ubuntu-20.04 构建通过。一次本地实战，防骑实际穿齐 7 件，制裁和猛击命中换相怪，保护约 65% 血生效，294.5 秒压制命中非坦克。前 3 波平均 24.4 秒，非坦克承伤 49814。444.49 秒灭团，首领剩 15.87%。401.8、403.1 秒两人倒于自然怪，401.254 至 409.498 秒自然熊只有持续回血和盾、无新直接治疗命中。约 409 秒四名治疗余蓝 2%～6%，奶德 44%、戒律牧 19%。奶德 402.1 和 408.4 秒治疗冰熊，戒律牧 407.4 秒给自然熊盾。自然熊 409.6 秒倒，冰熊 422.2 秒倒，随后首领反复跨线，最多同时记录到 28 只小怪。站位分配 39 次，中位 6.825 ms，最大 13.534 ms，分配记录 frame_ms 最大 43。另有战中地形处理 510 ms、战后会话处理 2301 ms，不计入分配耗时。10 刷点清场，室外两遍各 25 人，26 人离线且无组。
 - 单发伤害和全程秒伤分开判断。上一场元素萨按可见装备增益估算自然法伤 1040，按公开 TBC WoWSims 闪电箭 571～652、系数 0.794、震荡 5% 推算普通伤害约 1467～1552，实测无抵抗非暴击 1466～1562。未取得真人同状态面板和逐击对照，不由此推断全服伤害。参考 https://github.com/wowsims/tbc/blob/master/sim/shaman/lightning_bolt.go 和 https://github.com/wowsims/tbc/blob/master/sim/shaman/electric_spell.go 。
+
+### 2026-12-23 酸液喷射临时避让
+
+替代旧的点名非坦克不限距离跑出整圈、未点名先向外跑的做法。夸格米拉普通和英雄沿用战前分散及引导外容量分配。幽暗沼泽巨人仅在实际引导 38971 时进入公共追踪锥处理，其他技能组合不占用阵型。
+
+- PartyPositionCoordinator.h → TrackedConeEnemy()、TcFindEvadePoint()、TcExitPath()。以当前朝向和点名方向的并集判断危险。点名坦克稳住，其他点名者只沿径向后撤，按当前跑速最多跑两秒，预计出圈后还需剩至少一秒引导。路径折返、偏离或距离不足则持位。
+- QuagmirranGeometry.h → SprayExits()。未点名者在左右边界和径向出口之间按可行路径长度选点，坦克只侧移并维持近战距离。已安全的队员继续施法。
+- DpsFsm.cpp → TickTrackedConePositionOwned()、HealCollectTargets()、TickSurvivalInstants()、RecallPetToFollow()。持位时允许治疗输出，圈内点名者的治疗目标提高到满血。盗贼、牧师、法师和德鲁伊尝试相应自保。宠物召回优先找安全队员。
+- 双端离线几何测试和 57600 组角度、距离组合通过。未做副本实战，地图遮挡、宠物移动和实际命中跳数待实测。
+
+### 2026-12-23 手动 pull 远距离接近
+
+PullActions.cpp → PullRequestAction::Execute()、ReachPullAction::Execute()。真人向坦克下达 pull 或 pull rti，指定目标在同一实例且对下令者可见时，允许从坦克可见距离之外开始接近。保留敌对、可攻击、归属、目标策略和开怪准备检查。push 和自主选怪沿用原准入范围。
+
+远程起手先以原生非战斗 MoveChase 缩短距离，射程内仍无视线才搜索附近施法点。替代原来仅扣目标战斗触及的算法。带目标的技能射程已包含双方触及，先按原规则预留两码，再扣除双方触及换算追击偏移。普通距离回退使用双方包围半径换算中心距。最小射程内的近战回退保持零偏移。离线 960 组距离分支通过，未做游戏实测。
+
+### 2026-12-23 近战选怪时检查背后危险
+
+DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee() 共用 SafeRearPoint()。替代同档无条件保留当前受害者。近战输出在标记与仇恨优先级相同时优先选背后无危险的目标，选怪只读取已有危险区。强制目标或仅剩一个目标时，正后方危险则通过公共寻路找安全侧后方。保留坦克和远程选怪规则。抽取比较函数以模拟对象跑 48 组排序用例通过，未实战。
