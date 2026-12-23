@@ -68,6 +68,9 @@
 - 第七批将仍依赖首领实现的分坦、仇恨、逃跑和站位函数移入对应 .cpp。德莉希亚和妖术领主共用 partycontrol::ControlTask，职业循环通过 EncounterCombat 处理控制任务与能量目标，通过 EncounterTactics 获取分组输出目标。WSL 编译器生成的 DpsFsm.cpp.o.d 中已无 encounters/ 头文件。该结果只说明编译依赖已移除，职业循环仍有专属执行分支。
 - 第八批（2026-12-23）将祖尔金专属战斗接口归入现有 zuljin.cpp。治疗循环用 ReservedDispelAura() 跳过已预留群驱的麻痹。PlanGroupDispel() 负责选择牧师、同波去重、检查覆盖和排序单驱目标。群驱已分配但只能瞬发或覆盖不足两人时不改为单驱。DpsFsm.cpp 负责执行、保护正在读条的治疗，并且只在群驱施放成功后更新时间。
 - 第九批（2026-12-23）将加亚莱每波进入奉献范围的计数、种子宿主筛选和孵化者控制目标判断归入 janalai.cpp。计数跟随接怪坦克，换实例、换波或脱战清空。术士需 15 只，其他输出需 10 只。DpsFsm.cpp 保留职业施法和种子仇恨预算。加亚莱和踏潮共用 EncounterCombat.cpp → TryBlizzardSlow()，由遭遇选择落点、范围内待减速怪物和技能等级，统一核对天赋、未减速目标数量和公共区域施法准入。
+- 第十一批（2026-12-23）更新第二批的依赖结论。DpsFsm.cpp、AttackAction.cpp、TargetCastAdmission.cpp、PullActions.cpp、PartyPositionActions.cpp 均应保持对 playerbot/encounters/ 下头文件的直接和间接依赖为零。Windows 查 Release 的 CL.read.1.tlog，Linux 查对应的 .o.d。公共遭遇实现文件可以引用具体首领头。
+- 施法准入按每个实际受击目标构造一次 EncounterSpell，保留施法者、控制者、效果掩码和直接目标标记。EncounterCombat.cpp → EncounterSpell::Opening()、PriorityTarget()、ReservedTarget() 返回空值时继续后续检查，返回 false 时立即拒绝，返回 true 时立即放行。公共控制、仇恨、误伤等检查按原顺序穿插执行。
+- 站位时通过 EncounterPositioning.cpp → SlotContext() 读取一次风暴与摩摩尔状态。akilzon.cpp → PlanAdvance() 负责集结路线，zuljin.cpp → CheckReturn() 复查原返程路线。Default 走原公共流程，Blocked 拒绝路线，Ready 表示可执行或可沿用。移动和打断施法由 PartyPositionActions.cpp 统一执行。
 - 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读、灵魂石候选优先级、群驱覆盖边界、施法优先级、群体救场门槛、幼龙优先级和种子目标排序。同时检查施法回调签名与默认参数。该测试不加载地图、数据库或施法引擎。
 
 ### Boss 爆发的归属（2026-12-12）
