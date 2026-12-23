@@ -5342,3 +5342,10 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - leotheras.cpp → AssistBoss() 让空闲坦克在持怪人确定且仇恨允许时协助输出。BringIn() 替代此前人形完全原地接怪的方案，稳仇恨后距中心超过 25 码时回拉，首领到 18 码内或持怪人到 12 码内收手。准备旋风、变身和 P3 不强拉。Tick() 取消 P3 全面关闭外围避让的旧规则，远程和治疗沿用 26 码，近战在最早旋风前 3 秒退到 15 码，实际旋风继续按追击方向躲避。术士坦克负责分身，持怪人优先接怪。
 - 深水领主灭团后的恢复期，单次 AI 更新记录到 37、131、249 次站位查路。GenericSpellActions.cpp → ReachPartyMemberToResurrectAction::Execute() 复用公共续查状态，单次搜索最多查 8 条路线。转场期间另有耗时集中于非战斗决策尾部，MovementActions.cpp → Follow() 和 FollowActions.cpp → isUseful() 在团队副本跳过可选的随机跳跃捷径搜索，保留主动跳跃及跨落差处理。尚未实测归因比例或优化幅度。
 - 离线覆盖缚法者选取、宠物召回、灵魂石配额、心魔保护、阶段避让与复活搜索续查。未重新开战，未部署。
+
+### 2026-12-24 莫加尔分组开怪与换坦
+
+- DpsFsm.cpp → WaitForOpeningPickup() 让分组误导猎人先执行就位，保留原有就位检查和 10 秒倒数。PrepareForPull() 对同一命令和目标每名机器人只做一次准备重置，连续 30 秒未刷新则失效。
+- maulgar.cpp → TickWhirlwind() 让主坦留在分组接怪点等误导，击退或旋风后回原点。UpdateOffTanks() 让两名副坦互换召唤者和先知职责。死亡缠绕时立即换，衰变暂按 3 层且接手者层数更低时换。FelStalkerToBanish() 保留本人的有效放逐，跳过视线受阻的目标。
+- CombatCooldowns.cpp → BurstTarget() 限制副本自动进攻爆发的怪物目标。EncounterGroupRuntime.cpp → Update() 提前检查刷新间隔，自动接近和绕背复用分批寻路。
+- 离线检查覆盖换坦、爆发和重复准备。倒数、放逐时延、换坦阈值和帧耗时待实战验证。
