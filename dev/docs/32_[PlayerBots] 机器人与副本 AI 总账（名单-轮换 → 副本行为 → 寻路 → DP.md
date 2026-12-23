@@ -5303,3 +5303,8 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - EncounterGroupRuntime.cpp → BuildRaidReadyDuties() 所在的就位流程绑定本体和三名护卫，护卫先入战也沿用职责。karathress.cpp → Bind()、TankTargets()、Tick() 由防骑兼拉本体、猎人及宠物，两熊分别拉萨满和卡莉蒂丝。卡莉蒂丝侧配盗贼和治疗，团疗跨组支援，法师兼顾反制。普通追击在接稳前可用。开场两名猎人分别在进战后约 1.5、3.4 秒打出奥术射击。
 - karathress.cpp → Focus() 优先处理射程内飞火图腾，然后猎人、萨满、卡莉蒂丝、本体。盗贼留在卡莉蒂丝侧。AttackAction.cpp → WaitingForCastThreat() 放行已标忽略仇恨的图腾。DpsFsm.cpp → TryDamageLayers() 把明确的单体要求传入 AoeCount10() 和 AoeCount30()。调整前后两场前 90 秒四术士对猎人记录伤害合计从 10840 变为 240831，队员和战况不同。
 - 本地 128 档 3 坦 7 治疗 15 输出，复核 10 个清场刷点及巨人衍生的潜伏者 22347，25 人就绪。三护卫在 82.9、154.8、245.4 秒归零，本体 488.3 秒归零，实例 2 的进度为 0 3 0 3 0 0。共 4 次阵亡，结束时 22 人存活。前三次致死技能为 38441，末次为 38296。火法前段仍长时间处于 Approach。双遍召唤 25 人，含观察者 26 人全部离线且无队伍。Windows x64 Release、WSL Ubuntu-20.04 Release 通过，未上线。
+
+### 2026-12-23 高压阶段保血与深水领主站位
+
+- HealingStrategy.cpp → MaintainRaidHealth() 统一激活灾难之箭全程、格鲁尔碎裂准备期、玛瑟里顿首次低于 30% 后至观察到 36449 击倒的阶段。沿用专职分工和急救顺序，血量低于 85% 的队员进入优先补满队列，术士低于 95% 暂停生命分流。两个阈值为初值。magtheridon.cpp → Refresh() 按本次战斗记录落石状态，避免后续反复触发。
+- karathress.cpp → Tick() 使用的第二个法师点和一处治疗点分别移至 (469,-564) 和 (481,-555)。原点高度与地表采样分别相差 4.30、3.97 码。全部 29 个站位采样误差小于 0.15 码。Windows 和 WSL Release 通过，离线验证落石触发、结束、重开，未追加副本实战。
