@@ -5372,3 +5372,8 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - EncounterGroupRuntime.cpp → PublishReady() 在团队就位确认时用机器人密语通知已分配的真人坦克、治疗、误导等职责。临时战斗分工不重复密语。
 - DpsFsm.cpp → WaitForOpeningPickup() 允许已分配预站位的猎人继续移动。玛瑟里顿专属起手接管猎人误导。RaidInside() 血量改用公共 95% 判断，开怪仍需满足人员、站位与公共资源检查，沿用 10 秒倒数。旧实例 8 日志只能证明主熊反复处于等待，未记录具体未到位者。
 - 已做离线角度与间距、魔方混编、职责密语收件人及猎人就位分支检查。实际倒数、消息显示和首轮碎裂待游戏内验证。
+
+### 2026-12-24 玛瑟里顿近战追击停滞
+- 云端实例 8 的盗贼与狂暴战共记录 42 次 chase-stalled，未见该首领 no-safe-rear。日志有节流，次数不代表独立故障数。
+- DpsFsm.cpp → CloseToMelee() 保留背向角度，首次和停滞后重追统一使用零额外距离。SafeRearPoint() 的半径仅用于选点，传给核心追击会重复计入攻击距离。保留危险区、移动控制权和停滞后的安全路径检查。
+- Windows x64 与 WSL Release 编译通过。抽取追击分支的 6 项离线模拟通过，未实战。
