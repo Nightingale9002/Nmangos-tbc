@@ -132,8 +132,13 @@ void MotionMaster::GuardedDeleteGenerator(MovementGenerator* gen, char const* si
     delete gen;
 }
 
+// Pending cleanup belongs to the currently tracked generator and spline only.
+// Use the next MotionMaster clean flag, independent of delayed stack cleanup.
+static constexpr uint8 MMCF_STOP_OWNED_BOT = MMCF_RESET << 1;
+
 void MotionMaster::ForgetBotMotion()
 {
+    m_cleanFlag &= ~MMCF_STOP_OWNED_BOT;
     m_movementOwnership.InvalidateMotion();
     m_ownedGenerator = nullptr;
     m_ownedSpline = 0;
@@ -157,6 +162,10 @@ void MotionMaster::BeginBotMovementUpdate()
     m_botInstance = m_owner->GetInstanceId();
     RefreshBotMotion();
     m_movementOwnership.BeginUpdate();
+    // The caller may already have discarded its avoidance state during a stun.
+    // RefreshBotMotion above discarded any stop for a superseded route.
+    if (m_cleanFlag & MMCF_STOP_OWNED_BOT)
+        StopOwnedBotMovement(m_movementOwnership.Active());
     RecoverStalledBotMovement();
 }
 
@@ -266,7 +275,11 @@ void MotionMaster::StopOwnedBotMovement(MovementOwner owner)
     MovementScope scope(*this, owner);
     if (OwnsBotMovement(owner))
     {
-        if (!CanChangeMovement()) return;
+        if (!CanChangeMovement())
+        {
+            m_cleanFlag |= MMCF_STOP_OWNED_BOT;
+            return;
+        }
         m_owner->InterruptMoving(true);
         Clear(false, true);
         MoveIdle();
@@ -278,6 +291,7 @@ void MotionMaster::AdoptBotSpline()
 {
     if (!m_botMovementEnabled || m_requestedOwner == MovementOwner::Native
         || empty() || m_owner->movespline->Finalized()) return;
+    m_cleanFlag &= ~MMCF_STOP_OWNED_BOT;
     m_ownedGenerator = top();
     m_ownedSpline = m_owner->movespline->GetId();
     m_movementOwnership.Commit(m_requestedOwner);
@@ -469,7 +483,13 @@ void MotionMaster::UpdateMotion(uint32 diff)
         }
     }
     if (m_ownedGenerator && !empty() && top() == m_ownedGenerator)
+    {
+        // A generator can renew its spline in place. A deferred stop was
+        // requested for the old spline, never for the replacement.
+        if (m_ownedSpline != m_owner->movespline->GetId())
+            m_cleanFlag &= ~MMCF_STOP_OWNED_BOT;
         m_ownedSpline = m_owner->movespline->GetId();
+    }
     RefreshBotMotion();
 }
 
