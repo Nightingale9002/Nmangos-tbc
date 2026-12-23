@@ -62,7 +62,8 @@
 - `EncounterCombat.cpp → DamageTargets()` 先问踏潮者的群攻条件，再问鱼斯拉岗位。AreaFirst 允许先尝试群攻，失败后仍打指定目标。Hold 表示当前机制禁止普通选怪，Default 表示继续普通选怪。鱼斯拉的同岛、近战、射程、视野和仇恨筛选留在 `lurker.cpp → DamageFocus()`，只有岗位生效才查询优先目标。
 - `EncounterCombat.cpp → TankTargets()` 通过 ownsTargets 区分未接管和接管后暂时没有怪。鱼斯拉下潜和踏潮者接怪期间，专属列表即使为空也不会触发普通敌人扫描。仇恨、漏怪与候选顺序仍按本轮状态计算。
 - 第三批将凯尔萨斯的飞行和凤凰目标准入、妖术领主的开怪准备与防御窗口、祖尔金的群驱选点和施法排序移入 EncounterCombat。DpsFsm.cpp 直接引用的首领头文件由 6 个减至 3 个，剩余莫加尔、埃基尔松和加亚莱。群驱只检查能提高覆盖人数的落点，同分保留先到的可施法点。施法排序先比较周期伤害类别，再比较单位占用时间的伤害，同分保留原顺序。
-- 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读、灵魂石候选优先级、群驱覆盖边界和施法优先级。该测试不加载地图、数据库或施法引擎。
+- 第四批将莫加尔的定时开怪、护盾与角色走位归入 council，埃基尔松的骑乘、集怪与减速归入 gauntlet，加亚莱的收怪波次、幼龙优先级和种子目标排序归入 waves。DpsFsm.cpp 已无直接引用的 encounters/ 首领头文件。公共头仍有间接依赖，职业循环仍负责技能执行与部分专属分支。新增判断优先合并进同一决策，避免在职业循环中拼接首领内部状态。
+- 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读、灵魂石候选优先级、群驱覆盖边界、施法优先级、群体救场门槛、幼龙优先级和种子目标排序。该测试不加载地图、数据库或施法引擎。
 
 ### Boss 爆发的归属（2026-12-12）
 
