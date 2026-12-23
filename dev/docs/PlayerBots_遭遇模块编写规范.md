@@ -63,6 +63,7 @@
 - 第四批将莫加尔的定时开怪、护盾与角色走位归入 council，埃基尔松的骑乘、集怪与减速归入 gauntlet，加亚莱的收怪波次、幼龙优先级和种子目标排序归入 waves。DpsFsm.cpp 已无直接引用的 encounters/ 首领头文件。公共头仍有间接依赖，职业循环仍负责技能执行与部分专属分支。新增判断优先合并进同一决策，避免在职业循环中拼接首领内部状态。
 - 第五批将 council、gauntlet、waves 的实现分别放回 maulgar.cpp、akilzon.cpp、janalai.cpp，共享声明仍在 EncounterCombat.h。TargetCastAdmission.h 和 BossBurstControl.h 只暴露调用契约与必要的作用域状态，准入、爆发检查的实现分别放在同名 .cpp。调用方自行引入实际使用的类型，不通过这些公共头转引首领策略。以 WSL 编译器生成的 DpsFsm.cpp.o.d 统计，间接引用的首领目录由 14 个减到 12 个，去除了海度丝和莫加尔。
 - 第六批将公共站位执行与机制状态移入 EncounterPositioning.cpp，EncounterPositioning.h 保留调用接口和必要类型。夜之魇的空中阶段与接怪、卡加斯的单目标和救场规则由对应首领的 .cpp 实现，职业循环通过 airphase 和 arena 调用。旧 KargathArena.h 已删除。
+- 第七批将仍依赖首领实现的分坦、仇恨、逃跑和站位函数移入对应 .cpp。德莉希亚和妖术领主共用 partycontrol::ControlTask，职业循环通过 EncounterCombat 处理控制任务与能量目标，通过 EncounterTactics 获取分组输出目标。WSL 编译器生成的 DpsFsm.cpp.o.d 中已无 encounters/ 头文件。该结果只说明编译依赖已移除，职业循环仍有专属执行分支。
 - 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读、灵魂石候选优先级、群驱覆盖边界、施法优先级、群体救场门槛、幼龙优先级和种子目标排序。同时检查施法回调签名与默认参数。该测试不加载地图、数据库或施法引擎。
 
 ### Boss 爆发的归属（2026-12-12）

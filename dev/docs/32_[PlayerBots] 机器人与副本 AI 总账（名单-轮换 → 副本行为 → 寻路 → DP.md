@@ -5206,7 +5206,7 @@ Windows x64 Release 和 Ubuntu-20.04 构建通过。海度丝本地上一场 517
 - 本条替代此前海度丝爪牙强制点杀的设置。角色库手动补丁 `20261220_hydross_spawn_target_rules.sql` 仅将本地已有的 22035、22036 优先级置零，不写忽略位。两行已验证，复跑零变更。需要重启本地测试服读取，未改云端。PossibleAttackTargetsValue.cpp → ThreatTier() 保留坦克接怪优先级，普通单体优先首领，群攻按原覆盖、控制、仇恨规则执行。ThreatValues.cpp → GetTankThreat() 优先取小怪当前攻击的同队存活坦克，不限防骑。机制爪牙保留，测试清理只涉及巡逻水元素 21253、21260。
 - DpsFsm.cpp → WaitForOpeningPickup() 在机器人坦克标准开怪和海度丝换相接管时检查目标及正仇恨。战前可准备，进战未接稳时允许对指定坦克误导、允许治疗预读，结算前再查。BossHealingThreat.h → AdditionalChainThreat() 计入治疗链各跳，治疗不套用输出起手固定值。DpsFsm.cpp → StillOverThreat() 允许当前目标受限时重选已接战目标。团本输出停止代班应急治疗。
 - hydross.cpp → MeleeBoss() 接怪使用默认 MoveChase，从坦克当前侧接近，进入近战范围结束追击。Tick() 接稳后按相位回固定拉怪点。此前一次战斗 226.9 秒冰熊已普攻加裂伤，随后从冰侧预备点继续冲向自然侧，231.2 秒切自然相时首领目标仍为冰熊。不能仅凭换相次数判定其他团员 OT。
-- EncounterTerrainGrid.h → FindTerrainGrid() 按地图、首领、中心、半径和间距匹配只读点表。海度丝 129 个点来自地图 548 的离线 Detour 完整路径和平滑终点，128 个水平投影不变，另一个偏差约 0.175 码。地形或网格参数变化后重新生成验证。PartyPositionCoordinator.cpp 按实例复用地形，按组保存筛选进度、成员连通性及上次分配。危险、视线、射程、双坦治疗覆盖及角色仍实时判断。加亚莱 JanalaiBombPoints.h 收录 164 个候选点，保留地面校正和动态炸弹检查。夜之魇 NightbaneTerraceGrid.h 收录 293 个旧实测点和原生降落点，降落点高度取回执 91.473。两处只做离线校验和双端编译。
+- EncounterTerrainGrid.h → FindTerrainGrid() 按地图、首领、中心、半径和间距匹配只读点表。海度丝 129 个点来自地图 548 的离线 Detour 完整路径和平滑终点，128 个水平投影不变，另一个偏差约 0.175 码。地形或网格参数变化后重新生成验证。PartyPositionCoordinator.cpp 按实例复用地形，按组保存筛选进度、成员连通性及上次分配。危险、视线、射程、双坦治疗覆盖及角色仍实时判断。加亚莱 encounters/janalai/janalai.h 收录 164 个候选点，保留地面校正和动态炸弹检查。夜之魇 NightbaneTerraceGrid.h 收录 293 个旧实测点和原生降落点，降落点高度取回执 91.473。两处只做离线校验和双端编译。
 
 ### 2026-12-20 海度斯站位和长空档复测
 
