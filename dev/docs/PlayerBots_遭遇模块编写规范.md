@@ -65,6 +65,7 @@
 - 第六批将公共站位执行与机制状态移入 EncounterPositioning.cpp，EncounterPositioning.h 保留调用接口和必要类型。夜之魇的空中阶段与接怪、卡加斯的单目标和救场规则由对应首领的 .cpp 实现，职业循环通过 airphase 和 arena 调用。旧 KargathArena.h 已删除。
 - 第七批将仍依赖首领实现的分坦、仇恨、逃跑和站位函数移入对应 .cpp。德莉希亚和妖术领主共用 partycontrol::ControlTask，职业循环通过 EncounterCombat 处理控制任务与能量目标，通过 EncounterTactics 获取分组输出目标。WSL 编译器生成的 DpsFsm.cpp.o.d 中已无 encounters/ 头文件。该结果只说明编译依赖已移除，职业循环仍有专属执行分支。
 - 第八批（2026-12-23）将祖尔金专属战斗接口归入现有 zuljin.cpp。治疗循环用 ReservedDispelAura() 跳过已预留群驱的麻痹。PlanGroupDispel() 负责选择牧师、同波去重、检查覆盖和排序单驱目标。群驱已分配但只能瞬发或覆盖不足两人时不改为单驱。DpsFsm.cpp 负责执行、保护正在读条的治疗，并且只在群驱施放成功后更新时间。
+- 第九批（2026-12-23）将加亚莱每波进入奉献范围的计数、种子宿主筛选和孵化者控制目标判断归入 janalai.cpp。计数跟随接怪坦克，换实例、换波或脱战清空。术士需 15 只，其他输出需 10 只。DpsFsm.cpp 保留职业施法和种子仇恨预算。加亚莱和踏潮共用 EncounterCombat.cpp → TryBlizzardSlow()，由遭遇选择落点、范围内待减速怪物和技能等级，统一核对天赋、未减速目标数量和公共区域施法准入。
 - 独立验证在 PlayerBots 根目录运行 `c++ -std=c++17 tests/EncounterCombatTest.cpp -o /tmp/encounter-test && /tmp/encounter-test`。Windows 开发者命令行可用 `cl /std:c++17 /EHsc tests\EncounterCombatTest.cpp && EncounterCombatTest.exe`。测试覆盖接怪、误导、追击范围、周期伤害预读、灵魂石候选优先级、群驱覆盖边界、施法优先级、群体救场门槛、幼龙优先级和种子目标排序。同时检查施法回调签名与默认参数。该测试不加载地图、数据库或施法引擎。
 
 ### Boss 爆发的归属（2026-12-12）

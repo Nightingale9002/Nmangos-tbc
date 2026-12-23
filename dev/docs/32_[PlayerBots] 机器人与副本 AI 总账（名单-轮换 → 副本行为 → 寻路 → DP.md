@@ -5262,3 +5262,11 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - PlayerbotAI.cpp → UpdateAI() 与 DpsFsm.cpp → ReturnAfterKnockback()。从服务器击退轨迹取起点，连续击退保留首次起点。落地后 8 秒有效期内经公共移动回位，XY 误差 1 码算到达。换目标、落水、危险原点及机制站位等条件下让位。
 - DpsFsm.cpp → FsmAreaCanAffect()、CastChecked()、TickHunterMaintain()。同轮按技能和主目标记录会破控的链式攻击。多重射击被拒后不重复尝试同一目标，保留平射窗口并继续尝试合适的单体技能，下一轮重新检查。
 - 验证限于 Windows x64 Release 和 Ubuntu-20.04 Release 及离线模拟。三坦 1 至 36 怪模拟假设每次接手都成功，未模拟威胁增长、嘲讽抵抗和地图。回位与多重射击用模拟对象验证分支，未实战。
+
+### 2026-12-23 团队开怪、海度丝预站位与踏潮鱼人
+
+- EncounterPullCountdown.h → ResourceReady() 统一就位、就位期间补给和团队开怪倒数的生命与法力门槛，两项均至少 95%，无该资源直接满足。替代原先等到两项都满的判断。普通脱战恢复、存活、职责形态、读条和公共冷却条件不变。
+- hydross.cpp → Tick() 在就位锁定三坦且分散规则启用后，提前计算双相站位。远程、中场和治疗机器人按公共槽位移动，未到位不回就绪，正式开怪跟随让位。PartyPositionCoordinator.h → ComputeIfLeader() 排除真人。PartyPositionCoordinator.cpp → ApplyTacticalSpread() 让固定成员的治疗覆盖检查与参与分配的名单一致，保留实际坦克锚点。HazardsValue.cpp → StationaryClearance() 为副本战前选位和路径提供静止敌人的原生警戒距离加移动余量，保留主动开怪目标的授权。
+- morogrim.cpp → Tick() 两侧接怪点改为 (413, -716) 和 (382, -716.5)，中场仍为 (398, -721)。单防骑第一圈在外侧落地就回中场，第二圈生效后在圈内按减速和朝向条件侧移。CirclePack() 检查身边追自己的鱼人、当前近战威胁、公共移动朝向及奉献范围，减速中断或会露背时停步，漏怪救援优先。双防骑保留分侧接怪。
+- morogrim.cpp → RefreshTraps() 从全部机器人猎人中分配两侧和中场，替补到位前原猎人解控也不抢回任务。CoverSlow() 允许有强化暴风雪的法师用一级暴风雪覆盖至少两只未减速鱼人。DamageFocus() 允许任一副坦身边 8 码内有 3 只仇恨达标的鱼人时提前尝试群攻，原中场条件继续有效。每个法术仍按实际范围执行公共准入。
+- 验证范围为离线条件测试、历史轨迹与导航网格。未进行本轮副本实战，无法据此确定实际水牢人数、减伤、绕行中背击比例或首颗种子的提前时间。
