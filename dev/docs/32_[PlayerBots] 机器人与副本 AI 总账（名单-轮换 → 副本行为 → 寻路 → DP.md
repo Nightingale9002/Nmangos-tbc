@@ -2469,6 +2469,8 @@ shamanistic rage / bloodlust / use trinket` —— 这些跳过 `Ready()` 的 GC
 
 #### 10.4 移动职责（站长架构口径）
 
+**2026-12-24 鹰道暴徒开战后停止增援巡逻避让。** `zulamanScripts.cpp → npc_amanishi_tempestAI::Aggro()` 将鹰道切到 `SPECIAL` 并停止刷增援；`akilzon.cpp → GauntletPatrolClear()` 读取同一实例状态，开战后不再让剩余鹰／战士的巡逻路线阻挡末段推进或计划内接怪。此条替代下文“每次开怪都要等待巡逻间隙”的旧描述：原先适用的巡逻检查只保留在暴徒开战前，事件复位后恢复。地形寻路、真实危险区和原有目标与坦克分工不变。生产函数抽取离线回归覆盖开战前、开战、同帧缓存、新路径和复位，旧实现负对照在开战后失败。未做副本实战或云端发布。
+
 **2026-12-23 公共寻路绕行**  在终点安全且有可执行导航路径时，`PullbackSafety.cpp → MoveAllowed()` 可对途中警戒圈和地面危险区重寻。已有导航路径由 `BotMovementPrimitives.h → MoveAlongPath()` 接收警戒圈绕行结果并重验遭遇限制。显式回撤沿用原有怪群豁免，由 `EncounterSpread.h → Route()` 按避开地面伤害后的实际路径计费。共用 `FindGroundRoute()` 的预算，绕行后复查沿途怪群、地面危险与场地限制。仅校验原路径的调用不允许用另一条路的结果放行原路，部分路径仍保留原完成状态。
 
 **2026-12-14 鹰道首段及暴徒分工更新。** `akilzon.cpp → GauntletTank()/GauntletRideSlot()/GauntletRideOf()` 按防骑、防战、熊选领路坦。同场真人防骑优先，队长和主坦标记可由别人持有。防骑和防战 bot 可在脱战时上马，熊和其他 bot 步行。首段未交战的固定小怪只给领路坦放行，其余 bot 沿已检路径跟在后面。bot 坦进入侧营范围后，队伍可以经墙角就位。真人防骑领路时，放行依据是前两组的风行者和保护者均已与本队接战或死亡。之后 bot 自行入营，真人的站位和坐骑状态均不参与就位判定。`GauntletConsecration()` 识别营地中实际生效的奉献。
