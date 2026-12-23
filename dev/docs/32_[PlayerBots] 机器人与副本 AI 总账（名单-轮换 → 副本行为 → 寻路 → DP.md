@@ -5364,3 +5364,11 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 ### 2026-12-24 地狱火典狱官按精英小怪处理
 
 - BotCombatRank.h → IsTrashOverride() 仅对 18829 生效。PartyPositionCoordinator.h → IsBossLike() 和 BossHealingThreat.h → IsBoss() 均优先排除该条目。机器人在自动爆发、开怪、分坦、治疗和职业技能选择时按精英小怪处理。核心模板仍为世界首领等级，保留原有免疫、伤害和尸体规则。玛瑟里顿及导魔者维持原判定。
+
+### 2026-12-24 格鲁尔远距离分散、导魔者倒数与真人职责
+
+- 本节替代同日格鲁尔外圈一律优先固定点的做法。gruul.cpp → NormalCandidates() 对远程和治疗按扇区均分角度，将原分配点和不同半径候选按距离从远到近尝试。近战和坦克位置不变。普通外圈候选继续检查 8 码间距、射程、治疗覆盖、视线和路径。开战前仍在门内集合，未新增警戒圈内预站位。
+- magtheridon.cpp → BindRaid() 先保留已有机器人轮换，真人魔方名额转给未承担点击任务的机器人。AvailableCubeUser() 排除真人和主坦。名额不足提前告知团队，战中只由可用机器人补位。ReadyCheck() 使用面向首领的左右侧描述，提前密语需要承担任务的真人。
+- EncounterGroupRuntime.cpp → PublishReady() 在团队就位确认时用机器人密语通知已分配的真人坦克、治疗、误导等职责。临时战斗分工不重复密语。
+- DpsFsm.cpp → WaitForOpeningPickup() 允许已分配预站位的猎人继续移动。玛瑟里顿专属起手接管猎人误导。RaidInside() 血量改用公共 95% 判断，开怪仍需满足人员、站位与公共资源检查，沿用 10 秒倒数。旧实例 8 日志只能证明主熊反复处于等待，未记录具体未到位者。
+- 已做离线角度与间距、魔方混编、职责密语收件人及猎人就位分支检查。实际倒数、消息显示和首轮碎裂待游戏内验证。
