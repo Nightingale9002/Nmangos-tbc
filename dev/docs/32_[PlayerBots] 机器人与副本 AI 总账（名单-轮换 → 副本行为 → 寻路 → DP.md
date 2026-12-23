@@ -5349,3 +5349,8 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - maulgar.cpp → TickWhirlwind() 让主坦留在分组接怪点等误导，击退或旋风后回原点。UpdateOffTanks() 让两名副坦互换召唤者和先知职责。死亡缠绕时立即换，衰变暂按 3 层且接手者层数更低时换。FelStalkerToBanish() 保留本人的有效放逐，跳过视线受阻的目标。
 - CombatCooldowns.cpp → BurstTarget() 限制副本自动进攻爆发的怪物目标。EncounterGroupRuntime.cpp → Update() 提前检查刷新间隔，自动接近和绕背复用分批寻路。
 - 离线检查覆盖换坦、爆发和重复准备。倒数、放逐时延、换坦阈值和帧耗时待实战验证。
+
+### 2026-12-24 灵魂之门
+
+- PartySupply.h → TickRitual() 在战前和就位确认后均可协助真人或机器人术士。灵魂之门 181622 复用 UseMeetingStoneAction.cpp → IsRitualHelper()，按缺额和距离选择可用机器人，已参与者不重复点击。替代此前按队伍顺序固定选择两人的规则。
+- PlayerbotAI.cpp → CancelSoulPortal() 在拉怪准备或同地图队员进战时取消机器人 29893 读条及引导，真人不受影响。PendingSupply() 不再为开怪等待灵魂之门，法师餐桌仍沿用原规则。
