@@ -1703,7 +1703,10 @@ void World::Update(uint32 diff)
     uint32 const preBotsMs = WorldTimer::getMSTime();
 #ifdef ENABLE_PLAYERBOTS
     sRandomPlayerbotMgr.UpdateAI(diff);
+    uint32 const preBotSessionsMs = WorldTimer::getMSTime();
     sRandomPlayerbotMgr.UpdateSessions(diff);
+#else
+    uint32 const preBotSessionsMs = preBotsMs;
 #endif
 
     uint32 const preSessionsMs = WorldTimer::getMSTime();
@@ -1759,7 +1762,9 @@ void World::Update(uint32 diff)
     }
 
     // execute callbacks from sql queries that were queued recently
+    uint32 const preResultsMs = WorldTimer::getMSTime();
     UpdateResultQueue();
+    uint32 const postResultsMs = WorldTimer::getMSTime();
 
     ///- Erase corpses once every 20 minutes
     if (m_timers[WUPDATE_CORPSES].Passed())
@@ -1804,12 +1809,14 @@ void World::Update(uint32 diff)
     // Measure work, excluding WorldRunnable's normal tick sleep. No per-tick
     // allocation or output; record stage costs only for a visible server stall.
     if (uint32(updateEndMs - m_currentMSTime) >= 500)
-        sLog.outError("[SLOW-WORLD] total_ms=%u housekeeping=%u auction=%u bots=%u sessions=%u maps=%u services=%u cleanup=%u terrain=%u",
+        sLog.outError("[SLOW-WORLD] total_ms=%u housekeeping=%u auction=%u bots=%u sessions=%u maps=%u services=%u cleanup=%u terrain=%u bot_ai=%u bot_sessions=%u before_results=%u sql_callbacks=%u after_results=%u",
             uint32(updateEndMs - m_currentMSTime), uint32(preAuctionMs - m_currentMSTime),
             uint32(preBotsMs - preAuctionMs), uint32(preSessionsMs - preBotsMs),
             uint32(preMapsMs - preSessionsMs), uint32(postMapsMs - preMapsMs),
             uint32(preCleanupMs - postMapsMs), uint32(preTerrainMs - preCleanupMs),
-            uint32(updateEndMs - preTerrainMs));
+            uint32(updateEndMs - preTerrainMs), uint32(preBotSessionsMs - preBotsMs),
+            uint32(preSessionsMs - preBotSessionsMs), uint32(preResultsMs - postMapsMs),
+            uint32(postResultsMs - preResultsMs), uint32(preCleanupMs - postResultsMs));
     // [STALL 2026-12-10 站长口径] **一次性停顿探针**：记录两次 World::Update 结束之间的真实间隔。
     //   `[SLOW-WORLD]` 只看"本轮自身耗时"；玩家感知的"卡一下"也可能落在 tick 之间的空档
     //   （DB 查询、线程调度、批量释放），那时上一条不会打印、也就查不出卡在哪。

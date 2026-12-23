@@ -539,3 +539,12 @@ AoE均复用 `TryRotationAoe()`。例如旧 `FrostMageAoeStrategy → ranged hig
 实现：`UseMeetingStoneAction.cpp → MeetingStonePortalTrigger::IsActive()` 先按“本队同图成员正在引导 23598”预筛（没有仪式就不扫格子），再用缓存值 `nearest game objects no los::179944` 找门，并只让最近的可执行机器人响应（`IsNearestPortalHelper()`：存活/脱战/未传送；stay 且够不着门者跳过；平局按 GUID）；`UseMeetingStonePortalAction::Execute()` 靠近后发送 `CMSG_GAMEOBJ_USE`，成功留一条 `[SUMMON] … phase=portal reason=clicked`。注册在 `WorldPacketActionContext`、`TriggerContext` 与 `WorldPacketHandlerStrategy` 的 default 非战斗触发。
 
 范围与限制：机器人只补“第二参与者”，不代替真人点集合石发起仪式；召唤目标仍是真人选中的队伍成员，完成与否由核心 ritual 与客户端接受决定。WSL `Ubuntu-20.04` `/root/nb-build` 增量构建 `mangosd` exit 0（仅既有 OpenSSL 链接警告）；未启动服务器、未部署、未做游戏内实测，需站长在真实集合石旁验收（日志见 `phase=portal reason=clicked`）。
+
+### 2026-12-24 非战斗动作与分散配置刷新
+
+云端旧版本当天 01:03 至 02:23，38 次机器人更新达到 200 毫秒。其中玛瑟里顿 31 次，分布在 01:44:10–01:44:30 和 01:58:41–01:59:43。累计更新 36.456 秒，线程 CPU 35.985 秒，旧 tail_us 36.364 秒，单次最大 3.346 秒。累计值不能作为全服停顿时间。position_route_attempts 均为零，该指标只统计站位路线。该时段无慢更新调用栈，不能将整段耗时归给跳跃。
+
+- MovementActions.cpp → JumpAction::Execute() 自动跟随、追击只从当前位置或步行路线尝试跳跃，省去最多 499 次随机取点。显式请求与指定位置跳跃仍可搜索路线外的起跳点。团本跟随保留原先的限制。
+- EncounterSpread.cpp → Profiles() 首次加载仍串行，此后由触发刷新的线程读库，其他线程可读取已发布的配置。查询失败保留旧值，下一周期重试。SpreadGeometry.h → ValidRule() 接受恰好 1 码的安全余量。馆长本地角色库的实际连锁距离和最小间隔均为 10，载入后间隔 11，原先因严格大于 11 被拒。未修改数据库。
+- AiUpdatePerformance.h → Scope 和 PlayerbotAI.cpp → 决策阶段将动作引擎、收尾和跳跃耗时分开记录。jump_us 独立累计，退出时恢复上层计时。对比旧 tail_us 须结合 engine_us、finish_us 和跳跃触发阶段。World.cpp → Update() 保留原有总项。bot_ai 与 bot_sessions 是 bots 子项，before_results、sql_callbacks 和 after_results 是 services 子项，统计时不要重复求和。
+- 离线抽取分支测试覆盖分散阈值、单线程刷新期间的 10000 次读取、失败恢复、自动和手动跳跃入口以及嵌套分段计时。实际慢帧变化待上线后按相同场景比较。
