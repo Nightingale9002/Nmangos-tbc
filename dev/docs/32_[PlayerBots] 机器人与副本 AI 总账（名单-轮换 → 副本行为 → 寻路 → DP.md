@@ -5513,3 +5513,10 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 站长反馈云端当前版本孵化者仍会卡在天上不动。历史审计（`_agent_tmp/janalai_cloud_audit_20261206/`）已证实：召唤法术 43962/45340 的目标是「脚本附近目标」（22515 触发器，z=5.677）+「随机侧点」；`Spell.cpp → TARGET_LOCATION_RANDOM_SIDE` 用 `MovePositionToFirstCollision()` 从触发器位置向随机方向投 10 码，方向撞上废墟/树冠时落点被抬到上层碰撞顶面 z≈10.1985，而该点上层导航面不连通，孵化者只发原地 1ms 样条、无法走到路径点孵蛋。低层参考高度查询同一 XY 得到地面 z=5.594 且路线完整。
 
 修复：`Spell.cpp → TARGET_LOCATION_RANDOM_SIDE` 对 43962/45340 记录随机前的脚本目标 z，在 `MovePositionToFirstCollision()` 之后用该低层参考调用 `Map::GetHeight(x, y, groundZ)` 重新取地面；若得到有效且更低的高度，则把召唤落点放回可通行地面。只在随机侧点被抬到上层碰撞面时生效，不增加 NPC 传送或寻路兜底。
+
+### 2026-12-25 加亚莱炸弹安全后可输出、法师减速与牧师快速治疗
+
+- 炸弹安全后继续输出：`janalai.cpp → bombgrid::Tick(ai, bool* safeToCast)` 在已到达/保持安全格点（或 boss 投掷尚未产生炸弹预警时）置 `safeToCast=true`；`DpsFsm.cpp → TickSurvival()` 此时不再整段 `return true` 封锁，而是保留炸弹网格的 `BossMechanic` 持位后继续走 `TryAreaSlow`/治疗/输出流程。移动中仍由网格占用本 tick；`waves::TickBombs` 接口同步带出该标志。
+- 法师保持龙鹰群减速：`DpsFsm.cpp → TickInner()` 先于伤害轮转调用 `encountercombat::waves::TryAreaSlow()`（加亚莱：有强化暴风雪的法师对集怪点的未减速幼龙放 1 级暴风雪）；炸弹安全后可行动帧恢复该优先级，再进入 AOE/单体输出。
+- 牧师快速治疗优先级降低：`DpsFsm.cpp → HealPriorityTarget()` 对牧师先走 `HealOneTarget()`（按缺口选级：强效/恢复等常规选法），`flash heal` 只作兜底；其他职业顺序不变。
+- pull 卡在「尚未完成开怪准备」：云端日志显示野性德鲁伊 Idrira 的 `mark of the wild` 持续 castfailed（`DPSFSM-PREP-FAIL fails=66`），使 `prepPendingLast` 一直为真，`RaidReadyResources()` 永远不亮绿灯；bot 停在准备态后，`PrepareForPull()` 持续要求它自己的 `fsm-pending` 回执（且准备窗口反复重置，10 秒软超时永不触发）。根因是准备层的 `prepAuraUp("mark of the wild")` 只认野性印记的法术链，不认已被**野性赐福（Gift of the Wild）**覆盖（站长确认成员已有野性赐福），于是反复给已赐福的成员施放野性印记并失败。修复：① `TickPrepCore()` 的 `prepAuraPresent()` 让野性赐福也满足野性印记检查（`findBuffTarget` 两处改用）；② `RaidReadyResources()` 对 `prepFails >= 3` 的“卡死缺项”不再作为未就绪依据（兜底其他反复失败的 buff）。bot 回绿后进入就位持有，pull 不再索取该回执。
