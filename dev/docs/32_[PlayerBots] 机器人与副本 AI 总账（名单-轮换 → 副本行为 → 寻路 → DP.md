@@ -5475,10 +5475,11 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - `leotheras.cpp → AllowsTarget()` 放行猎人的宠物攻击主人的心魔；`Tick()` 中旋风斩期间若坦克正是当前追击目标，不再 `TrackSpin()` 贴身跟随而是走通用逃脱。
 - `DpsFsm.cpp → TickHunter()` 进入射击盲区（目标小于最小射程）时改为近战平砍并尝试猛禽一击/摔绊，不再原地无输出。
 - `DpsFsm.cpp → TankChargeOpener()` 熊野性冲锋成功施放后核心 `MoveCharge` 同 tick 尚未显现不再当失败回退走路，本 tick 由冲锋占用。
+- 副坦收到手动拉怪/集怪命令后中途回头：`DpsFsm.cpp → TickTankGather()` 不再因 `MechanicOwnsPosition` / `TankWallAssigned` / `TacticalSpreadAssigned` 放弃集合；明确的集怪命令优先于普通站位所有权，危险区与读条门保留。若仍复现，需用该副坦日志确认是 pull 状态机还是站位执行器发起回头。
 - `PlayerbotAI.cpp → HandleCommand()` 新增聊天词「修理机器人」：30 码内最近且携带 18232 / 34121 修理机器人的 bot 原地使用物品（脱战执行，战斗中记请求），每人只响应一名。
 
 ### 尚未完成 / 待后续
 
 - 踏潮者与加亚莱小怪「按时间放行 + 保持减速后 AOE」的波次放行策略（当前仍是仇恨/门控逻辑），需要按站点实战数据设计时间轴，未在本轮改。
-- 副坦收到拉怪命令后走到一半回头（与 `tickTankGather` 途中 `TacticalSpreadAssigned` / 站位所有权交互）尚未定位到唯一根因，未改。
+- 副坦回头的主因已按「集怪命令优先于站位所有权」修复（见上）；未见实战确认。
 - 暗心（缚法者一波）「开怪时上前准备控制」的通用预站位、幽暗沼泽巨人喷泉卡顿，本轮未实现；已落地的控制标记、补控、多目标跳过可能部分缓解。
