@@ -5483,3 +5483,26 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - 踏潮者与加亚莱小怪「按时间放行 + 保持减速后 AOE」的波次放行策略（当前仍是仇恨/门控逻辑），需要按站点实战数据设计时间轴，未在本轮改。
 - 副坦回头的主因已按「集怪命令优先于站位所有权」修复（见上）；未见实战确认。
 - 暗心（缚法者一波）「开怪时上前准备控制」的通用预站位、幽暗沼泽巨人喷泉卡顿，本轮未实现；已落地的控制标记、补控、多目标跳过可能部分缓解。
+
+## 2026-12-25 站长修订（替代前一日对应口径）
+
+### 踏潮者与加亚莱波次
+
+- 加亚莱替代按出怪/集怪数量与时间放行：`janalai.cpp → waves::AoeReady()`、`waves::DamageReady()` 直接放行，交给通用仇恨门与 AOE 足迹准入；`SeedTarget`、`FsmAreaCanAffect` 等调用点自动继承。
+- 踏潮者聚怪后预铺种子：`morogrim.cpp → PackGathered()`（`packHeld` 且 `side` 非空即聚怪完成）；`EncounterCombat.cpp → PackGatheredForSeed()`；`AttackAction.cpp → WaitingForTankThreat(五参)` 对「腐蚀之种 + 鱼人 + 已聚怪」提前放行，`DpsFsm.cpp → TryEncounterAddAoe()` 亦允许此情形不等坦克仇恨进入 AOE 分支。只对腐蚀之种放行，其他伤害仍按原仇恨门。
+- 踏潮者法师 AOE 顺序：`DpsFsm.cpp → TickFireAoe()` 对鱼人先放一次烈焰风暴（`fireFlameToggle` 计数），之后优先魔爆术；魔爆放不出（射程/蓝等）才回退烈焰风暴。鱼人前不再先打冲击波/龙息。
+
+### 盲眼者旋风斩
+
+- 撤回前一日「被追坦克不 TrackSpin」的改动：坦克仍用 `TrackSpin()` 贴身跟转，符合站长口径。
+- `leotheras.cpp → InSweep()` 增加：被追目标（`boss->GetVictim()`）附近 `Sweep+5` 码内的成员同样进入躲避；原来的追击通道判定保留。
+
+### 通用误导与开怪倒数
+
+- 所有 boss 开始倒数即释放误导：`DpsFsm.cpp → TryOpeningMisdirection()` 从进行中的 boss pull（`PullStrategy::IsPullPendingToStart + IsBossOpening`）直接取 boss 目标；接收者优先用 `encountercombat::AssignedBossTank()` 锁定的坦克（可为真人），否则用代持 pull 的 bot 坦克。倒数中只施放误导不射击；进战后（boss 已在战斗）才 `misdirection::Shoot()`。议会的专属 `OwnsRedirect` 路径不变。
+- 读条法术按读条时间预读：`EncounterGroupRuntime.cpp → encounterpull::PrecastMs()` 读取当前 bot pending pull 的 opener 施法时间；`CanOpen()`、`HoldsOpening()` 在 `remaining <= castTime` 时对开怪坦克放行，其余队员仍等倒数归零。opener 读条正好在倒数结束时落地。
+- 真人主坦的倒数：`TankPullOrders.h → tankorders::Assign()` 将「计划主坦为真人」的处理从只限议会 18831 扩展到所有 boss（`planned->isRealPlayer()` 视同 humanCouncilPull），最近的 bot 坦克代持 pull 命令并触发公共倒数，不再因真人不在 bot pull 队列而无倒数。
+
+### 验证
+
+本轮改动仅 Windows x64 Release 与 WSL Ubuntu-20.04 编译链接验证；未实战、未上云、未 push。
