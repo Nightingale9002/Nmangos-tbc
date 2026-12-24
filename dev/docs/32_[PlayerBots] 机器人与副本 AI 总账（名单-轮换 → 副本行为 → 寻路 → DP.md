@@ -5445,3 +5445,40 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 本条替代上文火门正中仍设站桩点的布局。zuljin.h → WallSeats 保留 6 个固定点，火门左侧 (130,727) 排第三。EncounterPositioning.cpp → ZuljinEagleSlot() 在自动补位和保留躲风后当前位置时均排除距 (120,727) 不足 7 码的区域。禁区按两侧点距中心 10 码减去允许的 3 码偏移确定，不限制穿行。
 
 下环离最近固定点约 5.7 码。单项离线检查覆盖 6 个点、两环导航采样和随机转追。4000 轮中 3718 轮有效，移动组 20 秒无伤 996 轮、40 秒无伤 876 轮。未开首领。
+
+## 2026-12-24 站长复核批次（代码修订，尚未游戏内验证）
+
+本轮只做源码修复与编译验证，未进行副本实战、未部署云端、未 push。Windows 2022 x64 Release（build1）与 WSL Ubuntu-20.04 `/root/nb-build` 的 `mangosd` 均编译链接通过；没有游戏内或离线夹具实测结果。
+
+### 控制标记与多目标施法
+
+- `PossibleAttackTargetsValue.cpp → IsCcMarked()` 现在把星星(0)、菱形(2)、三角(3)、月亮(4)全部认作控制标记；`MaintainStar()` 按这四个标记依次选未被控的控制目标补控，`ClassStrategy.cpp → HasManualCcMark()` 同步识别四个标记。`CcTargetValue`、`TargetCastAdmission`、`DpsFsm.cpp → TickCrowdControl()` 等原有读取点自动继承。
+- `DpsFsm.cpp → FsmAreaCanAffect()` 遇到候选怪身上有可打破控制时不再否决整次群体施法：跳过该候选、继续统计其余目标；`AllowsTarget` 因控制保护拒绝时同样跳过。`TargetCastAdmission.cpp → Allows()` 对非直接目标（多目标技能的次要目标）的破控保护改为不否决施法。直接目标仍保持原保护。
+
+### 就位确认与资源门槛
+
+- `PlayerbotAI.cpp → PrepareDecision()` 与 `DpsFsm.cpp → TickInner()` 的就位持有门在 `IsRaidReadyPreparing()`（已收到确认请求、尚未回绿）期间放行准备层，使缺团队 buff 的成员能在就位流程内补 buff；回绿后的倒数等待仍保持停手。
+- `BotMem::prepPendingLast` 记录 `TickPrepCore(..., &pending)` 的最终 pending 和形态就绪结果；`DpsFsm.cpp → RaidReadyResources()` 把它加入回绿条件，buff/形态没补齐不亮绿灯。
+- `EncounterPullCountdown.h → MemberManaReady()` / `MemberResourceReady()` 实现熊坦法力门槛 35%（角色形态/野性坦克），其他职业和形态仍 95%；血量仍 95%。`EncounterGroupRuntime.cpp → ResourcesReady()`、`DpsFsm.cpp → RaidReadyResources() / TickNonCombatRecovery()` 统一改用该入口。
+
+### 玛瑟里顿导魔者 pull
+
+- 站长反馈 0 号门口导魔者也没有成功进入倒数。`DpsFsm.cpp → CanExecutePreparedPull() → admitOpening()` 对导魔者先调用 `encounterpull::CanOpen()` 启动公共 10 秒倒数，再检查 `ChannelerPullReady()`；队形/站位不再吞掉倒数请求。`magtheridon.cpp → ReadyToPull()` 同时接受任意一名导魔者对应的接怪坦克；`MayDamage()` 战前只放行对应坦克对本导魔者的手动开怪。
+
+### 深水领主
+
+- 脱战随从不刷新：核心 `serpent_shrine.cpp → SetData(FAIL)` 在 `TYPE_KARATHRESS_EVENT` 失败时对三随从（NPC_SHARKKIS / TIDALVESS / CARIBDIS）执行 `Respawn()`；此前只把事件置 FAIL，被击杀的随从不再出现。
+- 猎人误导提前：`karathress.cpp → State::redirectEnd` 记录本场倒数终点，`Active()` 允许倒数中/刚结束的未进战状态；`Tick()` 在倒数开始后即给对应坦克施放误导并只向施法/射击必要位置移动，倒数结束的一刻立即对护卫打出误导射击，不再等护卫进战才准备；不要求先跑到大团站位。此前左右倒换的固定点位不再决定误导时机（动态跑位按实际坦克/护卫距离）。
+
+### 其他修复
+
+- `leotheras.cpp → AllowsTarget()` 放行猎人的宠物攻击主人的心魔；`Tick()` 中旋风斩期间若坦克正是当前追击目标，不再 `TrackSpin()` 贴身跟随而是走通用逃脱。
+- `DpsFsm.cpp → TickHunter()` 进入射击盲区（目标小于最小射程）时改为近战平砍并尝试猛禽一击/摔绊，不再原地无输出。
+- `DpsFsm.cpp → TankChargeOpener()` 熊野性冲锋成功施放后核心 `MoveCharge` 同 tick 尚未显现不再当失败回退走路，本 tick 由冲锋占用。
+- `PlayerbotAI.cpp → HandleCommand()` 新增聊天词「修理机器人」：30 码内最近且携带 18232 / 34121 修理机器人的 bot 原地使用物品（脱战执行，战斗中记请求），每人只响应一名。
+
+### 尚未完成 / 待后续
+
+- 踏潮者与加亚莱小怪「按时间放行 + 保持减速后 AOE」的波次放行策略（当前仍是仇恨/门控逻辑），需要按站点实战数据设计时间轴，未在本轮改。
+- 副坦收到拉怪命令后走到一半回头（与 `tickTankGather` 途中 `TacticalSpreadAssigned` / 站位所有权交互）尚未定位到唯一根因，未改。
+- 暗心（缚法者一波）「开怪时上前准备控制」的通用预站位、幽暗沼泽巨人喷泉卡顿，本轮未实现；已落地的控制标记、补控、多目标跳过可能部分缓解。

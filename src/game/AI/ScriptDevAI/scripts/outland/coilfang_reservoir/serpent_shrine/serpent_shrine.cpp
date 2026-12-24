@@ -175,6 +175,16 @@ void instance_serpentshrine_cavern::SetData(uint32 uiType, uint32 uiData)
         case TYPE_KARATHRESS_EVENT:
         case TYPE_MOROGRIM_EVENT:
             m_auiEncounter[uiType] = uiData;
+            // [2026-12-24 站长口径] 深水领主脱战重来时，被击杀的随从必须复活；
+            // 否则下一波只剩本体，这是核心脚本缺失的重置步骤。
+            if (uiType == TYPE_KARATHRESS_EVENT && uiData == FAIL)
+            {
+                static uint32 const advisors[] = { NPC_SHARKKIS, NPC_TIDALVESS, NPC_CARIBDIS };
+                for (uint32 entry : advisors)
+                    if (Creature* advisor = GetSingleCreatureFromStorage(entry))
+                        if (!advisor->IsAlive())
+                            advisor->Respawn();
+            }
             if (uiData == DONE)
                 EngageBossConsole(uiType, nullptr);
             if (uiData == SPECIAL)
