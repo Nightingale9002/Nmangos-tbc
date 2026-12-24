@@ -5491,6 +5491,7 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - 加亚莱替代按出怪/集怪数量与时间放行：`janalai.cpp → waves::AoeReady()`、`waves::DamageReady()` 直接放行，交给通用仇恨门与 AOE 足迹准入；`SeedTarget`、`FsmAreaCanAffect` 等调用点自动继承。
 - 踏潮者聚怪后预铺种子：`morogrim.cpp → PackGathered()`（`packHeld` 且 `side` 非空即聚怪完成）；`EncounterCombat.cpp → PackGatheredForSeed()`；`AttackAction.cpp → WaitingForTankThreat(五参)` 对「腐蚀之种 + 鱼人 + 已聚怪」提前放行，`DpsFsm.cpp → TryEncounterAddAoe()` 亦允许此情形不等坦克仇恨进入 AOE 分支。只对腐蚀之种放行，其他伤害仍按原仇恨门。
 - 踏潮者法师 AOE 顺序（2026-12-25 站长更正）：**所有法师专精**都可用烈焰风暴；对鱼人先连放两次烈焰风暴（7 级与 6 级交替叠加，`fireFlameToggle` 计满 2），之后优先魔爆术，魔爆放不出才回退该专精原循环（火法 `TickFireAoe` 也把魔爆门槛改为 `>=2`）。鱼人前不再先打冲击波/龙息。
+- 夜之魇同步（2026-12-25 追加）：空中刷骷髅段所有法师专精同样先 7/6 两次烈焰风暴叠加再魔爆术；不放暴风雪，也不以火球兜底。`DpsFsm.cpp → TryAreaRotation()` 与 `TryRotationAoe()` 两条法师 AOE 入口都按此顺序；`TickFireAoe()` 空中段不再先打冲击波/龙息。
 
 ### 盲眼者旋风斩
 
