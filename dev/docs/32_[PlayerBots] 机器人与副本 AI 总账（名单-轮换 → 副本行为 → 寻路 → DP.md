@@ -5507,3 +5507,9 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 ### 验证
 
 本轮改动仅 Windows x64 Release 与 WSL Ubuntu-20.04 编译链接验证；未实战、未上云、未 push。
+
+### 2026-12-25 加亚莱孵化者卡在天上（召唤落点修正）
+
+站长反馈云端当前版本孵化者仍会卡在天上不动。历史审计（`_agent_tmp/janalai_cloud_audit_20261206/`）已证实：召唤法术 43962/45340 的目标是「脚本附近目标」（22515 触发器，z=5.677）+「随机侧点」；`Spell.cpp → TARGET_LOCATION_RANDOM_SIDE` 用 `MovePositionToFirstCollision()` 从触发器位置向随机方向投 10 码，方向撞上废墟/树冠时落点被抬到上层碰撞顶面 z≈10.1985，而该点上层导航面不连通，孵化者只发原地 1ms 样条、无法走到路径点孵蛋。低层参考高度查询同一 XY 得到地面 z=5.594 且路线完整。
+
+修复：`Spell.cpp → TARGET_LOCATION_RANDOM_SIDE` 对 43962/45340 记录随机前的脚本目标 z，在 `MovePositionToFirstCollision()` 之后用该低层参考调用 `Map::GetHeight(x, y, groundZ)` 重新取地面；若得到有效且更低的高度，则把召唤落点放回可通行地面。只在随机侧点被抬到上层碰撞面时生效，不增加 NPC 传送或寻路兜底。

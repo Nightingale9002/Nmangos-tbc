@@ -1968,7 +1968,17 @@ void Spell::SetTargetMap(SpellEffectIndex effIndex, uint32 targetMode, bool targ
                 radius *= sqrtf(rand_norm_f());
                 float angle = 2.0f * M_PI_F * rand_norm_f();
                 Position pos = m_targets.getDestination();
+                float const groundZ = pos.z;
                 m_trueCaster->MovePositionToFirstCollision(pos, radius, angle);
+                // [2026-12-25 站长口径] 加亚莱孵化者召唤（43962/45340）：随机侧点
+                // 不能落在废墟/树冠顶端（碰撞顶面约 10.2，导航面与上层不连通）。
+                // 用脚本目标的原始地面高度为参考重新取地面，把孵化者放在可通行地面。
+                if (m_spellInfo && (m_spellInfo->Id == 43962 || m_spellInfo->Id == 45340))
+                {
+                    float const z = m_trueCaster->GetMap()->GetHeight(pos.x, pos.y, groundZ);
+                    if (z > INVALID_HEIGHT && z < pos.z)
+                        pos.z = z;
+                }
                 m_targets.setDestination(pos.x, pos.y, pos.z);
             }
             break;
