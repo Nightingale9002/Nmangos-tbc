@@ -45,6 +45,7 @@
 #include "Grids/CellImpl.h"
 #include "Maps/MapPersistentStateMgr.h"
 #include "MotionGenerators/MovementGenerator.h"
+#include "MotionGenerators/MoveMap.h"
 #include "Movement/MoveSplineInit.h"
 #include "Movement/BotGroundMovement.h"
 #include "Movement/MovementCollision.h"
@@ -11967,13 +11968,23 @@ void Unit::KnockBackWithAngle(float angle, float horizontalSpeed, float vertical
             auto const trace = [map](float x, float y, float z, float& endX, float& endY, float& endZ)
             { return map->GetHitPosition(x, y, z, endX, endY, endZ, 0.0f); };
             std::vector<Movement::KnockbackLanding> samples;
-            Movement::KnockbackLanding const landing = Movement::TraceKnockbackLanding(
+            Movement::KnockbackLanding landing = Movement::TraceKnockbackLanding(
                 GetPositionX(), GetPositionY(), GetPositionZ(), angle, vxy, vz, sweep, &samples);
-            float const terrainZ = map->GetTerrain()->GetHeightStatic(landing.x, landing.y, landing.z, false);
-            auto floor = Movement::FindKnockbackSupport(landing, terrainZ, height,
-                trace);
-            if (floor && *floor > landing.z && sweep(landing, {landing.x, landing.y, *floor, false}) < 1.f)
-                floor.reset();
+            auto const support = [&](Movement::KnockbackLanding const& point)
+            {
+                float const terrainZ = map->GetTerrain()->GetHeightStatic(point.x, point.y, point.z, false);
+                auto result = Movement::FindKnockbackSupport(point, terrainZ, height, trace);
+                if (result && *result > point.z && sweep(point, {point.x, point.y, *result, false}) < 1.f)
+                    result.reset();
+                return result;
+            };
+            auto floor = support(landing);
+            if (landing.blocked && floor && samples.size() > 1 && !GetTransport()
+                && MMAP::MMapFactory::IsPathfindingEnabled(GetMapId(), this))
+            {
+                if (auto const* query = MMAP::MMapFactory::createOrGetMMapManager()->GetNavMeshQuery(GetMapId(), GetInstanceId()))
+                    Movement::TrimBlockedKnockback(*query, radius, landing, *floor, samples, support, sweep);
+            }
             float const targetZ = floor.value_or(landing.z);
             float const maxH = vz * vz / (2.0f * GRAVITY);
             sLog.outError("[BOT-KNOCKBACK] %s from(%.3f,%.3f,%.3f) -> (%.3f,%.3f,%.3f) v=(%.1f,%.1f) maxH=%.1f blocked=%u traceZ=%.3f supported=%u capsule=(%.3f,%.3f)",
