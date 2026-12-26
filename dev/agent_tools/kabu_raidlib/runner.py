@@ -695,12 +695,33 @@ class Attempt:
         def members():
             return {r["guid"] for r in self.group()}
 
+        def confirm_idle(guid, *, private=False):
+            require(self.client.position[0] == 530, "Observer outside cleanup map")
+            if not self.state.row(guid)["visible"]:
+                # Only drivers with a live per-GUID world probe may follow an unseen bot.
+                probe = getattr(self, "states", None)
+                require(callable(probe), "Unseen logout member without live world probe")
+                live = probe([guid]).get(guid, {})
+                require(live.get("guid") == str(guid) and live.get("map") == "530"
+                        and live.get("inst") == "0" and live.get("combat") == "0",
+                        "Cannot confirm owned outdoor member idle")
+                actor = rows()[guid]
+                require(actor["online"] and (members() == {self.observer, guid} if private
+                        else not actor["groupId"] and not members()), "Unsafe GM follow party")
+                self.chat(".appear " + names[guid])
+                self.wait(lambda: self.client.position[0] == 530 and self.state.row(guid)["visible"],
+                          "GM at owned outdoor member", 12)
+            require(self.state.row(guid)["visible"] and not self.state.row(guid)["combat"],
+                    "Cannot confirm outdoor member idle")
+
         def depart(guid):
             r = rows()[guid]
             if not r["online"]:
                 return
-            require(self.state.row(guid)["visible"] and not self.state.row(guid)["combat"],
-                    "Cannot confirm outdoor member idle")
+            confirm_idle(guid)
+            r = rows()[guid]
+            if not r["online"]:
+                return
             if r["groupId"]:
                 # A bot may regroup after leaving. Never break another party.
                 peers = self.db.read("tbccharacters",
@@ -720,8 +741,13 @@ class Attempt:
             try:
                 self.wait(lambda: members() == pair, "owned logout party", 20)
                 self.pump(1)
-                require(members() == pair and self.state.group and self.state.group["leader"] == self.observer
-                        and not self.state.row(guid)["combat"], "Invalid logout party")
+                confirm_idle(guid, private=True)
+                current = members()
+                group = self.state.group or {}
+                require(current == pair and group.get("leader") == self.observer
+                        and set(group.get("members", {})) == {guid},
+                        f"Invalid logout party target={guid} db={sorted(current)} "
+                        f"leader={group.get('leader')} peers={sorted(group.get('members', {}))}")
                 self.client.send("CMSG_MESSAGECHAT", struct.pack("<II",7,0)+name+b"\0logout\0")
                 self.wait(lambda: not rows()[guid]["online"], "native master logout", 10)
             finally:
