@@ -36,6 +36,7 @@
 #include "Entities/Player.h"
 #include "Entities/Pet.h"
 #include "Entities/Unit.h"
+#include "Movement/MoveSpline.h"
 #include "Entities/DynamicObject.h"
 #include "Groups/Group.h"
 #include "Entities/UpdateData.h"
@@ -104,6 +105,36 @@ static void TraceBanishSpell(Spell const& spell, char const* stage, int32 result
 {
     botcasttrace::Record(spell.GetCaster(), spell.m_spellInfo->Id,
         (target ? target : spell.m_targets.getUnitTargetGuid()).GetCounter(), stage, result, &spell);
+}
+
+static bool BotEleAuditEnabled(Spell const& spell)
+{
+    static bool const enabled = []
+    {
+        char const* flag = std::getenv("BOT_ELE_AUDIT");
+        return flag && flag[0] == '1' && !flag[1];
+    }();
+    Unit* caster = spell.GetCaster();
+    // Lightning Bolt can fail before Prepare assigns its cast time.
+    return enabled && (spell.m_spellInfo->Id == 25449 || spell.GetCastTime() > 0) && caster && caster->GetTypeId() == TYPEID_PLAYER
+        && caster->getClass() == CLASS_SHAMAN && !static_cast<Player*>(caster)->isRealPlayer();
+}
+
+static void TraceBotShamanCast(Spell const& spell, char const* stage, bool captureStack = false)
+{
+    if (!BotEleAuditEnabled(spell))
+        return;
+
+    Unit* caster = spell.GetCaster();
+    MotionMaster* motion = caster->GetMotionMaster();
+    Spell const* current = caster->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+    sLog.outString("[BOT-ELE-AUDIT] ms=%u guid=%u map=%u inst=%u spell=%u cast=%p stage=%s target=%u duration=%d state=%u timer=%u current=%p currentSpell=%u requestedOwner=%u motion=%u moving=%u spline=%u xyz=%.9g,%.9g,%.9g stack=%s",
+        WorldTimer::getMSTime(), caster->GetGUIDLow(), caster->GetMapId(), caster->GetInstanceId(), spell.m_spellInfo->Id,
+        static_cast<void const*>(&spell), stage, spell.m_targets.getUnitTargetGuid().GetCounter(), spell.GetCastTime(),
+        spell.getState(), spell.GetCastedTime(), static_cast<void const*>(current), current ? current->m_spellInfo->Id : 0u,
+        uint32(motion->RequestedBotMovementOwner()), uint32(motion->GetCurrentMovementGeneratorType()), uint32(caster->IsMoving()),
+        caster->movespline->GetId(), caster->GetPositionX(), caster->GetPositionY(), caster->GetPositionZ(),
+        captureStack ? MaNGOS::FormatBacktrace().c_str() : "-");
 }
 
 static bool BotCastTraceEnabled(Unit* caster, SpellEntry const* spell)
@@ -3338,6 +3369,8 @@ SpellCastResult Spell::SpellStart(SpellCastTargets const* targets, Aura* trigger
     m_spellState = SPELL_STATE_TARGETING;
     m_targets = *targets;
     TraceBanishSpell(*this, "native-enter");
+    if (m_spellInfo->Id == 25449)
+        TraceBotShamanCast(*this, "request", true);
 
     if (triggeredByAura)
         m_triggeredByAuraSpell = triggeredByAura->GetSpellProto();
@@ -3458,12 +3491,14 @@ void Spell::cancel()
         return;
 
     TraceBanishSpell(*this, "native-cancel", m_spellState);
-    if (BotCastTraceEnabled(m_caster, m_spellInfo))
-        sLog.outError("[BOT-CAST-CANCEL] ms=%u guid=%u map=%u inst=%u spell=%u cast=%p state=%u timer=%u target=%u from=%.5f,%.5f,%.5f now=%.5f,%.5f,%.5f stack=%s",
+    if (BotEleAuditEnabled(*this) || BotCastTraceEnabled(m_caster, m_spellInfo))
+        sLog.outError("[BOT-CAST-CANCEL] ms=%u guid=%u map=%u inst=%u spell=%u cast=%p state=%u timer=%u target=%u from=%.9g,%.9g,%.9g now=%.9g,%.9g,%.9g duration=%d requestedOwner=%u motion=%u moving=%u spline=%u stack=%s",
             WorldTimer::getMSTime(), m_caster->GetGUIDLow(), m_caster->GetMapId(), m_caster->GetInstanceId(),
             m_spellInfo->Id, static_cast<void*>(this), uint32(m_spellState), m_timer, m_targets.getUnitTargetGuid().GetCounter(),
             m_castPositionX, m_castPositionY, m_castPositionZ, m_caster->GetPositionX(), m_caster->GetPositionY(), m_caster->GetPositionZ(),
-            MaNGOS::FormatBacktrace().c_str());
+            m_casttime, uint32(m_caster->GetMotionMaster()->RequestedBotMovementOwner()),
+            uint32(m_caster->GetMotionMaster()->GetCurrentMovementGeneratorType()), uint32(m_caster->IsMoving()),
+            m_caster->movespline->GetId(), MaNGOS::FormatBacktrace().c_str());
 
     // channeled spells don't display interrupted message even if they are interrupted, possible other cases with no "Interrupted" message
     bool sendInterrupt = !(IsChanneledSpell(m_spellInfo) || m_autoRepeat);
@@ -3543,6 +3578,7 @@ SpellCastResult Spell::cast(bool skipCheck)
     // cancel at lost main target unit
     if (!m_targets.getUnitTarget() && m_targets.getUnitTargetGuid() && m_targets.getUnitTargetGuid() != m_trueCaster->GetObjectGuid())
     {
+        TraceBotShamanCast(*this, "cast-target-lost");
         cancel();
         m_trueCaster->DecreaseCastCounter();
         SetExecutedCurrently(false);
@@ -4008,6 +4044,7 @@ void Spell::update(uint32 difftime)
 
     if (m_targets.getUnitTargetGuid() && !m_targets.getUnitTarget())
     {
+        TraceBotShamanCast(*this, "update-target-lost");
         cancel();
         return;
     }
@@ -4025,7 +4062,10 @@ void Spell::update(uint32 difftime)
         }
         // don't cancel for melee, autorepeat, triggered and instant spells
         else if (!IsNextMeleeSwingSpell(m_spellInfo) && !IsAutoRepeat() && !m_IsTriggeredSpell && (m_spellInfo->InterruptFlags & SPELL_INTERRUPT_FLAG_MOVEMENT))
+        {
+            TraceBotShamanCast(*this, "update-movement");
             cancel();
+        }
     }
 
     switch (m_spellState)
@@ -4036,6 +4076,7 @@ void Spell::update(uint32 difftime)
             {
                 if (m_targets.getUnitTarget() && !m_IsTriggeredSpell && !IsAllowingDeadTarget(m_spellInfo) && !m_targets.getUnitTarget()->IsAlive())
                 {
+                    TraceBotShamanCast(*this, "update-target-dead");
                     cancel();
                     return;
                 }
@@ -4212,6 +4253,8 @@ void Spell::finish(bool ok)
         return;
 
     TraceBanishSpell(*this, "native-finish", ok);
+    if (m_spellInfo->Id == 25449)
+        TraceBotShamanCast(*this, ok ? "finish-ok" : "finish-failed", true);
     bool channeledChannel = m_spellState == SPELL_STATE_CHANNELING;
 
     m_spellState = SPELL_STATE_FINISHED;
@@ -4296,7 +4339,7 @@ void Spell::SendCastResult(SpellCastResult result) const
 {
     if (result != SPELL_CAST_OK)
         TraceBanishSpell(*this, "native-rejected", result);
-    if (result != SPELL_CAST_OK && BotCastTraceEnabled(m_caster, m_spellInfo))
+    if (result != SPELL_CAST_OK && (BotEleAuditEnabled(*this) || BotCastTraceEnabled(m_caster, m_spellInfo)))
         sLog.outError("[BOT-CAST-RESULT] ms=%u guid=%u map=%u inst=%u spell=%u cast=%p state=%u timer=%u result=%u target=%u",
             WorldTimer::getMSTime(), m_caster->GetGUIDLow(), m_caster->GetMapId(), m_caster->GetInstanceId(),
             m_spellInfo->Id, static_cast<void const*>(this), uint32(m_spellState), m_timer, uint32(result), m_targets.getUnitTargetGuid().GetCounter());
@@ -4412,6 +4455,7 @@ void Spell::SendCastResult(Player const* caster, SpellEntry const* spellInfo, ui
 void Spell::SendSpellStart() const
 {
     TraceBanishSpell(*this, "native-start", GetCastTime());
+    TraceBotShamanCast(*this, "start");
     if (!IsNeedSendToClient())
         return;
 
@@ -4459,6 +4503,7 @@ void Spell::SendSpellStart() const
 void Spell::SendSpellGo()
 {
     TraceBanishSpell(*this, "native-go");
+    TraceBotShamanCast(*this, "go");
     // not send invisible spell casting
     if (!IsNeedSendToClient())
         return;

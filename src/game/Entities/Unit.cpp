@@ -5645,6 +5645,10 @@ bool Unit::RemoveNoStackAurasDueToAuraHolder(SpellAuraHolder* holder)
         // Remove only own auras when multiranking
         if (!unique && own && stackable && sSpellMgr.IsSpellAnotherRankOfSpell(spellId, existingSpellId))
         {
+            // Flamestrike ground effects tick independently across ranks. Same-rank pools share a holder.
+            if (sSpellMgr.GetFirstSpellInChain(spellId) == 2120 && holder->IsPersistent() && existing->IsPersistent())
+                continue;
+
             // Check for same item source (allow two weapon enchants)
             if (const ObjectGuid &itemGuid = holder->GetCastItemGuid())
             {

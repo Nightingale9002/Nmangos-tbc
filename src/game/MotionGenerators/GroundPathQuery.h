@@ -84,7 +84,7 @@ namespace Movement
         using Clock = std::chrono::steady_clock;
         using Point = std::array<float, 3>;
         struct Vertex { Point point; dtPolyRef ref; };
-        struct Obstacle { Point center; float radius; };
+        struct Obstacle { Point center; float radius; bool spherical = false; };
         using Sweep = std::function<float(Point const&, Point const&, float, float, float)>;
         using GroundHeight = std::function<bool(Point&, float)>;
         struct Statistics { unsigned traces = 0, expanded = 0; };
@@ -323,8 +323,6 @@ namespace Movement
                         int const nx = node.x + x, ny = node.y + y;
                         next[0] = origin.point[0] + nx * step;
                         next[2] = origin.point[2] + ny * step;
-                        if (ObstacleContact(node.vertex.point, next) < 1.f)
-                            continue;
                         // Use the actual navmesh floor for the next lattice
                         // point; the edge still has to cross connected polygons.
                         dtPolyRef visited[64]; int count = 0; float hit = 0.f, normal[3];
@@ -332,6 +330,10 @@ namespace Movement
                             &m_filter, &hit, normal, visited, &count, 64);
                         if (dtStatusFailed(status) || (status & DT_BUFFER_TOO_SMALL) || hit < 1.f || !count ||
                             dtStatusFailed(m_query.getPolyHeight(visited[count - 1], next.data(), &next[1])))
+                            continue;
+                        // A slope can lead away from a sphere even when the
+                        // horizontal projection heads straight towards it.
+                        if (ObstacleContact(node.vertex.point, next) < 1.f)
                             continue;
                         // Skip a dominated endpoint before expensive clearance
                         // checks, unless this edge could yield a closer contact
@@ -408,21 +410,24 @@ namespace Movement
         }
 
     private:
-        // Obstacles are horizontal circles in the caller's current surface.
+        // Ground effects are horizontal. Spherical aggro uses Detour height [1].
         // A mover hit by a newly spawned obstacle can walk out along an edge
         // that never moves it deeper. All other edges stop at first contact.
         float ObstacleContact(Point const& from, Point const& to) const
         {
             if (!m_obstacles || m_obstacles->empty()) return 1.f;
             float const dx = to[0] - from[0], dy = to[2] - from[2];
-            float const lengthSquared = dx * dx + dy * dy;
-            if (lengthSquared <= 1e-8f) return 1.f;
+            float const horizontalSquared = dx * dx + dy * dy;
             float first = 1.f;
             for (Obstacle const& obstacle : *m_obstacles)
             {
                 float const x = from[0] - obstacle.center[0], y = from[2] - obstacle.center[2];
-                float const outside = x * x + y * y - obstacle.radius * obstacle.radius;
-                float const heading = x * dx + y * dy;
+                float const z = obstacle.spherical ? from[1] - obstacle.center[1] : 0.f;
+                float const dz = obstacle.spherical ? to[1] - from[1] : 0.f;
+                float const lengthSquared = horizontalSquared + dz * dz;
+                if (lengthSquared <= 1e-8f) continue;
+                float const outside = x * x + y * y + z * z - obstacle.radius * obstacle.radius;
+                float const heading = x * dx + y * dy + z * dz;
                 if (heading >= 0.f) continue;
                 if (outside <= 0.f) return 0.f;
                 float const discriminant = heading * heading - lengthSquared * outside;

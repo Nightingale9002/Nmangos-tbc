@@ -314,7 +314,8 @@ bool PathFinder::CalculateAvoiding(Vector3 const& start, Vector3 const& dest, st
         for (Obstacle const& obstacle : obstacles)
         {
             float const x = point.x - obstacle.center.x, y = point.y - obstacle.center.y;
-            if (x * x + y * y <= obstacle.radius * obstacle.radius)
+            float const z = obstacle.spherical ? point.z - obstacle.center.z : 0.f;
+            if (x * x + y * y + z * z <= obstacle.radius * obstacle.radius)
                 return true;
         }
         return false;
@@ -1474,7 +1475,7 @@ void PathFinder::ConstrainGroundPath()
     std::vector<Query::Obstacle> obstacles;
     if (m_obstacles)
         for (Obstacle const& obstacle : *m_obstacles)
-            obstacles.push_back({{obstacle.center.y, obstacle.center.z, obstacle.center.x}, obstacle.radius});
+            obstacles.push_back({{obstacle.center.y, obstacle.center.z, obstacle.center.x}, obstacle.radius, obstacle.spherical});
     Query query(*m_navMesh, *m_navMeshQuery, m_filter, body.height, body.width * 0.5f,
         [&](Query::Point const& a, Query::Point const& b, float bottom, float top, float radius)
             { return sweep(true, a, b, bottom, top, radius); },
