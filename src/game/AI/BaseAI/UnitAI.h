@@ -34,6 +34,7 @@ class GameObject;
 class Unit;
 class Creature;
 class Player;
+struct Position;
 struct SpellEntry;
 class ChatHandler;
 class Spell;
@@ -328,6 +329,10 @@ class UnitAI : public CombatActions
          * @param pWho Unit* who is checked if it is visisble for the creature
          */
         virtual bool IsVisible(Unit* /*who*/) const;
+
+        // Passive query for ordinary sight aggro, including stealth alerts. Both
+        // positions are world-space feet, with the creature's facing in observer.o.
+        bool CanDetectOrAttackAt(Unit* who, Position const& observer, Position const& candidate, bool checkLos = true) const;
 
         /// Check if this AI can be replaced in possess case
         // virtual bool IsControllable() const { return false; }

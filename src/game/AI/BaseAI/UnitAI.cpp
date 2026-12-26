@@ -20,6 +20,7 @@
 #include "AI/BaseAI/SpellImmunity.h"
 #include "Util/CallerAddress.h"
 #include "Entities/Creature.h"
+#include "Maps/GridMap.h"
 #include "Server/DBCStores.h"
 #include "Spells/Spell.h"
 #include "AI/ScriptDevAI/ScriptDevAIMgr.h"
@@ -31,6 +32,7 @@
 #include "MotionGenerators/MovementGenerator.h"
 #include "MotionGenerators/HomeMovementGenerator.h"
 #include "Globals/ObjectMgr.h"
+#include <cmath>
 #include <limits>
 
 static_assert(MAXIMAL_AI_EVENT_EVENTAI <= 32, "Maximal 32 AI_EVENTs supported with EventAI");
@@ -602,6 +604,37 @@ void UnitAI::CheckForHelp(Unit* who, Unit* me, float distance)
             }
         }
     }
+}
+
+bool UnitAI::CanDetectOrAttackAt(Unit* who, Position const& observer, Position const& candidate, bool checkLos) const
+{
+    // Predict personal aggro only. Do not run sight callbacks, assist, alert or attack.
+    if (!who || !m_unit->IsCreature() || who == m_unit || !m_unit->IsInMap(who)
+        || !HasReactState(REACT_AGGRESSIVE) || !m_unit->CanInitiateAttack())
+        return false;
+
+    float const distanceSq = observer.GetDistance(candidate);
+    float const reach = m_unit->GetCombatReach() + who->GetCombatReach();
+    float const visible = m_visibilityDistance + reach;
+    float const radius = m_unit->GetAttackDistance(who);
+    if (distanceSq >= visible * visible || distanceSq > radius * radius)
+        return false;
+
+    if (!m_unit->CanFly() && who->IsFlying() && std::fabs(observer.z - candidate.z) - reach
+        > (m_currentRangedMode ? CREATURE_Z_ATTACK_RANGE_RANGED : CREATURE_Z_ATTACK_RANGE_MELEE))
+        return false;
+    if ((m_unit->GetVictim() && !m_unit->GetMap()->IsDungeon())
+        || m_unit->IsNeutralToAll() || !m_unit->CanAttackOnSight(who))
+        return false;
+
+    // isInAccessablePlaceFor uses the live target's water state. Only query
+    // terrain at the candidate when the creature distinguishes water and land.
+    bool const land = m_unit->CanWalk() || m_unit->CanFly();
+    bool const water = m_unit->CanSwim();
+    if (land == water ? !land : who->GetTerrain()->IsInWater(candidate.x, candidate.y, candidate.z) != water)
+        return false;
+
+    return who->IsVisibleForAttackAt(m_unit, observer, candidate, checkLos);
 }
 
 void UnitAI::DetectOrAttack(Unit* who)

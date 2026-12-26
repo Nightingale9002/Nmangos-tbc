@@ -287,10 +287,9 @@ class Attempt:
         used={r["account"] for r in self.roster}
         candidate=next((r for r in candidates if r["account"] not in used),None)
         require(candidate is not None,"No unused public70 Horde account for replacement profile: "+profile)
-        self.extra_owned.update((old["guid"],candidate["guid"]))
+        require(old["guid"] in self.extra_owned, "Unowned replacement seat")
         self.note("replacement",old=old,new=candidate,profile=profile)
         self.client.send("CMSG_GROUP_UNINVITE",old["name"].encode()+b"\0")
-        self.chat(".bot remove "+old["name"])
         self.wait(lambda:not any(r["guid"]==old["guid"] for r in self.group()),"old member leaves owned group")
         self.wait(lambda:self.db.read("tbccharacters","SELECT guid FROM characters WHERE guid=%s AND online=0",
                                      (old["guid"],)),"replaced member logout",30)
@@ -299,6 +298,7 @@ class Attempt:
                                      (candidate["guid"],)),"single replacement bot login",60)
         self.client.send("CMSG_GROUP_INVITE",candidate["name"].encode()+b"\0"+struct.pack("<I",0))
         self.wait(lambda:any(r["guid"]==candidate["guid"] for r in self.group()),"replacement native invite")
+        self.extra_owned.add(candidate["guid"])
         self.client.send("CMSG_GROUP_CHANGE_SUB_GROUP",candidate["name"].encode()+b"\0"+bytes([old["subgroup"]]))
         self.wait(lambda:any(r["guid"]==candidate["guid"] and r["subgroup"]==old["subgroup"] for r in self.group()),
                   "replacement subgroup acknowledgement")
@@ -668,6 +668,103 @@ class Attempt:
             if first and now-first>=480:
                 return "TIMEOUT"
 
+    def exit_owned(self, roster, *, recovery=False):
+        """After two outdoor gathers, prefer recruitment's normal leave/logout."""
+        from .group_cleanup import cleanup_lock
+        ids = sorted(r["guid"] for r in roster)
+        if not ids:
+            return
+        require(len(set(ids)) == len(ids) and self.observer not in ids
+                and set(ids) <= self.extra_owned, "Unrecorded cleanup member")
+        names = {r["guid"]: r["name"] for r in roster}
+        group_id = None if recovery else roster[0]["groupId"]
+
+        def rows():
+            data = self.db.read("tbccharacters",
+                "SELECT c.guid,c.name,c.online,m.groupId FROM characters c LEFT JOIN group_member m "
+                "ON m.memberGuid=c.guid WHERE c.guid IN %s", (ids,))
+            require({r["guid"]:r["name"] for r in data} == names, "Owned roster changed")
+            return {r["guid"]:r for r in data}
+
+        def events(label):
+            data = self.db.read("tbccharacters",
+                "SELECT * FROM ai_playerbot_random_bots WHERE owner=0 AND bot IN %s ORDER BY bot,event", (ids,))
+            write_json(self.base / ("exit_"+label+"_events.json"), data)
+            return list(data)
+
+        def members():
+            return {r["guid"] for r in self.group()}
+
+        def depart(guid):
+            r = rows()[guid]
+            if not r["online"]:
+                return
+            require(self.state.row(guid)["visible"] and not self.state.row(guid)["combat"],
+                    "Cannot confirm outdoor member idle")
+            if r["groupId"]:
+                # A bot may regroup after leaving. Never break another party.
+                peers = self.db.read("tbccharacters",
+                    "SELECT memberGuid FROM group_member WHERE groupId=%s", (r["groupId"],))
+                party = {p["memberGuid"] for p in peers}
+                require(guid in party and party <= set(ids), "Foreign or changed regroup")
+                self.chat(".rndbot do "+names[guid]+" leave")
+                self.wait(lambda: not rows()[guid]["groupId"], "owned regroup exit", 8)
+                self.pump(1)
+            r = rows()[guid]
+            if not r["online"]:
+                return
+            require(not r["groupId"] and not members(), "Cannot form private logout party")
+            name = names[guid].encode()
+            self.client.send("CMSG_GROUP_INVITE", name + bytes(5))
+            pair = {self.observer, guid}
+            try:
+                self.wait(lambda: members() == pair, "owned logout party", 20)
+                self.pump(1)
+                require(members() == pair and self.state.group and self.state.group["leader"] == self.observer
+                        and not self.state.row(guid)["combat"], "Invalid logout party")
+                self.client.send("CMSG_MESSAGECHAT", struct.pack("<II",7,0)+name+b"\0logout\0")
+                self.wait(lambda: not rows()[guid]["online"], "native master logout", 10)
+            finally:
+                if members() == pair:
+                    self.client.send("CMSG_GROUP_DISBAND")
+                    self.pump(1)
+            self.wait(lambda: not members() and not rows()[guid]["groupId"], "release logout party", 10)
+
+        with cleanup_lock():
+            if recovery:
+                require(not members(), "Recovery observer is already grouped")
+            else:
+                require(group_id and members() == set(ids) | {self.observer}
+                        and all(r["groupId"] == group_id for r in rows().values()), "Raid changed before leave")
+            before = events("before")
+            try:
+                if not recovery:
+                    self.chat(".bot cmd * leave")
+                    self.pump(2)
+                    for r in self.group():
+                        if r["guid"] != self.observer:
+                            require(r["guid"] in names, "Foreign member after leave")
+                            self.client.send("CMSG_GROUP_UNINVITE", r["name"].encode()+b"\0")
+                            self.pump(.1)
+                    self.wait(lambda: not members(), "observer raid release", 10)
+                for _ in range(10):
+                    if not any(r["online"] for r in rows().values()):
+                        break
+                    self.pump(.5)
+                pending = rows()
+                for guid in ids:
+                    if pending[guid]["online"]:
+                        depart(guid)
+                final = rows()
+                write_json(self.base/"exit_members.json", list(final.values()))
+                require(not any(r["online"] or r["groupId"] for r in final.values()), "Owned exit incomplete")
+            finally:
+                after = events("after")
+            # BotRecruitment expires only this raid's temporary membership marker.
+            expected = [r for r in before if not (r["event"] == "recruitedGroup" and r["value"] == group_id)]
+            require(after == expected, "Unexpected event changes during owned exit")
+
+
     def cleanup(self):
         if self.client and getattr(self.client,"sock",None) and self.observer:
             try:
@@ -678,8 +775,12 @@ class Attempt:
                     if getattr(self,"pull_strategy_added",None):
                         self.chat(".bot cmd "+self.pull_strategy_added+" co -pull")
                         self.pump(1)
-                    self.roster=self.group()
-                    self.bot_roster=[r for r in self.roster if r["guid"]!=self.observer]
+                    expected = {r["guid"] for r in self.bot_roster}
+                    current = self.group()
+                    actual = {r["guid"] for r in current if r["guid"] != self.observer}
+                    require(actual == expected and actual <= self.extra_owned, "Cleanup roster changed")
+                    self.roster=current
+                    self.bot_roster=[r for r in current if r["guid"]!=self.observer]
                     self.teleport(-1863.7,5430,-9.7,530,cleanup=True)
                     rounds=[]
                     for number in (1,2):
@@ -687,18 +788,8 @@ class Attempt:
                         rounds.append(dict(number=number,time=time.time(),world=self.client.position,
                                            members=[r["guid"] for r in self.bot_roster]))
                     write_json(self.base/"cleanup_outdoor_summons.json",rounds)
-                    self.set_phase("cleanup_leave")
-                    self.chat(".bot cmd * leave")
-                    self.pump(2)
-                    self.chat(".bot remove *")
-                    self.pump(2)
-                    rows=self.group()
-                    for row in rows:
-                        if row["guid"]!=self.observer:
-                            self.client.send("CMSG_GROUP_UNINVITE",row["name"].encode()+b"\0")
-                            self.pump(.1)
-                    self.client.send("CMSG_GROUP_DISBAND")
-                    self.pump(1)
+                    self.set_phase("cleanup_owned_exit")
+                    self.exit_owned(self.bot_roster)
                 else:
                     self.result["cleanup_pending"]="Actors still in combat; no forced reset/disband"
             except Exception as error:

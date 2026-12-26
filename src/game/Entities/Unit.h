@@ -2192,6 +2192,9 @@ class Unit : public WorldObject
         // common function for visibility checks for player/creatures with detection code
         bool IsVisibleForOrDetect(Unit const* u, WorldObject const* viewPoint, bool detect, bool inVisibleList = false, bool is3dDistance = true, bool spell = false, bool ignorePhase = false) const;     
 
+        // Predicted creature sight, without moving either unit or changing detection state.
+        bool IsVisibleForAttackAt(Unit const* viewer, Position const& observer, Position const& candidate, bool checkLos) const;
+
         // virtual functions for all world objects types
         bool isVisibleForInState(Player const* u, WorldObject const* viewPoint, bool inVisibleList) const override;
         // function for low level grid visibility checks in player/creature cases
@@ -2765,6 +2768,10 @@ class Unit : public WorldObject
         FormationSlotDataSPtr m_formationSlot;
 
     private:
+        struct SightProjection;
+        bool CheckVisibility(Unit const* u, WorldObject const* viewPoint, bool detect, bool is3dDistance,
+            bool spell, bool ignorePhase, SightProjection* projection) const;
+
         void CleanupDeletedAuras();
         void UpdateSplineMovement(uint32 t_diff);
 

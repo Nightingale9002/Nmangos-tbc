@@ -19,6 +19,19 @@ def recover_cleanup(cfg, runtime, directory):
     ids={r["guid"] for r in owned}
     observer=json.loads((base/"observer.json").read_text(encoding="utf-8"))["guid"]
     require(observer in ids and len(ids)==len(owned),"Invalid recorded ownership receipt")
+    recorded=json.loads((base/"roster.json").read_text(encoding="utf-8"))
+    active={r["guid"] for r in recorded}-{observer}
+    baseline=base/"exit_before_events.json"
+    if baseline.exists():
+        require((base/"exit_after_events.json").exists(), "Missing previous exit event receipt")
+        prior=json.loads(baseline.read_text(encoding="utf-8"))
+        after=json.loads((base/"exit_after_events.json").read_text(encoding="utf-8"))
+        groups_by_bot={r["guid"]:r.get("groupId") for r in recorded}
+        expected=[r for r in prior if not (r["event"]=="recruitedGroup"
+                  and r["value"]==groups_by_bot.get(r["bot"]) and r not in after)]
+        require(after==expected,"Previous exit changed events; preserve pending status")
+    require(active <= ids and all(not (r["online"] or r.get("groupId")) for r in owned
+                                  if r["guid"] not in active | {observer}), "Unrecorded pending member")
     recovery=base/("cleanup_recovery_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
     recovery.mkdir(exist_ok=False)
     a=Attempt(cfg,runtime,recovery,result["mode"])
@@ -26,7 +39,7 @@ def recover_cleanup(cfg, runtime, directory):
     a.set_phase("await_natural_cleanup")
     while True:
         online=a.db.read("tbccharacters","SELECT guid,name,account,map FROM characters WHERE online=1")
-        require(all(r["guid"] in ids for r in online),"Another session is online; cleanup recovery stopped")
+        require(all(r["guid"] in active | {observer} for r in online),"Another session is online; cleanup recovery stopped")
         member=a.db.read("tbccharacters","SELECT groupId FROM group_member WHERE memberGuid=%s",(observer,))
         pending=[r for r in online if r["guid"]==observer or r["map"]!=530]
         if not pending and not member:
@@ -39,16 +52,19 @@ def recover_cleanup(cfg, runtime, directory):
     groups=a.db.read("tbccharacters","SELECT peer.memberGuid FROM group_member peer JOIN group_member own "
                      "ON own.groupId=peer.groupId WHERE own.memberGuid IN ("+
                      ",".join(["%s"]*len(ids))+")",list(ids))
-    require(all(r["memberGuid"] in ids for r in groups),"Owned group contains an unowned actor")
+    require(all(r["memberGuid"] in active for r in groups),"Owned group contains an unowned actor")
     targets=a.db.read("tbccharacters","SELECT guid,name,account,online,map FROM characters WHERE guid IN ("+
                      ",".join(["%s"]*len(ids))+ ") AND guid<>%s",[*ids,observer])
     require({r["guid"] for r in targets}==ids-{observer}
             and all(r["account"] in runtime["accounts"] for r in targets),
             "Owned cleanup target identity changed")
+    targets=[r for r in targets if r["guid"] in active]
     cursor=begin_logs(runtime,recovery)
     try:
         if targets:
             a.login()
+            require(a.observer == observer, "Unexpected recovery observer")
+            a.extra_owned.update(active)
             a.set_phase("owned_cleanup")
             for number in (1,2):
                 for row in targets:
@@ -60,14 +76,10 @@ def recover_cleanup(cfg, runtime, directory):
                 a.pump(1)
                 write_json(recovery/("outdoor_summon_"+str(number)+".json"),dict(
                     number=number,members=[row["guid"] for row in targets],time=time.time()))
-            for row in targets:
-                a.chat(".bot cmd "+row["name"]+" leave")
-                a.pump(.15)
-            for row in online:
-                a.chat(".bot remove "+row["name"])
-                a.pump(2)
+            a.exit_owned(targets, recovery=True)
     finally:
-        a.cleanup()
+        if a.client:
+            a.client.close()
         finish_logs(cursor,recovery)
     deadline=time.monotonic()+30
     while True:

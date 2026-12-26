@@ -8980,7 +8980,34 @@ int32 Unit::ModifyPower(Powers power, int32 dVal)
     return gain;
 }
 
+struct Unit::SightProjection
+{
+    Position const& observer;
+    Position const& candidate;
+    bool stealthLos = false;
+};
+
 bool Unit::IsVisibleForOrDetect(Unit const* u, WorldObject const* viewPoint, bool detect, bool /*inVisibleList*/, bool is3dDistance, bool spell, bool ignorePhase) const
+{
+    return CheckVisibility(u, viewPoint, detect, is3dDistance, spell, ignorePhase, nullptr);
+}
+
+bool Unit::IsVisibleForAttackAt(Unit const* viewer, Position const& observer, Position const& candidate, bool checkLos) const
+{
+    SightProjection sight{observer, candidate};
+    if (!viewer || !viewer->IsCreature() || !CheckVisibility(viewer, viewer, true, true, false, false, &sight))
+        return false;
+
+    // DetectOrAttack ignores M2 models. Ordinary stealth detection also
+    // requires the stricter visibility ray, so cast only that ray in this case.
+    if (!checkLos || (!sight.stealthLos && viewer->IsEnemyCheckIgnoresLos()))
+        return true;
+    return viewer->GetMap()->IsInLineOfSight(observer.x, observer.y, observer.z + viewer->GetCollisionHeight(),
+        candidate.x, candidate.y, candidate.z + GetCollisionHeight(), !sight.stealthLos);
+}
+
+bool Unit::CheckVisibility(Unit const* u, WorldObject const* viewPoint, bool detect, bool is3dDistance,
+    bool spell, bool ignorePhase, SightProjection* projection) const
 {
     if (!u)
         return false;
@@ -9038,7 +9065,14 @@ bool Unit::IsVisibleForOrDetect(Unit const* u, WorldObject const* viewPoint, boo
     // Any units far than max visible distance for viewer or not in our map are not visible too
     if (!at_same_transport) // distance for show player/pet/creature (no transport case)
     {
-        if (!IsWithinDistInMap(viewPoint, u->GetVisibilityData().GetVisibilityDistanceFor((WorldObject *)this), is3dDistance))
+        float const range = u->GetVisibilityData().GetVisibilityDistanceFor((WorldObject *)this);
+        if (projection)
+        {
+            float const limit = range + (GetCombatReach() + viewPoint->GetCombatReach());
+            if (projection->observer.GetDistance(projection->candidate) >= limit * limit)
+                return false;
+        }
+        else if (!IsWithinDistInMap(viewPoint, range, is3dDistance))
             return false;
     }
 
@@ -9138,8 +9172,16 @@ bool Unit::IsVisibleForOrDetect(Unit const* u, WorldObject const* viewPoint, boo
     float visibleDistance = (u->GetTypeId() == TYPEID_PLAYER) ? MAX_PLAYER_STEALTH_DETECT_RANGE : ((Creature const*)u)->GetAttackDistance(this);
 
     // Always invisible from back (when stealth detection is on), also filter max distance cases
-    bool isInFront = viewPoint->isInFrontInMap(this, visibleDistance);
-    if (!isInFront)
+    if (projection)
+    {
+        Position const& from = projection->observer;
+        Position const& to = projection->candidate;
+        float const angle = MapManager::NormalizeOrientation(from.GetAngle(to.x, to.y) - from.o);
+        float const limit = visibleDistance + GetCombatReach();
+        if ((angle > M_PI_F * 0.5f && angle < M_PI_F * 1.5f) || from.GetDistance(to) > limit * limit)
+            return false;
+    }
+    else if (!viewPoint->isInFrontInMap(this, visibleDistance))
         return false;
 
     // if doesn't have stealth detection (Shadow Sight), then check how stealthy the unit is, otherwise just check los
@@ -9148,11 +9190,21 @@ bool Unit::IsVisibleForOrDetect(Unit const* u, WorldObject const* viewPoint, boo
         visibleDistance = GetVisibilityData().GetStealthVisibilityDistance(u, HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED));
 
         // recheck new distance
-        if (visibleDistance <= 0 || GetDistance(viewPoint, true, DIST_CALC_NONE) > visibleDistance * visibleDistance)
+        if (visibleDistance <= 0)
+            return false;
+        float const distanceSq = projection ? projection->observer.GetDistance(projection->candidate)
+            : GetDistance(viewPoint, true, DIST_CALC_NONE);
+        if (distanceSq > visibleDistance * visibleDistance)
             return false;
     }
     else
         return true; // Shadow Sight seems to allow ignoring LoS check (not confirmed 100%)
+
+    if (projection)
+    {
+        projection->stealthLos = true;
+        return true;
+    }
 
     // Now check is target visible with LoS
     float x, y, z;
