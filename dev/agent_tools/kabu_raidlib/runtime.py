@@ -116,8 +116,8 @@ def preflight(cfg, expected=None, probe=True):
     runtime["host"] = host
     db = Database(cfg)
     db.read("tbccharacters", "SELECT 1 AS ready")
+    require(0 < runtime["count"] <= 20000, "Invalid public bot account count")
     names = [runtime["prefix"] + str(i) for i in range(runtime["count"])]
-    require(0 < len(names) <= 10000, "Invalid public bot account count")
     rows = db.read("tbcrealmd", "SELECT id,username FROM account WHERE username IN (" +
                    ",".join(["%s"]*len(names)) + ")", names)
     runtime["accounts"] = [r["id"] for r in rows]
