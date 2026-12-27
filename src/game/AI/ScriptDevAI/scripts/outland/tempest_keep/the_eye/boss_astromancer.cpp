@@ -26,6 +26,9 @@ EndScriptData */
 #include "AI/ScriptDevAI/base/CombatAI.h"
 #include "Spells/Scripts/SpellScript.h"
 
+// Select the original jumping Wrath here without changing other encounters.
+#define SOLARIAN_ORIGINAL_WRATH 1
+
 enum
 {
     SAY_AGGRO                           = 20849,
@@ -319,7 +322,7 @@ struct boss_high_astromancer_solarianAI : public CombatAI
             }
             case SOLARIAN_WRATH_OF_THE_ASTROMANCER:
             {
-#ifdef PRENERF_2_0_3
+#if SOLARIAN_ORIGINAL_WRATH
                 if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 1, SPELL_WOTA_MAIN_CAST, SELECT_FLAG_PLAYER))
                     if (DoCastSpellIfCan(target, SPELL_WOTA_MAIN_CAST) == CAST_OK)
                         ResetCombatAction(action, urand(25000, 30000));
@@ -354,10 +357,12 @@ struct boss_high_astromancer_solarianAI : public CombatAI
             }
             case SOLARIAN_BLINDING_LIGHT:
             {
-                // Official: Blinding Light also applies Mark of Solarian, roughly every 45 seconds
-                DoCastSpellIfCan(nullptr, SPELL_BLINDING_LIGHT);
-                DoCastSpellIfCan(nullptr, SPELL_MARK_OF_SOLARIAN);
-                ResetCombatAction(action, 45000);
+#if SOLARIAN_ORIGINAL_WRATH
+                if (DoCastSpellIfCan(nullptr, SPELL_BLINDING_LIGHT) == CAST_OK && DoCastSpellIfCan(nullptr, SPELL_MARK_OF_SOLARIAN) == CAST_OK)
+#else
+                if (DoCastSpellIfCan(nullptr, SPELL_BLINDING_LIGHT) == CAST_OK)
+#endif
+                    ResetCombatAction(action, 30000);
                 break;
             }
             case SOLARIAN_FEAR:
@@ -421,6 +426,8 @@ struct mob_solarium_priestAI : public CombatAI
         }
     }
 };
+
+// 42783 - Wrath of the Astromancer
 struct WrathOfTheAstromancer : public AuraScript
 {
     void OnApply(Aura* aura, bool apply) const override
