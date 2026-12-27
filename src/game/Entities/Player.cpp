@@ -7843,7 +7843,11 @@ void Player::ApplyEquipSpell(SpellEntry const* spellInfo, Item* item, bool apply
 
         DEBUG_LOG("WORLD: cast %s Equip spellId - %i", (item ? "item" : "itemset"), spellInfo->Id);
 
-        CastSpell(nullptr, spellInfo, TRIGGERED_OLD_TRIGGERED, item);
+        // Cosmic Infuser's equip aura requires an explicit friendly unit.
+        // The subsequent heal proc still targets the player being healed.
+        bool const infuser = item && item->GetEntry() == 30317 && spellInfo->Id == 36488
+            && spellInfo->EffectImplicitTargetA[EFFECT_INDEX_0] == TARGET_UNIT_FRIEND;
+        CastSpell(infuser ? this : nullptr, spellInfo, TRIGGERED_OLD_TRIGGERED, item);
     }
     else
     {
