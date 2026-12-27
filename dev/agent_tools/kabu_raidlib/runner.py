@@ -644,6 +644,8 @@ class Attempt:
                                       for at,src,dst,spell,amount in self.state.damage if at>=requested):
                 first=first or now
                 self.result["combat_observed"]=True
+            if first:
+                self.result.update(engaged_at=first, combat_s=now-first, boss_guid=self.boss)
             if now-last_sample>=5:
                 with (self.base/"fight_samples.jsonl").open("a",encoding="utf-8") as out:
                     out.write(json.dumps(dict(time=now,boss=boss,members=actors,
@@ -863,6 +865,15 @@ class Attempt:
                     self.result["cleanup_pending"]=type(error).__name__+": "+str(error)
             self.result["ended"]=time.time()
             self.result["phase"]=self.phase
+            if self.result.get("combat_observed"):
+                try:
+                    from .dps import report
+                    stats = report(self.base, self.result, self.bot_roster)
+                    self.result["dps_check"] = dict(source=stats["source"], team_dps=stats["team_dps"],
+                                                    report="DPS.md", details="dps.json")
+                except Exception as error:
+                    # Preserve the actual combat outcome and cleanup receipt on reporting failure.
+                    self.result["dps_check"] = dict(pending=True, error=type(error).__name__+": "+str(error))
             write_json(self.base/"result.json",self.result)
             write_json(self.base/"status.json",self.result)
             self.note("result",**self.result)
