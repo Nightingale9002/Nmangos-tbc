@@ -45,7 +45,7 @@ if (phase == 2 && assignedGuard
 
 ### 爆发与验收
 
-`CombatCooldowns.cpp → BurstEnemy() / BurstTarget() / AllowCast()` 区分个人、团队和防御用途。副本普通怪及已识别的助手不自动消耗进攻爆发。个人自施法不能借用队友正在打的首领。已授权的特殊目标只对其自身放行。保留手动命令、回蓝、保命和防御重置。首领级助手可以单独配置 `.bot ignore burst`，标记含义见机器人与副本 AI 总账。
+`CombatCooldowns.cpp → BurstEnemy() / BurstTarget() / AllowCast()` 区分个人、团队和防御用途。副本普通怪及带有 `ignore burst` 标记的目标不自动消耗进攻爆发。个人自施法不能借用队友正在打的首领。已授权的特殊目标只对其自身放行。保留手动命令、回蓝、保命和防御重置。首领级助手可以单独配置 `.bot ignore burst`，标记含义见机器人与副本 AI 总账。
 
 开启现有施法准入跟踪时，可用 `[MANA-MODE]` 对照蓝量、目标和切换原因。复盘同时按阶段记录有效 DPS、自动射击、法力耗尽时长、治疗缺口、爆发使用目标和关键转火结果。旧记录回放只能说明触发时机，不能替代新循环实战。
 
