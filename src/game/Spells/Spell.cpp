@@ -18,6 +18,7 @@
 
 #include "Spells/Spell.h"
 #include "Spells/BotCastTrace.h"
+#include <cstring>
 #include "AI/BaseAI/SpellImmunity.h"
 #include "Util/CallerAddress.h"     // [DIAG 2026-10-03]
 #include <atomic>                   // [HOLDER-UAF-FIX 2026-10-03] report cap
@@ -67,6 +68,18 @@ extern pEffect SpellEffects[MAX_SPELL_EFFECTS];
 
 void botcasttrace::Record(Unit* caster, uint32 spellId, uint32 target, char const* stage, int32 result, void const* cast)
 {
+#ifdef ENABLE_PLAYERBOTS
+    // Correlate native failures with policy detail even when the client
+    // receives the same NOT_READY code for several independent gates.
+    static bool const healAudit = std::getenv("BOT_KARA_AUDIT") != nullptr;
+    if (healAudit && caster && caster->GetTypeId() == TYPEID_PLAYER && caster->IsInWorld()
+        && !static_cast<Player*>(caster)->isRealPlayer() && stage
+        && (result == SPELL_FAILED_NOT_READY || !std::strncmp(stage, "policy-", 7)
+            || !std::strcmp(stage, "native-rejected") || !std::strcmp(stage, "native-interrupted")))
+        if (auto const* info = sSpellTemplate.LookupEntry<SpellEntry>(spellId); info && PlayerbotAI::IsHealSpell(info))
+            sLog.outString("[HEAL-CAST] tick=%u instance=%u bot=%u spell=%u target=%u stage=%s result=%d cast=%p",
+                WorldTimer::getMSTime(), caster->GetInstanceId(), caster->GetGUIDLow(), spellId, target, stage, result, cast);
+#endif
     if (spellId == 27173 && caster && caster->GetMapId() == 548
         && (result == SPELL_FAILED_NOT_READY || result == -1))
     {
