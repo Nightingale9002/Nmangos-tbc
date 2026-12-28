@@ -22,6 +22,8 @@
 #include "Util/CallerAddress.h"     // [DIAG 2026-10-03]
 #include <atomic>                   // [HOLDER-UAF-FIX 2026-10-03] report cap
 #include <cstdlib>
+#include <mutex>
+#include <unordered_map>
 #include <cstdio>
 #include "Database/DatabaseEnv.h"
 #include "Server/WorldPacket.h"
@@ -145,6 +147,54 @@ static bool BotCastTraceEnabled(Unit* caster, SpellEntry const* spell)
     unsigned guid = 0, spellId = 0;
     return std::sscanf(selector, "%u:%u", &guid, &spellId) == 2
         && guid == caster->GetGUIDLow() && spellId == spell->Id;
+}
+
+namespace
+{
+    // SetCurrentCastedSpell cancels the old spell synchronously, before the
+    // new one is visible in the unit slot. Keep only its id for that call.
+    thread_local uint32 replacingSpell = 0;
+
+    struct CastFailureRun
+    {
+        uint32 last = 0, count = 0, reported = 0, map = 0, instance = 0;
+    };
+
+    uint32 NoteCastFinish(Unit* caster, bool ok)
+    {
+        if (!caster || caster->GetTypeId() != TYPEID_PLAYER || static_cast<Player*>(caster)->isRealPlayer())
+            return 0;
+
+        static std::mutex lock;
+        static std::unordered_map<uint32, CastFailureRun> runs;
+        static uint32 swept = 0;
+        std::lock_guard<std::mutex> guard(lock);
+        uint32 const guid = caster->GetGUIDLow();
+        if (ok)
+        {
+            runs.erase(guid);
+            return 0;
+        }
+        uint32 const now = WorldTimer::getMSTime();
+        if (WorldTimer::getMSTimeDiff(swept, now) >= 60000)
+        {
+            for (auto i = runs.begin(); i != runs.end(); )
+                if (WorldTimer::getMSTimeDiff(i->second.last, now) > 60000) i = runs.erase(i);
+                else ++i;
+            swept = now;
+        }
+        auto& run = runs[guid];
+        if (run.map != caster->GetMapId() || run.instance != caster->GetInstanceId()
+            || WorldTimer::getMSTimeDiff(run.last, now) > 5000)
+            run = {};
+        run.map = caster->GetMapId();
+        run.instance = caster->GetInstanceId();
+        run.last = now;
+        if (++run.count < 3 || (run.reported && WorldTimer::getMSTimeDiff(run.reported, now) < 15000))
+            return 0;
+        run.reported = now;
+        return run.count;
+    }
 }
 
 class PrioritizeManaUnitWraper
@@ -3456,7 +3506,12 @@ SpellCastResult Spell::Prepare()
         {
             // add to cast type slot
             if ((!m_ignoreConcurrentCasts || IsChanneledSpell(m_spellInfo)) && !m_triggerAutorepeat)
+            {
+                uint32 const previous = replacingSpell;
+                replacingSpell = m_spellInfo->Id;
                 m_caster->SetCurrentCastedSpell(this);
+                replacingSpell = previous;
+            }
 
             // add gcd server side (client side is handled by client itself)
             m_caster->AddGCD(*m_spellInfo);
@@ -4251,6 +4306,16 @@ void Spell::finish(bool ok)
 
     if (m_spellState == SPELL_STATE_FINISHED)
         return;
+
+    // Observe actual finishes, not attempts or readiness checks. An instant
+    // utility proc must not hide repeated hard-cast failures.
+    if (!m_IsTriggeredSpell && (m_casttime > 0 || m_spellState == SPELL_STATE_CHANNELING)
+        && m_spellState >= SPELL_STATE_CASTING)
+        if (uint32 const count = NoteCastFinish(m_caster, ok))
+            sLog.outError("[BOT-CAST-STALL] ms=%u guid=%u map=%u inst=%u count=%u spell=%u target=%u state=%u timer=%u duration=%d replacement=%u moving=%u stack=%s",
+                WorldTimer::getMSTime(), m_caster->GetGUIDLow(), m_caster->GetMapId(), m_caster->GetInstanceId(),
+                count, m_spellInfo->Id, m_targets.getUnitTargetGuid().GetCounter(), uint32(m_spellState), m_timer,
+                m_casttime, replacingSpell, uint32(m_caster->IsMoving()), MaNGOS::FormatBacktrace().c_str());
 
     TraceBanishSpell(*this, "native-finish", ok);
     if (m_spellInfo->Id == 25449)
