@@ -1097,6 +1097,9 @@ void MotionMaster::MoveCharge(Unit& target, float speed, uint32 id/* = EVENT_CHA
     pos.z += 1; // blizzlike
     Movement::MoveSplineInit init(*m_owner);
     init.SetWalk(false);
+    // A targeted charge is a spell spline. The server-driven walking
+    // protocol would replace its explicit velocity with normal run speed.
+    init.SetNativeMovement();
     init.SetVelocity(speed);
     init.SetFacing(&target);
     // navmesh charge (see MoveCharge(x,y,z) comment): endpoint lands on the
