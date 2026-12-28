@@ -9192,6 +9192,12 @@ bool Spell::OnCheckTarget(Unit* target, SpellEffectIndex eff) const
             if (m_caster->CanReachWithMeleeAttack(target))
                 return false;
             break;
+        case 38281:                             // Static Charge - Lady Vashj
+            // The carrier damages nearby allies. The assistable-area selector
+            // bypasses the usual hostile AoE immunity filter.
+            if (target->IsAOEImmune())
+                return false;
+            break;
         case 40869:                             // Fatal Attraction - Mother Shahraz - ignore tanks - those which have Saber Lash
             if (target->HasAura(43690)) // Saber Lash
                 return false;
