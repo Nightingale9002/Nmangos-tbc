@@ -485,7 +485,12 @@ dtPolyRef PathFinder::getPathPolyByPosition(const dtPolyRef* polyPath, uint32 po
     for (uint32 i = 0; i < polyPathSize; ++i)
     {
         float closestPoint[VERTEX_SIZE];
-        if (dtStatusFailed(m_navMeshQuery->closestPointOnPoly(polyPath[i], point, closestPoint, nullptr)))
+        bool overPoly = false;
+        if (dtStatusFailed(m_navMeshQuery->closestPointOnPoly(polyPath[i], point, closestPoint, &overPoly)))
+            continue;
+        // A nearby cached polygon can clamp a valid exit back into danger.
+        // Bot ground paths need a containing polygon or a fresh Detour lookup.
+        if (!overPoly && UsesGroundClearance())
             continue;
 
         float d = dtVdistSqr(point, closestPoint);
