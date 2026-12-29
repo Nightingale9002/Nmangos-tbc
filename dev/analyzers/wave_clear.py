@@ -420,7 +420,7 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
     victim = [0] * count
     threat = [[tank] + [own] * len(actors) + [0.0] * (1 + args.other_count)
               for tank, own in initial]
-    ready = [i % 4 if actor[0] == "seed" else 0 for i, actor in enumerate(actors)]
+    ready = [i % actor[2] if actor[0] == "seed" else 0 for i, actor in enumerate(actors)]
     pending = {}
     credit = list(first_wave) if first_wave else []
     first = contact = None
@@ -488,7 +488,7 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
             safe = all(threat[j][k + 1] + actors[k][1] <= threat[j][0] * 1.3
                        for k, value in enumerate(credit) if value for j in live)
         centre = None
-        for i, (_, cost, period) in enumerate(actors):
+        for i, (kind, cost, period) in enumerate(actors):
             if i in pending or tick < ready[i]:
                 continue
             # This is one closed cohort. No new mobs can inherit its release.
@@ -498,7 +498,10 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
                     continue
             if centre is None:
                 centre = max(live, key=lambda k: sum(abs(position[k] - position[j]) <= 8 for j in live))
-            pending[i] = tick + 2 * args.delay, centre, rolls[i][tick // period]
+            # A seed completes at the next cast opportunity. A separate two-second
+            # delay would silently serialize 1.5 s casts behind a pending packet.
+            delay_ticks = period if kind == "seed" else 2 * args.delay
+            pending[i] = tick + delay_ticks, centre, rolls[i][tick // period]
             ready[i] = tick + period
         tick += 1
     return first, None, contact, len(live)
@@ -614,6 +617,30 @@ def role_plan(train, args):
                 budget=budget, selected_seconds=seconds, plans=result)
 
 
+def seed_cadence(plan, interval, hit):
+    """OT can start just before a seed lands. Count hits in [0, budget)."""
+    opening = plan["plans"]["opening"]
+    roster = plan["roster"]
+    weights = dict(opening["weights"])
+    seed_roles = roster.keys() & LOCKS
+
+    def count(seconds):
+        return max(0, math.ceil(seconds / interval - 1e-9))
+
+    for role in sorted(seed_roles):
+        weights[role] = [hit * count(n) for n in PLAN_SECONDS]
+    curve = [sum(roster[k] * values[i] for k, values in weights.items()) for i in range(len(PLAN_SECONDS))]
+    seconds = plan["selected_seconds"]
+    base = 0
+    if seconds:
+        # Empirical windows are whole seconds. Only the explicit cadence has
+        # enough timing information to spend the fractional part of the budget.
+        extra = count(plan["budget"]) - count(seconds)
+        base = curve[seconds - 1] + extra * hit * sum(roster[r] for r in seed_roles)
+    return dict(weights=weights, unestimated=sorted(roster.keys() - weights.keys()), curve=curve,
+                base=base, cap=curve[-1], seed_hits=count(plan["budget"]) if seconds else 0)
+
+
 def simulate_ot(train, table, args):
     """Sample observed tank/caster pairs together. Keep draws fixed across admission rules."""
     roster = (5, args.damage_mages)
@@ -626,10 +653,12 @@ def simulate_ot(train, table, args):
     mages = [v for run in train for v in run["damage"]["mage"]]
     if not pairs or not costs or not seeds or (args.damage_mages and not mages):
         raise ValueError("need training low-health threat pairs, seed costs and damage logs")
-    actors = [("seed", statistics.median(costs) * args.seed_scale, 4)] * roster[0]
+    seed_ticks = int(2 * args.seed_interval)
+    actors = [("seed", statistics.median(costs) * args.seed_scale, seed_ticks)] * roster[0]
     if roster[1]:
         actors.extend([("mage", statistics.median(mages), args.horizon * 2)] * roster[1])
     rng = random.Random(args.seed)
+    extra_rng = random.Random(f"seed-extra-{args.seed}")
     cases = [(pct, follow) for pct in sorted(set(args.percent)) for follow in (False, True)]
     traces = {key: [] for key in cases}
     plan = role_plan(train, args) if args.role_roster else None
@@ -640,6 +669,8 @@ def simulate_ot(train, table, args):
         plan["volley"] = [round(statistics.median(seeds))] * roster[0]
         if roster[1]:
             plan["volley"].extend([round(statistics.median(mages))] * roster[1])
+        variants["cadence"] = seed_cadence(plan, args.seed_interval, plan["volley"][0])
+        variants["cadence_two_phase"] = dict(variants["cadence"])
         variants["two_phase"] = dict(variants["landing"])
         if "custom" in variants:
             variants["custom_two_phase"] = dict(variants["custom"])
@@ -649,8 +680,14 @@ def simulate_ot(train, table, args):
         rolls = []
         for kind, _, period in actors:
             pool = seeds if kind == "seed" else mages
-            slots = 1 + math.ceil(2 * (args.timeout + max(args.ot_window)) / period)
-            rolls.append([rng.choices(pool, k=len(initial)) for _ in range(slots)])
+            # Preserve the original 2 s draws and starting threat pairs. Faster
+            # casts use a separate stream only for slots past that same prefix.
+            ticks = 2 * (args.timeout + max(args.ot_window))
+            slots = 1 + math.ceil(ticks / period)
+            prefix = 1 + math.ceil(ticks / 4) if kind == "seed" else slots
+            hits = [rng.choices(pool, k=len(initial)) for _ in range(prefix)]
+            hits.extend(extra_rng.choices(pool, k=len(initial)) for _ in range(slots - prefix))
+            rolls.append(hits)
         for pct, follow in cases:
             base = table[(*roster, 5000, 1200, pct)][0]
             trace = ot_trial(args, base, cap, initial, actors, rolls, follow)
@@ -679,7 +716,8 @@ def simulate_ot(train, table, args):
     return dict(hp=args.simulate, warlocks=roster[0], damage_mages=roster[1], slow_mages=1,
                 tank_growth=args.tank_growth, tank_dps=args.tank_dps, slow_dps=args.slow_dps,
                 other_count=args.other_count, background=args.background, gap=args.gap, speed=args.speed,
-                timeout=args.timeout, delay=args.delay, seed=args.seed, seed_scale=args.seed_scale,
+                timeout=args.timeout, delay=args.delay, seed_interval=args.seed_interval, seed=args.seed,
+                seed_scale=args.seed_scale,
                 initial_pairs=len(pairs), **({"role_plan": plan} if plan else {}), results=[
                     dict(percent=p, after_ot="continue" if f else "gated",
                          **outcome(traces[p, f])) for p, f in cases])
@@ -697,7 +735,8 @@ def main():
     parser.add_argument("--room", type=float, help="starting threat headroom per caster and mob")
     parser.add_argument("--tank-growth", type=float, help="additional threat per mob per second")
     parser.add_argument("--background", type=int, help="other damage per mob per second")
-    parser.add_argument("--delay", type=int, default=2, help="seconds from approval to modeled volley")
+    parser.add_argument("--delay", type=int, default=2, help="single-volley delay or damage mage delay in OT mode")
+    parser.add_argument("--seed-interval", type=float, help="OT seed cast and repeat time in seconds (default 1.5)")
     parser.add_argument("--trials", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=79)
     parser.add_argument("--seed-scale", type=float, default=1.0, help="scale seed damage and projected threat together")
@@ -723,6 +762,10 @@ def main():
     parser.add_argument("--reslow-after", type=float, help="seconds after OT when a replacement slow takes effect")
     parser.add_argument("--free-speed", type=float, default=7, help="yards per second after chill expires")
     a = parser.parse_args()
+    if a.seed_interval is None:
+        a.seed_interval = 1.5
+    elif (not a.ot_window or not 0.5 <= a.seed_interval <= 300 or not (2 * a.seed_interval).is_integer()):
+        parser.error("--seed-interval requires OT mode and a multiple of 0.5 seconds from 0.5 to 300")
     if a.reslow_after is not None and (not math.isfinite(a.reslow_after) or a.slow_left is None
                                        or a.reslow_after < a.slow_left):
         parser.error("--reslow-after requires --slow-left and cannot precede its expiry")

@@ -984,7 +984,7 @@ python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out sim.json
 2026-12-29 增加多轮离线试验。对已被坦克接住的固定怪群，主要看首次从坦克转向输出到整群死亡的时间，以及怪是否在死亡前追到后排。原单轮模拟的越线指标仅作诊断。实际策略和仇恨门未随本试验修改。
 
 ```sh
-python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out ot.json --simulate 19000 22500 26000 --ot-window 1 2 3 4 5 8 --percent 40 60 80 90 100 --tank-growth 250 --background 500 --trials 2000 --seed 79
+python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out ot.json --simulate 19000 22500 26000 --seed-interval 2 --ot-window 1 2 3 4 5 8 --percent 40 60 80 90 100 --tank-growth 250 --background 500 --trials 2000 --seed 79
 ```
 
 - `--ot-window` 指定首次 OT 后可接受的秒数，可同时给出多档。训练场提供低血种子拦截中的坦克和施法者仇恨对、爆炸伤害、法师活跃窗口伤害。每只怪独立抽一对，该怪上的术士及输出法师均以这一投影值起步。估计值包含在途仇恨。验算场只用于回放，模拟未据此拟合。未发生 OT 的场次不参与条件成功率。
@@ -998,7 +998,7 @@ python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out ot.json 
 2026-12-29 补充离线方案。上节的固定百分比只用作对照。新方案直接以每名输出对单只怪的累计有效范围伤害为参数，单位为血量。以下设置与结果只属于分析工具，游戏端仍执行原规则。
 
 ```sh
-python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out roles.json --simulate 19000 22500 26000 --ot-window 1 2 3 4 5 8 --percent 40 95 --trials 2000 --seed 79 --role-roster 毁灭术 毁灭术 毁灭术 毁灭术 毁灭术 奥法 兽王猎 兽王猎 兽王猎 兽王猎 元素萨 元素萨 狂暴战 战斗贼 --gap 10 --margin 1 --slow-left 1.5 --reslow-after 1.5 --role-values cadence.json
+python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out roles.json --simulate 19000 22500 26000 --seed-interval 2 --ot-window 1 2 3 4 5 8 --percent 40 95 --trials 2000 --seed 79 --role-roster 毁灭术 毁灭术 毁灭术 毁灭术 毁灭术 奥法 兽王猎 兽王猎 兽王猎 兽王猎 元素萨 元素萨 狂暴战 战斗贼 --gap 10 --margin 1 --slow-left 1.5 --reslow-after 1.5 --role-values cadence.json
 ```
 
 - 名单只列输出，每人一次。防骑和专职减速法师另算。示例假定火法持续减速，奥法输出。沿用上节五术士模拟，其他输出仍由 `--background` 合并结算。职业参数影响放行判断，所有对照使用相同伤害抽样。
@@ -1007,6 +1007,19 @@ python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out roles.js
 - `cadence.json` 示例为 `{"毁灭术":[1612,1612,3224,3224,4836]}`。这里假设 OT 时第一轮已能落地，之后每两秒每只再中一次训练场中位伤害的种子。未覆盖的专精沿用起读窗口。这个假设依赖实际引爆、施法间隔和覆盖，不能用于刚起读、被打断或脱离范围的术士。`--seed-scale` 同步缩放术士估值、抽样伤害及预计仇恨。
 - `two_phase` 以命中窗口为基础，`custom_two_phase` 使用自定窗口。两者额外试算 OT 前能否先落一轮。只在各未落地者对每只怪的预计仇恨都不超过防骑的 130% 时，允许这些人按基础加首轮伤害预估尝试首发，每人只计一次，落地即扣除。此途径不再叠加坦克仇恨差。该轮和 OT 后第一轮必须是不同攻击，模拟无法保证随机暴击时的实际转火顺序。首次 OT 后仅对已接的固定组继续输出。`within_budget` 只计发生 OT、按时清完且未接触后排的场次，`missed_budget` 包括超时和接触，不将无 OT 场次混入分母。
 - 人族基地首场训练、第二场留出。10 码有效距离、持续减速、留 1 秒时，3 秒职业预算为 17253，5 秒上限为 25796。每组 2000 次，40% 对照中位 11 秒，95% 对照 6.5 秒，自定双阶段 7 秒，75 次 OT 均在 3 秒内清完。减速剩 1.5 秒，补慢 0.5 秒和 1 秒时可用时间从 3.76 秒降至 2.60 和 1.48 秒，自定双阶段改用 2 秒和 1 秒数组，中位 11 和 11.5 秒，均无 OT。95% 对照分别有 13 和 130 次超过预算，后一组 5 次追到后排。应优先在追击路径提前续减速，只把已确认的覆盖计入可用时间。仍需实测验证种子连续命中和减速覆盖。
+
+#### 术士每 1.5 秒一轮种子的对照
+
+2026-12-29 更新。多轮 OT 模拟默认改为每名术士每 1.5 秒一轮种子，替代前两节的 2 秒默认值。上面两条命令已显式保留旧参数以便复现。游戏技能读条、仇恨规则和实际清场阈值未改。
+
+```sh
+python dev/analyzers/wave_clear.py --train RUN_A --validate RUN_B --out seed15.json --simulate 19000 22500 26000 --ot-window 1 2 3 4 5 8 --percent 40 95 --trials 2000 --seed 79 --role-roster 毁灭术 毁灭术 毁灭术 毁灭术 毁灭术 奥法 兽王猎 兽王猎 兽王猎 兽王猎 元素萨 元素萨 狂暴战 战斗贼 --gap 10 --margin 1 --seed-interval 1.5
+```
+
+- `wave_clear.py → ot_trial()` 每半秒推进一次。术士错开起手，获准后 3 个时间步结算一次，结算当步可再申请。仇恨检查仍可能延迟下一轮。`--seed-interval` 可按半秒调节种子的首次落地和循环间隔。`--delay` 继续控制单轮模拟和多轮模式下的输出法师。OT 后清场时限、法师减速持续时间各自独立。
+- `wave_clear.py → seed_cadence()` 对照组 `cadence` 假定 OT 时恰有种子即将落地。按训练场单次中位伤害和左闭右开窗口计算每名术士可落地的轮数。1 至 5 秒分别估计 1、2、2、3、4 轮。3.76 秒可计入第 0、1.5、3 秒三次，单人每只 4836。其余输出按起读表取整秒值，专职减速法师不参与。总基础为 25313，5 秒上限 33856。`cadence_two_phase` 另估 OT 前首轮，和旧 `custom` 的手填数组独立。少于 1 秒无清场额度。
+- 10 码缓冲，持续减速，两阶段各模拟 2000 次。2 秒版中位 7 秒，75 次 OT。1.5 秒版中位 5 秒，854 次 OT，其中 823 次在 2 秒内清完，854 次在 3 秒内清完，无接触。去掉 OT 前首轮额度后中位仍为 5 秒，792 次 OT。减速在 OT 后只剩 1.5 秒且不再补时，1.5 秒版两阶段中位 10.5 秒，无 OT。
+- 两场旧战斗中 5 名术士的 359 条种子起读包标注施法时间都是 1862 毫秒。1.5 秒是指定的理想模拟值。额外将预算按 1.5 秒估算、实际按 2 秒结算时，6.64 码拐角两阶段出现 69 次 OT，6 次超出留足 1 秒余量的时限，无接触。实际使用前需核对每人的命中时间和覆盖，不能仅凭施法起手认定已经引爆。
 
 ### 11.3 判据与参数
 - 玩家救急固定50%；`emergency_hp`（默认35%）保留为宠物等其他患者的回退血线；常规治疗为 `heal_tank_target`（默认85%）、`heal_target`（默认80%）
