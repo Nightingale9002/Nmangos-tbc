@@ -1447,7 +1447,8 @@ void PathFinder::ConstrainGroundPath()
         {
             if (nowMs < it->second)
             {
-                m_pathExecutable = true;
+                // No validated prefix is available during the cooldown.
+                m_type = PATHFIND_NOPATH;
                 return;
             }
             GroundBudgetUntil().erase(it);
@@ -1483,6 +1484,7 @@ void PathFinder::ConstrainGroundPath()
         [map](Query::Point& point, float climb) { return map->GetHeightInRange(point[2], point[0], point[1], climb); });
     auto detour = [](Vector3 const& p) { return Query::Point{{p.y, p.z, p.x}}; };
     auto world = [](Query::Point const& p) { return Vector3(p[2], p[0], p[1]); };
+    query.SetStepAllowed(m_groundStepAllowed);
     if (m_obstacles)
         query.SetDeadline(m_obstacleDeadline);
     else
@@ -1521,13 +1523,8 @@ void PathFinder::ConstrainGroundPath()
             std::lock_guard<std::mutex> lock(GroundBudgetMutex());
             GroundBudgetUntil()[budgetGuid] = nowMs + 1000;
         }
-        if (!m_obstacles && constrained.size() < 2)
-        {
-            // 连一步都没证明：保留原生 navmesh 路径，本 tick 不再重烧。
-            m_pathExecutable = true;
-            m_type = PathType(m_type | PATHFIND_INCOMPLETE);
-            return;
-        }
+        // Publish only the proved prefix. The size check below rejects
+        // a search that ran out of time before it could prove a single step.
         complete = false;
     }
     if (constrained.size() > m_pointPathLimit)

@@ -86,6 +86,9 @@ namespace Movement
         struct Vertex { Point point; dtPolyRef ref; };
         struct Obstacle { Point center; float radius; };
         using Sweep = std::function<float(Point const&, Point const&, float, float, float)>;
+        // World XY, from/to. The caller snapshots its allowed area once per search.
+        using StepAllowed = std::function<bool(float, float, float, float)>;
+        void SetStepAllowed(StepAllowed const& check) { m_stepAllowed = check; }
         using GroundHeight = std::function<bool(Point&, float)>;
         struct Statistics { unsigned traces = 0, expanded = 0; };
         Statistics const& GetStatistics() const { return m_statistics; }
@@ -413,6 +416,9 @@ namespace Movement
         // that never moves it deeper. All other edges stop at first contact.
         float ObstacleContact(Point const& from, Point const& to) const
         {
+            // Detour stores world XY in [2], [0]. Apply to the direct trace,
+            // lattice edges and smoothing joins, including searches with no circles.
+            if (m_stepAllowed && !m_stepAllowed(from[2], from[0], to[2], to[0])) return 0.f;
             if (!m_obstacles || m_obstacles->empty()) return 1.f;
             float const dx = to[0] - from[0], dy = to[2] - from[2];
             float const lengthSquared = dx * dx + dy * dy;
@@ -553,6 +559,7 @@ namespace Movement
         Sweep m_dynamicSweep, m_staticSweep;
         std::vector<Obstacle> const* m_obstacles;
         GroundHeight m_groundHeight;
+        StepAllowed m_stepAllowed;
         mutable Statistics m_statistics;
         mutable Clock::time_point m_deadline = Clock::time_point::max();
         mutable bool m_budgetSpent = false;

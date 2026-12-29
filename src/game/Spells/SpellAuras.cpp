@@ -6647,6 +6647,12 @@ void Aura::PeriodicTick()
             bool overrideImmune = false;
             switch (GetId())
             {
+                case 38575: // Toxic Spores can already be ticking when Lady Vashj takes control.
+                    // Keep the pool's own duration and range checks active through Persuasion.
+                    if (target->GetMapId() == 548 && target->HasAura(38511))
+                        if (Unit* charmer = target->GetCharmer())
+                            breakSwitch = charmer->GetEntry() == 21212;
+                    break;
                 case 43093: case 31956: case 38801:
                 case 35321: case 38363: case 39215:
                 case 48920:

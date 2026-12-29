@@ -26,6 +26,7 @@
 
 #include "Movement/MoveSplineInitArgs.h"
 #include <chrono>
+#include <functional>
 
 using Movement::Vector3;
 using Movement::PointsArray;
@@ -78,6 +79,9 @@ class PathFinder
 
         PathFinder(Unit const* owner, bool ignoreNormalization = false);
         ~PathFinder();
+
+        using StepAllowed = std::function<bool(float, float, float, float)>;
+        void SetGroundStepAllowed(StepAllowed const& check) { m_groundStepAllowed = check; }
 
         // Calculate the path from owner to given destination
         // return: true if new path was calculated, false otherwise (no change needed)
@@ -148,6 +152,7 @@ class PathFinder
 
         bool                    m_ignoreNormalization;
         bool                    m_pathExecutable = false;
+        StepAllowed m_groundStepAllowed;
         std::vector<Obstacle> const* m_obstacles = nullptr;
         std::chrono::steady_clock::time_point m_obstacleDeadline;
 
