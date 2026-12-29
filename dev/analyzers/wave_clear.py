@@ -119,7 +119,7 @@ def skill_profile(events, horizon, outcomes):
     return dict(spells=spells, active_damage=active), windows_by_class
 
 
-def load_run(folder, encounter, horizon, slow):
+def load_run(folder, encounter, horizon, slow, by_role=False):
     """Sample at most one decision per enemy per second. Despawn is not death."""
     entries = ENTRIES[encounter]
     map_id = {"hyjal": "534", "janalai": "568", "morogrim": "548"}[encounter]
@@ -235,10 +235,11 @@ def load_run(folder, encounter, horizon, slow):
                     holds.setdefault((key, caster, sec), (*sample[1:], float(fields["tank"]),
                                                          float(fields["own"]), outcomes[key, sec]))
     profile, damage = skill_profile(events, horizon, outcomes)
+    role_samples = role_damage(events, tracks, finish) if by_role else None
     return dict(name=folder.name, encounter=encounter, start=start, finish=finish, instance=instance,
                 rows=decisions, holds=list(holds.values()), unobserved=unknown,
                 mobs=len(tracks), melee_log=bool(combat), skills=profile, damage=damage, estimates=list(estimates.values()),
-                events=events, times=times, alive=alive)
+                events=events, times=times, alive=alive, role_damage=role_samples)
 
 
 def relative_weights(run, reference):
@@ -376,7 +377,42 @@ def simulate(train, table, args):
 
 
 
-def ot_trial(args, base, cap, initial, actors, rolls, follow):
+def chase_segments(args):
+    """Elapsed seconds after OT. A new slow counts only from its effective tick."""
+    if args.slow_left is not None:
+        yield args.slow_left, args.speed
+        if args.reslow_after is None:
+            yield math.inf, args.free_speed
+            return
+        yield args.reslow_after - args.slow_left, args.free_speed
+    yield math.inf, args.speed
+
+
+def chase_time(args):
+    distance = args.gap
+    elapsed = 0
+    for duration, speed in chase_segments(args):
+        if speed > 0 and distance <= duration * speed:
+            return elapsed + distance / speed
+        if math.isinf(duration):
+            return math.inf
+        distance -= duration * speed
+        elapsed += duration
+
+
+def chase_step(args, start):
+    """Integrate the same speed schedule over one half-second simulation tick."""
+    step = elapsed = 0
+    for duration, speed in chase_segments(args):
+        end = elapsed + duration
+        step += max(0, min(end, start + .5) - max(elapsed, start)) * speed
+        if end >= start + .5:
+            break
+        elapsed = end
+    return step
+
+
+def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
     """Half-second ticks, melee mobs on a line from tank to a stationary ranged group."""
     hp = list(args.simulate)
     count = len(hp)
@@ -386,16 +422,20 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow):
               for tank, own in initial]
     ready = [i % 4 if actor[0] == "seed" else 0 for i, actor in enumerate(actors)]
     pending = {}
+    credit = list(first_wave) if first_wave else []
     first = contact = None
     deadline = args.timeout * 2
     tick = 0
     while tick <= deadline:
         if tick:
+            step = args.speed / 2
+            if first is not None and getattr(args, 'slow_left', None) is not None:
+                step = chase_step(args, (tick - first - 1) / 2)
             for j, h in enumerate(hp):
                 if h <= 0:
                     continue
                 toward = 1 if victim[j] else -1
-                position[j] = max(0, min(args.gap, position[j] + toward * args.speed / 2))
+                position[j] = max(0, min(args.gap, position[j] + toward * step))
                 if position[j] >= args.gap and contact is None:
                     contact = tick
                 # Ground threat stays at the gate. The slow mage maintains coverage.
@@ -412,6 +452,8 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow):
             if tick < due:
                 continue
             del pending[i]
+            if credit:
+                credit[i] = 0
             for j, hit in enumerate(hits):
                 if hp[j] > 0 and abs(position[j] - position[centre]) <= 8:
                     hp[j] -= hit
@@ -436,13 +478,23 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow):
                 first = tick
                 deadline = max(deadline, first + 2 * max(args.ot_window))
 
+        # Shadow policy: credit at most one distinct volley before the first
+        # switch. Never use future damage draws, and do not credit this volley
+        # a second time as the pack loses HP. All contributors are ranged.
+        bonus = sum(credit)
+        safe = False
+        if bonus:
+            # Check each prospective caster against its own estimated cost.
+            safe = all(threat[j][k + 1] + actors[k][1] <= threat[j][0] * 1.3
+                       for k, value in enumerate(credit) if value for j in live)
         centre = None
         for i, (_, cost, period) in enumerate(actors):
             if i in pending or tick < ready[i]:
                 continue
             # This is one closed cohort. No new mobs can inherit its release.
             if not (follow and first is not None):
-                if not all(admit(hp[j], threat[j][0] - threat[j][i + 1], cost, base, cap) for j in live):
+                if not all(admit(hp[j], threat[j][0] - threat[j][i + 1], cost, base, cap)
+                           or (bonus and credit[i] and safe and hp[j] <= base + bonus) for j in live):
                     continue
             if centre is None:
                 centre = max(live, key=lambda k: sum(abs(position[k] - position[j]) <= 8 for j in live))
@@ -476,6 +528,92 @@ def ot_summary(traces, windows):
                 mean_remaining=sum(t[3] for t in traces) / len(traces))
 
 
+# Cast-start anchors include failed starts. Instant effects and channels start
+# on SPELL_CAST_SUCCESS. Only direct area effects and their own ticks count.
+AREA_START = {27243, 27086, 10216, 27021, 25442}
+AREA_INSTANT = {27085, 27022, 27082, 1680, 25231}
+AREA_HITS = LOCK_AREA | MAGE_AREA | {42234, 27021, 25442, 1680, 44949, 25231}
+PLAN_SECONDS = (1, 2, 3, 4, 5)
+
+
+def role_damage(events, tracks, finish):
+    """Per caster and per mob. Report opportunity cost separately from confirmed coverage."""
+    cohort = defaultdict(set)
+    # Use position samples before future survival or log-coverage filtering.
+    for mob, samples in tracks.items():
+        for sec in samples:
+            cohort[sec].add(mob)
+    damage = Counter()
+    casts, hits = set(), set()
+    for sec, caster, role, event, spell, target, value, main in events:
+        if ((event == "SPELL_CAST_START" and spell in AREA_START)
+                or (event == "SPELL_CAST_SUCCESS" and spell in AREA_INSTANT)):
+            casts.add((sec, caster, role))
+        if main and value > 0 and spell in AREA_HITS and event in ("SPELL_DAMAGE", "SPELL_PERIODIC_DAMAGE"):
+            damage[sec, caster, target] += value
+            hits.add((sec, caster, role, target))
+    samples = defaultdict(lambda: defaultdict(list))
+    for sec, caster, role in sorted(casts):
+        mobs = cohort[sec]
+        if len(mobs) < 2 or sec + PLAN_SECONDS[-1] > finish:
+            continue
+        # Logs have whole seconds. Include the cast second for instant effects;
+        # use [start, start+n) so adjacent windows never share a boundary hit.
+        packets = [sum(damage.get((sec + n - 1, caster, mob), 0) for mob in mobs) / len(mobs)
+                   for n in PLAN_SECONDS]
+        samples[role]["opening"].append([sum(packets[:n]) for n in PLAN_SECONDS])
+    for sec, caster, role, mob in sorted(hits):
+        if sec + PLAN_SECONDS[-1] > finish:
+            continue
+        packets = [damage.get((sec + n - 1, caster, mob), 0) for n in PLAN_SECONDS]
+        samples[role]["landing"].append([sum(packets[:n]) for n in PLAN_SECONDS])
+    return {role: {mode: dict(count=len(rows), values=[round(statistics.mean(col)) for col in zip(*rows)])
+                   for mode, rows in groups.items()} for role, groups in samples.items()}
+
+
+def role_plan(train, args):
+    """Derive parameters from training runs only, with equal weight per fight."""
+    profiles = [run["role_damage"] for run in train]
+    roles = Counter(args.role_roster)
+    # The paired combat simulator has five warlocks, damage mages and other
+    # damage dealers. Dedicated control and tank damage are modeled separately.
+    if (sum(roles[k] for k in LOCKS) != 5 or sum(roles[k] for k in MAGES) != args.damage_mages
+            or sum(roles.values()) != 5 + args.damage_mages + args.other_count):
+        raise ValueError("role roster must match five warlocks, damage mages and other DPS, excluding the slow mage")
+    travel = chase_time(args)
+    budget = min(PLAN_SECONDS[-1], max(0, travel - args.margin))
+    seconds = math.floor(budget + 1e-9)
+    plans = {}
+    for mode in ("opening", "landing"):
+        weights = {}
+        for role in roles:
+            values = [p[role][mode]["values"] for p in profiles if mode in p.get(role, {})]
+            if values:
+                weights[role] = [round(statistics.mean(col)) for col in zip(*values)]
+        if not weights:
+            raise ValueError("no matching role damage in training logs")
+        plans[mode] = weights
+    if args.role_values:
+        custom = json.loads(args.role_values.read_bytes())
+        if not isinstance(custom, dict) or not custom or set(custom) - roles.keys():
+            raise ValueError("override keys must belong to the damage roster")
+        for values in custom.values():
+            if (not isinstance(values, list) or len(values) != len(PLAN_SECONDS)
+                    or any(type(v) is not int or not 0 <= v <= 100000 for v in values)
+                    or sorted(values) != values):
+                raise ValueError("each role needs five nondecreasing integer damage values for seconds 1..5")
+        plans["custom"] = {**plans["opening"], **custom}
+    result = {}
+    for mode, weights in plans.items():
+        curve = [sum(roles[role] * (round(v[i] * args.seed_scale) if role in LOCKS else v[i])
+                     for role, v in weights.items()) for i in range(len(PLAN_SECONDS))]
+        result[mode] = dict(weights=weights, unestimated=sorted(roles.keys() - weights.keys()), curve=curve,
+                            base=curve[seconds - 1] if seconds else 0, cap=curve[-1] if seconds else 0)
+    return dict(roster=roles, seconds=PLAN_SECONDS, travel=travel if math.isfinite(travel) else None,
+                margin=args.margin, slow_left=args.slow_left, free_speed=args.free_speed, reslow_after=args.reslow_after,
+                budget=budget, selected_seconds=seconds, plans=result)
+
+
 def simulate_ot(train, table, args):
     """Sample observed tank/caster pairs together. Keep draws fixed across admission rules."""
     roster = (5, args.damage_mages)
@@ -494,6 +632,18 @@ def simulate_ot(train, table, args):
     rng = random.Random(args.seed)
     cases = [(pct, follow) for pct in sorted(set(args.percent)) for follow in (False, True)]
     traces = {key: [] for key in cases}
+    plan = role_plan(train, args) if args.role_roster else None
+    variants = plan["plans"] if plan else {}
+    if plan:
+        # One prospective cast per lock and one grouped mage packet. The
+        # first-wave credit is separate from, never added to, the tank lead.
+        plan["volley"] = [round(statistics.median(seeds))] * roster[0]
+        if roster[1]:
+            plan["volley"].extend([round(statistics.median(mages))] * roster[1])
+        variants["two_phase"] = dict(variants["landing"])
+        if "custom" in variants:
+            variants["custom_two_phase"] = dict(variants["custom"])
+    shadows = {key: [] for key in variants}
     for _ in range(args.trials):
         initial = [rng.choice(pairs) for _ in args.simulate]
         rolls = []
@@ -505,13 +655,34 @@ def simulate_ot(train, table, args):
             base = table[(*roster, 5000, 1200, pct)][0]
             trace = ot_trial(args, base, cap, initial, actors, rolls, follow)
             traces[pct, follow].append(trace)
+        # Do not change physical damage between policies. Only change the
+        # admission threshold. The other DPS already contribute via background.
+        for key, variant in variants.items():
+            pre = None
+            if key.endswith("two_phase") and plan["selected_seconds"]:
+                pre = plan["volley"]
+            trace = ot_trial(args, variant["base"], variant["cap"], initial, actors, rolls, True, pre)
+            shadows[key].append(trace)
+
+    def outcome(runs):
+        summary = ot_summary(runs, args.ot_window)
+        if plan:
+            good = sum(first is not None and end is not None and contact is None
+                       and (end - first) / 2 <= plan["budget"] + 1e-9
+                       for first, end, contact, _ in runs)
+            summary["within_budget"] = good
+            summary["missed_budget"] = summary["ot"] - good
+        return summary
+
+    for key, runs in shadows.items():
+        variants[key]["result"] = outcome(runs)
     return dict(hp=args.simulate, warlocks=roster[0], damage_mages=roster[1], slow_mages=1,
                 tank_growth=args.tank_growth, tank_dps=args.tank_dps, slow_dps=args.slow_dps,
                 other_count=args.other_count, background=args.background, gap=args.gap, speed=args.speed,
                 timeout=args.timeout, delay=args.delay, seed=args.seed, seed_scale=args.seed_scale,
-                initial_pairs=len(pairs), results=[
+                initial_pairs=len(pairs), **({"role_plan": plan} if plan else {}), results=[
                     dict(percent=p, after_ot="continue" if f else "gated",
-                         **ot_summary(traces[p, f], args.ot_window)) for p, f in cases])
+                         **outcome(traces[p, f])) for p, f in cases])
 
 
 
@@ -545,7 +716,23 @@ def main():
     parser.add_argument("--other-count", type=int, default=8, help="DPS sharing background damage")
     parser.add_argument("--gap", type=float, default=15, help="yards to reach the group's melee range")
     parser.add_argument("--speed", type=float, default=2.1, help="yards per second under sustained slow")
+    parser.add_argument("--role-roster", nargs="+", help="DPS specializations, one per actor, omit tank and slow mage")
+    parser.add_argument("--role-values", type=Path, help="JSON overrides of per-role cumulative damage, seconds 1..5")
+    parser.add_argument("--margin", type=float, default=1, help="reserve in seconds before melee contact")
+    parser.add_argument("--slow-left", type=float, help="seconds of slow remaining at first aggro switch")
+    parser.add_argument("--reslow-after", type=float, help="seconds after OT when a replacement slow takes effect")
+    parser.add_argument("--free-speed", type=float, default=7, help="yards per second after chill expires")
     a = parser.parse_args()
+    if a.reslow_after is not None and (not math.isfinite(a.reslow_after) or a.slow_left is None
+                                       or a.reslow_after < a.slow_left):
+        parser.error("--reslow-after requires --slow-left and cannot precede its expiry")
+    if a.role_values and a.role_values.resolve() == a.out.resolve():
+        parser.error("use separate role input and report files")
+    if ((a.role_roster and not a.ot_window) or ((a.role_values or a.slow_left is not None) and not a.role_roster)
+            or not math.isfinite(a.margin) or a.margin < 0
+            or not math.isfinite(a.free_speed) or a.free_speed <= 0
+            or (a.slow_left is not None and (not math.isfinite(a.slow_left) or a.slow_left < 0))):
+        parser.error("role calibration needs --ot-window and --role-roster, nonnegative times and positive free speed")
     if a.tank_growth is None:
         a.tank_growth = 250 if a.ot_window else 0
     if a.background is None:
@@ -569,7 +756,7 @@ def main():
     if len(set(p.resolve() for p in paths)) != len(paths):
         parser.error("train and validation fights must be distinct")
     header = a.header or Path(__file__).resolve().parents[2] / "src/modules/PlayerBots/playerbot/EncounterCombat.h"
-    runs = [load_run(d, a.encounter, a.horizon, a.slow) for d in paths]
+    runs = [load_run(d, a.encounter, a.horizon, a.slow, bool(a.role_roster)) for d in paths]
     identities = {(r["start"], r["finish"], r["instance"]) for r in runs}
     if len(identities) != len(runs):
         parser.error("repeated fight in calibration and validation")
@@ -625,6 +812,9 @@ def main():
     meta = [dict(name=r["name"], decisions=len(r["rows"]), seed_holds=len(r["holds"]),
                  unobserved=r["unobserved"], mobs=r["mobs"], melee_log=r["melee_log"],
                  skills=r["skills"], relative=r["relative"]) for r in runs]
+    if a.role_roster:
+        for run, summary in zip(runs, meta):
+            summary["role_damage"] = run["role_damage"]
     # A small data set can favour very different thresholds in different pulls.
     # Keep per-fight scores and identify candidates that improve on the reference
     # everywhere. These are exploratory comparisons, not an out-of-sample result.
@@ -641,6 +831,10 @@ def main():
         report["simulation"] = simulate(runs[:len(a.train)], table, a)
     a.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
     if a.ot_window:
+        if a.role_roster:
+            for name, variant in report["ot_simulation"]["role_plan"]["plans"].items():
+                print(name, "base/cap", variant["base"], variant["cap"], "OT", variant["result"]["ot"],
+                      "missed", variant["result"]["missed_budget"], "median clear", variant["result"]["median_clear_seconds"], "missing", variant["unestimated"])
         for result in report["ot_simulation"]["results"]:
             print(result["percent"], result["after_ot"], "OT", result["ot"],
                   "cleared by deadline", result["cleared_in"], "contact", result["reached_group"])
