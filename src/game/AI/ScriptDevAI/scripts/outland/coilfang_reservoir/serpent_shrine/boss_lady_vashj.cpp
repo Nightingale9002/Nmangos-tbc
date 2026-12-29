@@ -390,8 +390,10 @@ struct boss_lady_vashjAI : public CombatAI
             ResetIfNotStarted(VASHJ_TAINTED_ELEMENTAL, 50000);
     }
 
-    void KilledUnit(Unit* /*victim*/) override
+    void KilledUnit(Unit* victim) override
     {
+        if (!victim || !victim->IsPlayer()) return;
+
         switch (urand(0, 2))
         {
             case 0: DoScriptText(SAY_SLAY1, m_creature); break;

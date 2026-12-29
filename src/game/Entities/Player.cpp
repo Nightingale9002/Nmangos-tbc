@@ -21166,6 +21166,13 @@ void Player::ResurrectUsingRequestDataFinish()
         clearResurrectRequestData();
         return;
     }
+    // A player resurrection may relocate the ghost first. Check the delivered
+    // position, not the corpse or the caster's current location.
+    if (ai::summonrevive::UnsafeBossLanding(this))
+    {
+        clearResurrectRequestData();
+        return;
+    }
 #endif
     ResurrectPlayer(0.0f, false);
 

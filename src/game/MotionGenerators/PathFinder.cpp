@@ -488,9 +488,11 @@ dtPolyRef PathFinder::getPathPolyByPosition(const dtPolyRef* polyPath, uint32 po
         bool overPoly = false;
         if (dtStatusFailed(m_navMeshQuery->closestPointOnPoly(polyPath[i], point, closestPoint, &overPoly)))
             continue;
-        // A nearby cached polygon can clamp a valid exit back into danger.
-        // Bot ground paths need a containing polygon or a fresh Detour lookup.
-        if (!overPoly && UsesGroundClearance())
+        // An adjacent cached polygon can clip a bot exit or leave a ground
+        // chaser outside melee reach on every retry. Let Detour locate the point.
+        if (!overPoly && (UsesGroundClearance() ||
+            (m_sourceUnit && m_sourceUnit->GetTypeId() == TYPEID_UNIT && m_sourceUnit->hasUnitState(UNIT_STAT_CHASE) &&
+             !m_sourceUnit->GetTransport() && !m_sourceUnit->CanFly() && !m_sourceUnit->IsInWater())))
             continue;
 
         float d = dtVdistSqr(point, closestPoint);
