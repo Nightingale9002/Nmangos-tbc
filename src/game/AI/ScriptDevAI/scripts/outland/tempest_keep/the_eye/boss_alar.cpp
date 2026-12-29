@@ -245,6 +245,21 @@ struct boss_alarAI : public CombatAI
         }
         else if (eventType == AI_EVENT_CUSTOM_B) // ember of alar was spawned
         {
+            // The random P1 summon can land on overhead collision above
+            // platforms two and three. Resolve the deck at the original XY
+            // before starting pursuit, never the floor below the gallery.
+            if (m_phase == PHASE_ONE && invoker->GetEntry() == NPC_EMBER_OF_ALAR
+                && (m_uiCurrentPlatformId == 1 || m_uiCurrentPlatformId == 2))
+            {
+                float const deck = aPlatformLocation[m_uiCurrentPlatformId].z;
+                if (invoker->GetPositionZ() > deck + 2.f)
+                {
+                    float const x = invoker->GetPositionX(), y = invoker->GetPositionY();
+                    float const ground = invoker->GetMap()->GetHeight(x, y, deck + 1.f);
+                    if (ground >= deck - 1.f && ground <= deck + 1.f)
+                        invoker->NearTeleportTo(x, y, ground, invoker->GetOrientation());
+                }
+            }
             static_cast<Creature*>(invoker)->SetCorpseDelay(5);
             if (Unit* target = m_creature->SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0))
                 invoker->AI()->AttackStart(target);
