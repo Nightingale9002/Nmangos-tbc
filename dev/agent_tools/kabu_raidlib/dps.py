@@ -30,7 +30,13 @@ def replay(path, start, end, actors, need_damage):
         at, op = packet["time"], packet["opcode"]
         if at > end or packet["direction"] != "S2C":
             continue
-        if op in updates:
+        if at <= start and op in ("SMSG_LOGIN_VERIFY_WORLD", "SMSG_NEW_WORLD"):
+            # Pet low GUIDs in the server log are map-local. Outdoor
+            # summons can reuse all the same numbers in another order.
+            # Keep every owner seen in the encounter world, even after death.
+            state.objects.clear()
+            state.feed(op, bytes.fromhex(packet["payload"]), at)
+        elif op in updates:
             state.feed(op, bytes.fromhex(packet["payload"]), at)
         elif at >= start and op == "SMSG_SPELL_FAILURE":
             r = Reader(bytes.fromhex(packet["payload"]))
