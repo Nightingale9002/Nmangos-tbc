@@ -900,6 +900,18 @@ void Unit::SendMoveRoot(bool state, bool broadcastOnly)
 {
     const Player* client = GetClientControlling();
 
+#ifdef ENABLE_PLAYERBOTS
+    // Fear can end between a server-side root and its release. A bot has
+    // no client to acknowledge FORCE_MOVE_UNROOT after control returns.
+    if (!state && !broadcastOnly && client == this && !IsImmobilizedState()
+        && m_movementInfo.HasMovementFlag(MOVEFLAG_ROOT))
+    {
+        Player* player = static_cast<Player*>(this);
+        if (player->GetPlayerbotAI() && !player->isRealPlayer())
+            client = nullptr;
+    }
+#endif
+
     // Apply flags in-place when unit currently is not controlled by a player
     if (!client && !broadcastOnly)
     {
