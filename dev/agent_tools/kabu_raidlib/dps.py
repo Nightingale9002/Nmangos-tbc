@@ -56,6 +56,19 @@ def server_events(path, pull, boss, start, end, actors, owners, deaths):
                 and int(start) <= int(r[0]) <= int(end) and int(r[2]) == int(pull["instance"])]
     pair = (str(boss & 0xffffff), str(entry(boss)))
     maps = {r[1] for r in rows if pair in ((r[4], r[6]), (r[9], r[11]))}
+    # An early encounter checkpoint may end before the boss has any
+    # combat events. Match a participant's hit on a sampled assistant
+    # from the same boss, instance and time window. Keep the original
+    # boss GUID for classifying damage, and reject ambiguous maps.
+    samples = path.parent / "fight_samples.jsonl"
+    if not maps and samples.is_file():
+        adds = {(str(a["guid"] & 0xffffff), str(a["entry"]))
+                for frame in records(samples)
+                if start <= frame["time"] <= end and (frame.get("boss") or {}).get("guid") == boss
+                for a in frame.get("adds", ()) if a.get("guid") and entry(a["guid"]) == a.get("entry")}
+        maps = {r[1] for r in rows if r[3] in ("SPELL_DAMAGE", "SPELL_PERIODIC_DAMAGE", "SWING_DAMAGE")
+                and r[7:9] == ["P", "1"] and int(r[4]) in actors and r[12:14] == ["C", "0"]
+                and (r[9], r[11]) in adds and int(r[15]) > 0}
     if len(maps) != 1:
         raise ValueError("Cannot establish unique boss map and instance")
     for r in rows:
