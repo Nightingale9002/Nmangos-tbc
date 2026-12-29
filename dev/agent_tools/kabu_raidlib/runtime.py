@@ -147,14 +147,48 @@ print(json.dumps(rows))
     return receipt
 
 
+def _cast_stalls(log, roster, pull):
+    """A stall is a rate-limited observation, not one missed spell."""
+    from datetime import datetime
+    names = {int(p["guid"]): p["name"] for p in roster}
+    first = int(pull["engaged_at"])
+    last = int(pull["engaged_at"] + pull["combat_s"])
+    found = []
+    with log.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if "[BOT-CAST-STALL]" not in line:
+                continue
+            fields = dict(re.findall(r"(\w+)=(\S+)", line))
+            guid = int(fields["guid"])
+            if guid not in names or int(fields["inst"]) != int(pull["instance"]):
+                continue
+            at = int(datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S").timestamp())
+            if first <= at <= last:
+                found.append(dict(name=names[guid], second=at - first, **fields))
+    return found
+
+
 def finish_logs(cursor, directory):
     code="""from pathlib import Path
 import json,sys
 row=json.loads(sys.argv[1]); p=Path(row['path']); s=p.stat()
 assert (s.st_dev,s.st_ino)==(row['device'],row['inode']) and s.st_size>=row['offset'],'Log rotated/truncated; slice unavailable'
-assert s.st_size-row['offset']<=20*1024*1024,'Log slice exceeds20MiB; retain source log manually'
+limit=20*1024*1024
 with p.open('rb') as f:
- f.seek(row['offset']); sys.stdout.buffer.write(f.read(20*1024*1024))
+ f.seek(row['offset'])
+ if s.st_size-row['offset']<=limit:
+  sys.stdout.buffer.write(f.read(s.st_size-row['offset']))
+ else:
+  # Never pass a filtered file off as the complete slice.
+  assert p.name=='Server.log','Log slice exceeds20MiB; retain source log manually'
+  size=0
+  while f.tell()<s.st_size:
+   line=f.readline(s.st_size-f.tell())
+   if b'[BOT-CAST-STALL]' in line:
+    size+=len(line)
+    assert size<=limit,'Stall slice exceeds20MiB'
+    sys.stdout.buffer.write(line)
+  sys.stderr.write('stall-only')
 """
     for i,row in enumerate(cursor["files"]):
         target=Path(directory)/("server_log_%d.log"%i)
@@ -163,7 +197,29 @@ with p.open('rb') as f:
                 result=subprocess.run(["wsl.exe","-d","Ubuntu-20.04","--","python3","-c",code,json.dumps(row)],
                                       stdout=out,stderr=subprocess.PIPE,timeout=30)
             require(result.returncode==0,result.stderr.decode("utf-8",errors="replace")[-500:])
-            row.update(output=target.name,bytes=target.stat().st_size)
+            if result.stderr == b"stall-only":
+                filtered = target.with_suffix(".stalls")
+                target.replace(filtered)
+                target = filtered
+                row.update(stalls=target.name, error="Log slice exceeds20MiB; retained only BOT-CAST-STALL")
+            else:
+                row.update(output=target.name,bytes=target.stat().st_size)
         except Exception as error:
             row["error"]=type(error).__name__+": "+str(error)
+    base = Path(directory)
+    if (base / "roster.json").is_file() and (base / "result.json").is_file():
+        try:
+            row = next((r for r in cursor["files"] if Path(r["path"]).name == "Server.log"), {})
+            filename = row.get("stalls") or row.get("output")
+            require(filename, "Server.log unavailable")
+            roster, pull = (json.loads((base / name).read_text(encoding="utf-8-sig"))
+                            for name in ("roster.json", "result.json"))
+            records = _cast_stalls(base / filename, roster, pull)
+            (base / "cast_stalls.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+            cursor["cast_stalls"] = dict(file="cast_stalls.json", alerts=len(records))
+            if records:
+                print("BOT-CAST-STALL", len(records), sorted({r["name"] for r in records}), flush=True)
+        except Exception as error:
+            cursor["cast_stalls"] = dict(unavailable=str(error)[:200])
+            print("BOT-CAST-STALL unavailable", str(error)[:200], flush=True)
     (Path(directory)/"server_log_receipt.json").write_text(json.dumps(cursor,indent=2),encoding="utf-8")

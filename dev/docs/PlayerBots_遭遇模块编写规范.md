@@ -178,3 +178,9 @@ Boss 的阶段、光环、血量门槛、目标和专属爆发技能选择，放
 迁移顺序（每步先跑对应回归）：① 纯数据落 SQL/规则表（`EncounterMovementLockTest`/`ThreatWaitMovementTest`/`RaidCursePolicyTest`）；② 王子/埃兰/圣女改查表；③ `encounters/illhoof/`；④ `encounters/curator/`；⑤ maulgar/gruul 收进现有目录；⑥ nightbane/akilzon 收尾；⑦ 删死字段 `singleTargetOnly`（`DpsFsm.h:127` + 7 个读点）。
 
 风险：测试按函数签名做**文本抽取**（`TryEncounterAddAoe(` 19 refs、`TryDamageLayers(` 26、`CuratorBurnPhase` 4 等），改名/搬家会直接解析失败；用有界查询替换 `GetObjectsStore()` 时必须保留“最低 GUID/最近者”语义（§三）。
+
+### 走位与读条验收（2026-12-30）
+
+- 跟随移动目标的预警区要区分起步线与撤离终点。静止时进入内圈才触发，启动后沿安全路线走到外圈。不能缩小实际伤害判定。萨拉德见 `the_eye_kaelthas.cpp → early::Evade()`，被凝视者另走固定路线。
+- 安全时先读完本条，再重新判断走位。紧急机制立即避让。寻路未获准时保留当前读条，确认移动已启动后才能中断。公共避险在等待规划和执行期间通过 `CombatMovementState.h → EscapePending()` 拦截新的站桩法术，保留瞬发。静止占位和路线拒绝本身不能让全团停手。
+- 每次实战按阶段逐人核对起手、同技能成功、伤害、失败码与无伤害时段。退出后查看 `runtime.py → finish_logs()` 生成的 `server_log_receipt.json` 和 `cast_stalls.json`，先查连续失败的角色与法术，再按本次二进制和进程加载地址解析调用栈。区分避险、被控、治疗取消和主动换法术。告警经限频，条数不能当中断次数。缺失或不可读须明确标记，不能按零异常验收。
