@@ -7707,6 +7707,12 @@ Unit* Unit::SelectMagnetTarget(Unit* victim, Spell* spell)
     if (!victim)
         return nullptr;
 
+    // Judgement of Wisdom ranks 1-4 use this enemy-targeted helper to
+    // return mana to the attacker. Redirecting it spends Grounding Totem
+    // and makes the totem cast the mana gain on itself.
+    if (spell && spell->m_spellInfo->Id == 1826)
+        return nullptr;
+
     // Magic case
     if (spell && (spell->m_spellInfo->DmgClass == SPELL_DAMAGE_CLASS_NONE || spell->m_spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MAGIC))
     {
