@@ -2,7 +2,7 @@
 
 python3 dev/analyzers/wave_clear.py --train RUN1 --validate RUN2 --out report.json
 Each RUN contains fight_samples.jsonl, optionally roster.json or tide_roster.json,
-combat.csv / instance_only.csv and seed.log. Keep each file scoped to one fight.
+combat.csv / instance_only.csv and seed.log. Normal OT replays also require training packets.jsonl. Keep each file scoped to one fight.
 No server login, database connection or automatic changes to policy.
 """
 import argparse
@@ -239,7 +239,7 @@ def load_run(folder, encounter, horizon, slow, by_role=False):
     return dict(name=folder.name, encounter=encounter, start=start, finish=finish, instance=instance,
                 rows=decisions, holds=list(holds.values()), unobserved=unknown,
                 mobs=len(tracks), melee_log=bool(combat), skills=profile, damage=damage, estimates=list(estimates.values()),
-                events=events, times=times, alive=alive, role_damage=role_samples)
+                events=events, times=times, alive=alive, role_damage=role_samples, packets=folder / "packets.jsonl")
 
 
 def relative_weights(run, reference):
@@ -412,7 +412,32 @@ def chase_step(args, start):
     return step
 
 
-def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
+# Spell 27243, local TBC Spell.dbc effect 1 and projectile speed. The
+# threshold model is a separate sensitivity test, never added to observed lag.
+SEED_TRIGGER = 1044
+SEED_SPEED = 28.0
+
+
+def burst_seeds(plants, hp, threat, position, reserved, instant):
+    """Resolve damage/death triggers to a fixed point, removing each aura before its hit."""
+    count = 0
+    while True:
+        ready = next((key for key, (limit, _) in plants.items()
+                      if instant or hp[key[1]] <= max(0, limit)), None)
+        if ready is None:
+            return count
+        caster, target = ready
+        _, hits = plants.pop(ready)
+        reserved[caster] -= 1
+        count += 1
+        for j, hit in enumerate(hits):
+            if hp[j] > 0 and abs(position[j] - position[target]) <= 8:
+                hp[j] -= hit
+                threat[j][caster + 1] += hit
+
+
+def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None, fuses=None,
+             snapshot=None, aura_credit=(0, 0), instant=False):
     """Half-second ticks, melee mobs on a line from tank to a stationary ranged group."""
     hp = list(args.simulate)
     count = len(hp)
@@ -420,8 +445,15 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
     victim = [0] * count
     threat = [[tank] + [own] * len(actors) + [0.0] * (1 + args.other_count)
               for tank, own in initial]
-    ready = [i % actor[2] if actor[0] == "seed" else 0 for i, actor in enumerate(actors)]
-    pending = {}
+    ready = [i % math.ceil(actor[2]) if actor[0] == "seed" else 0 for i, actor in enumerate(actors)]
+    pending = []
+    reserved = [0] * len(actors)
+    plants = {}
+    if snapshot is not None:
+        initial_hits, success, stats = snapshot
+        for i, hits in enumerate(initial_hits):
+            plants[i, 0] = hp[0] - SEED_TRIGGER + args.seed_progress, hits
+            reserved[i] += 1
     credit = list(first_wave) if first_wave else []
     first = contact = None
     deadline = args.timeout * 2
@@ -448,16 +480,32 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
                     threat[j][-1 - other] += args.background / (2 * args.other_count)
 
         # Casts already in flight land even when someone else pulls aggro.
-        for i, (due, centre, hits) in list(pending.items()):
+        for item in pending[:]:
+            i, due, centre, hits = item
             if tick < due:
                 continue
-            del pending[i]
+            pending.remove(item)
+            if snapshot is not None and actors[i][0] == "seed" and hits and hp[centre] > 0:
+                plants[i, centre] = hp[centre] - SEED_TRIGGER, hits
+                continue
+            reserved[i] -= 1
             if credit:
                 credit[i] = 0
+            if hits is None:
+                continue
             for j, hit in enumerate(hits):
                 if hp[j] > 0 and abs(position[j] - position[centre]) <= 8:
                     hp[j] -= hit
                     threat[j][i + 1] += hit
+        attached = [0] * count
+        if snapshot is not None:
+            if burst_seeds(plants, hp, threat, position, reserved, instant) and "first_burst" not in stats:
+                stats["first_burst"] = tick / 2
+                stats["tank_gain"] = threat[0][0] - initial[0][0]
+            # Only confirmed auras on this mob, one per caster. The actual
+            # trigger time and damage roll are hidden from the decision.
+            for _, target in plants:
+                attached[target] += 1
         live = [j for j, h in enumerate(hp) if h > 0]
         if not live:
             return first, tick, contact, 0
@@ -489,20 +537,44 @@ def ot_trial(args, base, cap, initial, actors, rolls, follow, first_wave=None):
                        for k, value in enumerate(credit) if value for j in live)
         centre = None
         for i, (kind, cost, period) in enumerate(actors):
-            if i in pending or tick < ready[i]:
+            if tick < ready[i]:
                 continue
             # This is one closed cohort. No new mobs can inherit its release.
             if not (follow and first is not None):
-                if not all(admit(hp[j], threat[j][0] - threat[j][i + 1], cost, base, cap)
+                if not all(admit(hp[j], threat[j][0] - threat[j][i + 1] - reserved[i] * cost, cost,
+                                 base + attached[j] * aura_credit[0], cap + attached[j] * aura_credit[1])
                            or (bonus and credit[i] and safe and hp[j] <= base + bonus) for j in live):
                     continue
-            if centre is None:
+            if snapshot is not None and kind == "seed":
+                choices = [j for j in live if (i, j) not in plants and
+                           not any(p[0] == i and p[2] == j for p in pending)]
+                if not choices:
+                    continue
+                centre = max(choices, key=lambda k: sum(abs(position[k] - position[j]) <= 8 for j in live))
+            elif centre is None or snapshot is not None:
                 centre = max(live, key=lambda k: sum(abs(position[k] - position[j]) <= 8 for j in live))
-            # A seed completes at the next cast opportunity. A separate two-second
-            # delay would silently serialize 1.5 s casts behind a pending packet.
-            delay_ticks = period if kind == "seed" else 2 * args.delay
-            pending[i] = tick + delay_ticks, centre, rolls[i][tick // period]
-            ready[i] = tick + period
+            if snapshot is not None:
+                stats.setdefault("start", tick)
+            slot = int(tick // period)
+            hits = rolls[i][slot]
+            if kind == "seed":
+                # Decisions are half-second snapshots. Carry any sub-tick cast
+                # time across uninterrupted casts, even while a seed is planted.
+                start = ready[i] if math.ceil(ready[i]) == tick else tick
+                ready[i] = start + period
+                if snapshot is not None:
+                    # Projectile travels to the chosen target, independently of the next cast.
+                    lag = (args.gap - position[centre]) * 1000 / SEED_SPEED if success[i][slot] else None
+                else:
+                    lag = fuses[i][slot] if fuses else 0
+                due = ready[i] + (lag or 0) / 500
+                if lag is None:
+                    hits = None
+            else:
+                ready[i] = tick + max(period, 2 * args.delay)
+                due = tick + 2 * args.delay
+            pending.append((i, due, centre, hits))
+            reserved[i] += 1
         tick += 1
     return first, None, contact, len(live)
 
@@ -536,7 +608,8 @@ def ot_summary(traces, windows):
 AREA_START = {27243, 27086, 10216, 27021, 25442}
 AREA_INSTANT = {27085, 27022, 27082, 1680, 25231}
 AREA_HITS = LOCK_AREA | MAGE_AREA | {42234, 27021, 25442, 1680, 44949, 25231}
-PLAN_SECONDS = (1, 2, 3, 4, 5)
+LOG_SECONDS = (1, 2, 3, 4, 5)
+PLAN_SECONDS = tuple(n / 2 for n in range(1, 11))
 
 
 def role_damage(events, tracks, finish):
@@ -558,19 +631,19 @@ def role_damage(events, tracks, finish):
     samples = defaultdict(lambda: defaultdict(list))
     for sec, caster, role in sorted(casts):
         mobs = cohort[sec]
-        if len(mobs) < 2 or sec + PLAN_SECONDS[-1] > finish:
+        if len(mobs) < 2 or sec + LOG_SECONDS[-1] > finish:
             continue
         # Logs have whole seconds. Include the cast second for instant effects;
         # use [start, start+n) so adjacent windows never share a boundary hit.
         packets = [sum(damage.get((sec + n - 1, caster, mob), 0) for mob in mobs) / len(mobs)
-                   for n in PLAN_SECONDS]
-        samples[role]["opening"].append([sum(packets[:n]) for n in PLAN_SECONDS])
+                   for n in LOG_SECONDS]
+        samples[role]["opening"].append([sum(packets[:n]) for n in LOG_SECONDS])
     for sec, caster, role, mob in sorted(hits):
-        if sec + PLAN_SECONDS[-1] > finish:
+        if sec + LOG_SECONDS[-1] > finish:
             continue
-        packets = [damage.get((sec + n - 1, caster, mob), 0) for n in PLAN_SECONDS]
-        samples[role]["landing"].append([sum(packets[:n]) for n in PLAN_SECONDS])
-    return {role: {mode: dict(count=len(rows), values=[round(statistics.mean(col)) for col in zip(*rows)])
+        packets = [damage.get((sec + n - 1, caster, mob), 0) for n in LOG_SECONDS]
+        samples[role]["landing"].append([sum(packets[:n]) for n in LOG_SECONDS])
+    return {role: {mode: dict(count=len(rows), values=half_steps([round(statistics.mean(col)) for col in zip(*rows)]))
                    for mode, rows in groups.items()} for role, groups in samples.items()}
 
 
@@ -585,7 +658,7 @@ def role_plan(train, args):
         raise ValueError("role roster must match five warlocks, damage mages and other DPS, excluding the slow mage")
     travel = chase_time(args)
     budget = min(PLAN_SECONDS[-1], max(0, travel - args.margin))
-    seconds = math.floor(budget + 1e-9)
+    ticks = math.floor(2 * budget + 1e-9)
     plans = {}
     for mode in ("opening", "landing"):
         weights = {}
@@ -600,45 +673,125 @@ def role_plan(train, args):
         custom = json.loads(args.role_values.read_bytes())
         if not isinstance(custom, dict) or not custom or set(custom) - roles.keys():
             raise ValueError("override keys must belong to the damage roster")
-        for values in custom.values():
-            if (not isinstance(values, list) or len(values) != len(PLAN_SECONDS)
+        for role, values in custom.items():
+            if (not isinstance(values, list) or len(values) not in (5, 10)
                     or any(type(v) is not int or not 0 <= v <= 100000 for v in values)
                     or sorted(values) != values):
-                raise ValueError("each role needs five nondecreasing integer damage values for seconds 1..5")
+                raise ValueError("use 10 half-second or 5 whole-second cumulative nondecreasing integers per role")
+            if len(values) == 5:
+                custom[role] = half_steps(values)
         plans["custom"] = {**plans["opening"], **custom}
     result = {}
     for mode, weights in plans.items():
         curve = [sum(roles[role] * (round(v[i] * args.seed_scale) if role in LOCKS else v[i])
                      for role, v in weights.items()) for i in range(len(PLAN_SECONDS))]
         result[mode] = dict(weights=weights, unestimated=sorted(roles.keys() - weights.keys()), curve=curve,
-                            base=curve[seconds - 1] if seconds else 0, cap=curve[-1] if seconds else 0)
+                            base=curve[ticks - 1] if ticks else 0, cap=curve[-1] if ticks else 0)
     return dict(roster=roles, seconds=PLAN_SECONDS, travel=travel if math.isfinite(travel) else None,
                 margin=args.margin, slow_left=args.slow_left, free_speed=args.free_speed, reslow_after=args.reslow_after,
-                budget=budget, selected_seconds=seconds, plans=result)
+                budget=budget, selected_ticks=ticks, selected_seconds=ticks / 2, plans=result)
 
 
-def seed_cadence(plan, interval, hit):
-    """OT can start just before a seed lands. Count hits in [0, budget)."""
-    opening = plan["plans"]["opening"]
-    roster = plan["roster"]
-    weights = dict(opening["weights"])
-    seed_roles = roster.keys() & LOCKS
+def seed_timing(run):
+    """Read per-caster cast timers and match Seed GO -> explosion GO on the same victim."""
+    path = run["packets"]
+    if not path.exists():
+        raise ValueError("normal seed casts need packets.jsonl, or give --seed-interval for a fixed replay")
 
-    def count(seconds):
-        return max(0, math.ceil(seconds / interval - 1e-9))
+    def guid(data, pos):
+        mask = data[pos]
+        pos += 1
+        value = 0
+        for index in range(8):
+            if mask & (1 << index):
+                value |= data[pos] << (index * 8)
+                pos += 1
+        return value, pos
 
-    for role in sorted(seed_roles):
-        weights[role] = [hit * count(n) for n in PLAN_SECONDS]
-    curve = [sum(roster[k] * values[i] for k, values in weights.items()) for i in range(len(PLAN_SECONDS))]
-    seconds = plan["selected_seconds"]
-    base = 0
-    if seconds:
-        # Empirical windows are whole seconds. Only the explicit cadence has
-        # enough timing information to spend the fractional part of the budget.
-        extra = count(plan["budget"]) - count(seconds)
-        base = curve[seconds - 1] + extra * hit * sum(roster[r] for r in seed_roles)
-    return dict(weights=weights, unestimated=sorted(roster.keys() - weights.keys()), curve=curve,
-                base=base, cap=curve[-1], seed_hits=count(plan["budget"]) if seconds else 0)
+    def integer(data, pos):
+        if pos + 4 > len(data):
+            raise ValueError("truncated spell packet")
+        return int.from_bytes(data[pos:pos + 4], "little")
+
+    casters = {p for _, p, role, *_ in run["events"] if role in LOCKS}
+    casts = defaultdict(list)
+    starts, plants = {}, {}
+    with path.open("rb") as stream:
+        for line in stream:
+            if b'SMSG_SPELL_START' not in line and b'SMSG_SPELL_GO' not in line:
+                continue
+            packet = json.loads(line)
+            now, opcode = packet["time"], packet["opcode"]
+            if not int(run["start"]) <= now < int(run["finish"]) + 1:
+                continue
+            data = bytes.fromhex(packet["payload"])
+            _, pos = guid(data, 0)
+            actor, pos = guid(data, pos)
+            spell = integer(data, pos)
+            if actor not in casters or spell not in (27243, 27285):
+                continue
+            if opcode == "SMSG_SPELL_START":
+                if spell == 27243:
+                    ms = integer(data, pos + 7)
+                    if ms > 0:
+                        casts[actor].append([ms, False, None])
+                        starts[actor] = casts[actor][-1]
+                continue
+            # TBC spell GO has a hit list followed by GUID/reason misses.
+            # Reflect misses have another byte, then SpellCastTargets begins.
+            pos += 10
+            pos += 1 + data[pos] * 8
+            missed = data[pos]
+            pos += 1
+            for _ in range(missed):
+                pos += 10 if data[pos + 8] == 11 else 9
+            if not integer(data, pos) & 2:
+                continue
+            victim, _ = guid(data, pos + 4)
+            if spell == 27243:
+                row = starts.pop(actor, None)
+                if row is not None:
+                    row[1] = True
+                    plants[actor, victim] = now, row
+            elif (actor, victim) in plants:
+                planted, row = plants.pop((actor, victim))
+                row[2] = round((now - planted) * 1000)
+    if not casts:
+        raise ValueError("no roster seed cast timers in " + str(path))
+    return casts
+
+
+def half_steps(values):
+    """Only combat.csv is whole-second. Midpoints are estimates, not observed hits."""
+    return [v for a, b in zip([0] + values, values) for v in ((a + b) // 2, b)]
+
+
+def seed_budget(plan, times, hit, interval):
+    """Independent per-caster timers and empirical cumulative fuse probabilities."""
+    roles = plan["roster"]
+    weights = dict(plan["plans"]["opening"]["weights"])
+    per_caster = []
+    if interval is None:
+        for ms in times["cast_ms"]:
+            curve = []
+            for end in range(500, 5001, 500):
+                damage = 0
+                for start in range(ms, end, ms):
+                    i, part = divmod(end - start, 500)
+                    a, b = times["detonated"][i:i + 2]
+                    damage += hit * (a * (500 - part) + b * part) // (500 * times["starts"])
+                curve.append(damage)
+            per_caster.append(curve)
+    else:
+        # Explicit historical comparison: an immediate impact at the switch.
+        per_caster = [[hit * math.ceil(n / interval) for n in PLAN_SECONDS]] * 5
+    for role in roles.keys() & LOCKS:
+        weights[role] = [round(statistics.mean(col)) for col in zip(*per_caster)]
+    curve = [sum(roles[k] * values[i] for k, values in weights.items() if k not in LOCKS)
+             + sum(row[i] for row in per_caster) for i in range(len(PLAN_SECONDS))]
+    n = plan["selected_ticks"]
+    return dict(weights=weights, unestimated=sorted(roles.keys() - weights.keys()), curve=curve,
+                base=curve[n - 1] if n else 0, cap=curve[-1] if n else 0, per_caster=per_caster)
 
 
 def simulate_ot(train, table, args):
@@ -653,12 +806,31 @@ def simulate_ot(train, table, args):
     mages = [v for run in train for v in run["damage"]["mage"]]
     if not pairs or not costs or not seeds or (args.damage_mages and not mages):
         raise ValueError("need training low-health threat pairs, seed costs and damage logs")
-    seed_ticks = int(2 * args.seed_interval)
-    actors = [("seed", statistics.median(costs) * args.seed_scale, seed_ticks)] * roster[0]
+    timing = None
+    delays = []
+    if args.seed_interval is None:
+        samples = defaultdict(list)
+        for run in train:
+            for actor, events in seed_timing(run).items():
+                samples[actor].extend(events)
+        attempts = [event for events in samples.values() for event in events]
+        # A timer per modeled actor, sorted by GUID for repeatable comparisons.
+        timers = [int(statistics.median(c[0] for c in rows))
+                  for _, rows in sorted(samples.items(), key=lambda pair: (-len(pair[1]), pair[0]))][:roster[0]]
+        if len(timers) < roster[0]:
+            raise ValueError("need five observed seed casters for the five-warlock replay")
+        delays = [row[2] for row in attempts]
+        timing = dict(cast_ms=timers, starts=len(delays), success=sum(row[1] for row in attempts),
+                      matched=sum(d is not None for d in delays),
+                      detonated=[sum(d is not None and 0 <= d < n for d in delays) for n in range(0, 5001, 500)])
+    else:
+        timers = [int(args.seed_interval * 1000)] * roster[0]
+    actors = [("seed", statistics.median(costs) * args.seed_scale, ms / 500) for ms in timers]
     if roster[1]:
         actors.extend([("mage", statistics.median(mages), args.horizon * 2)] * roster[1])
     rng = random.Random(args.seed)
     extra_rng = random.Random(f"seed-extra-{args.seed}")
+    trigger_rng = random.Random(f"seed-fuse-{args.seed}")
     cases = [(pct, follow) for pct in sorted(set(args.percent)) for follow in (False, True)]
     traces = {key: [] for key in cases}
     plan = role_plan(train, args) if args.role_roster else None
@@ -669,15 +841,29 @@ def simulate_ot(train, table, args):
         plan["volley"] = [round(statistics.median(seeds))] * roster[0]
         if roster[1]:
             plan["volley"].extend([round(statistics.median(mages))] * roster[1])
-        variants["cadence"] = seed_cadence(plan, args.seed_interval, plan["volley"][0])
-        variants["cadence_two_phase"] = dict(variants["cadence"])
-        variants["two_phase"] = dict(variants["landing"])
-        if "custom" in variants:
-            variants["custom_two_phase"] = dict(variants["custom"])
+        variants["cadence"] = seed_budget(plan, timing, plan["volley"][0], args.seed_interval)
+        if not timing:
+            variants["cadence_two_phase"] = dict(variants["cadence"])
+            variants["two_phase"] = dict(variants["landing"])
+            if "custom" in variants:
+                variants["custom_two_phase"] = dict(variants["custom"])
     shadows = {key: [] for key in variants}
+    paired = {}
+    if args.planted_seeds is not None:
+        # Same damage, cast successes and initial threat for all four tests.
+        pair_rng = random.Random(f"seed-application-{args.seed}")
+        initial_rng = random.Random(f"seed-existing-{args.seed}")
+        outcomes = [row[1] for row in attempts]
+        cadence = variants["cadence"]
+        stress = max(args.percent)
+        stress_base = table[(*roster, 5000, 1200, stress)][0]
+        values = [plan["volley"][0] * n // timing["success"] for n in timing["detonated"]]
+        attached_credit = (values[plan["selected_ticks"]], values[-1]) if plan["selected_ticks"] else (0, 0)
+        paired = {name: [] for name in ("tracked", "untracked", "stress", "stress_instant")}
+        metrics = {name: [] for name in paired}
     for _ in range(args.trials):
         initial = [rng.choice(pairs) for _ in args.simulate]
-        rolls = []
+        rolls, fuses = [], []
         for kind, _, period in actors:
             pool = seeds if kind == "seed" else mages
             # Preserve the original 2 s draws and starting threat pairs. Faster
@@ -688,9 +874,24 @@ def simulate_ot(train, table, args):
             hits = [rng.choices(pool, k=len(initial)) for _ in range(prefix)]
             hits.extend(extra_rng.choices(pool, k=len(initial)) for _ in range(slots - prefix))
             rolls.append(hits)
+            if kind == "seed" and timing:
+                fuses.append(trigger_rng.choices(delays, k=slots))
+        if paired:
+            initial_hits = [initial_rng.choices(seeds, k=len(initial)) for _ in range(args.planted_seeds)]
+            success = [pair_rng.choices(outcomes, k=len(items)) for items in fuses]
+            for name in paired:
+                controlled = name.startswith("stress")
+                stats = {}
+                trace = ot_trial(args, stress_base if controlled else cadence["base"],
+                                 cap if controlled else cadence["cap"], initial, actors, rolls, True,
+                                 snapshot=(initial_hits, success, stats),
+                                 aura_credit=attached_credit if name == "tracked" else (0, 0),
+                                 instant=name == "stress_instant")
+                paired[name].append(trace)
+                metrics[name].append(stats)
         for pct, follow in cases:
             base = table[(*roster, 5000, 1200, pct)][0]
-            trace = ot_trial(args, base, cap, initial, actors, rolls, follow)
+            trace = ot_trial(args, base, cap, initial, actors, rolls, follow, fuses=fuses)
             traces[pct, follow].append(trace)
         # Do not change physical damage between policies. Only change the
         # admission threshold. The other DPS already contribute via background.
@@ -698,7 +899,7 @@ def simulate_ot(train, table, args):
             pre = None
             if key.endswith("two_phase") and plan["selected_seconds"]:
                 pre = plan["volley"]
-            trace = ot_trial(args, variant["base"], variant["cap"], initial, actors, rolls, True, pre)
+            trace = ot_trial(args, variant["base"], variant["cap"], initial, actors, rolls, True, pre, fuses)
             shadows[key].append(trace)
 
     def outcome(runs):
@@ -713,12 +914,35 @@ def simulate_ot(train, table, args):
 
     for key, runs in shadows.items():
         variants[key]["result"] = outcome(runs)
+    if paired:
+        results = {name: outcome(traces_) for name, traces_ in paired.items()}
+        shifts = [(a[0] - b[0]) / 2 for a, b in zip(paired["stress"], paired["stress_instant"])
+                  if a[0] is not None and b[0] is not None]
+        gain = [a["tank_gain"] - b["tank_gain"]
+                for a, b in zip(metrics["stress"], metrics["stress_instant"])
+                if "tank_gain" in a and "tank_gain" in b]
+        # Pair by trial, including cases where the kill made another cast unnecessary.
+        advances = [b.get("start", math.inf) > a["start"]
+                    for a, b in zip(metrics["tracked"], metrics["untracked"]) if "start" in a]
+        earlier = later = 0
+        for a, b in zip(paired["tracked"], paired["untracked"]):
+            end_a = a[1] if a[1] is not None else math.inf
+            end_b = b[1] if b[1] is not None else math.inf
+            earlier += end_a < end_b
+            later += end_a > end_b
+        timing["trigger_test"] = dict(earlier_start=sum(advances), faster_clear=earlier, slower_clear=later,
+                                      planted=args.planted_seeds, progress=args.seed_progress,
+                                      damage_trigger=SEED_TRIGGER, projectile_speed=SEED_SPEED,
+                                      aura_credit=attached_credit, stress_percent=stress, results=results,
+                                      both_ot=len(shifts), first_ot_shift_p50=statistics.median(shifts) if shifts else None,
+                                      both_burst=len(gain), tank_gain_p50=statistics.median(gain) if gain else None)
     return dict(hp=args.simulate, warlocks=roster[0], damage_mages=roster[1], slow_mages=1,
                 tank_growth=args.tank_growth, tank_dps=args.tank_dps, slow_dps=args.slow_dps,
                 other_count=args.other_count, background=args.background, gap=args.gap, speed=args.speed,
                 timeout=args.timeout, delay=args.delay, seed_interval=args.seed_interval, seed=args.seed,
                 seed_scale=args.seed_scale,
-                initial_pairs=len(pairs), **({"role_plan": plan} if plan else {}), results=[
+                initial_pairs=len(pairs), **({"timing": timing} if timing else {}),
+                **({"role_plan": plan} if plan else {}), results=[
                     dict(percent=p, after_ot="continue" if f else "gated",
                          **outcome(traces[p, f])) for p, f in cases])
 
@@ -736,7 +960,7 @@ def main():
     parser.add_argument("--tank-growth", type=float, help="additional threat per mob per second")
     parser.add_argument("--background", type=int, help="other damage per mob per second")
     parser.add_argument("--delay", type=int, default=2, help="single-volley delay or damage mage delay in OT mode")
-    parser.add_argument("--seed-interval", type=float, help="OT seed cast and repeat time in seconds (default 1.5)")
+    parser.add_argument("--seed-interval", type=float, help="legacy immediate-impact replay, overrides measured cast and trigger times")
     parser.add_argument("--trials", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=79)
     parser.add_argument("--seed-scale", type=float, default=1.0, help="scale seed damage and projected threat together")
@@ -755,17 +979,22 @@ def main():
     parser.add_argument("--other-count", type=int, default=8, help="DPS sharing background damage")
     parser.add_argument("--gap", type=float, default=15, help="yards to reach the group's melee range")
     parser.add_argument("--speed", type=float, default=2.1, help="yards per second under sustained slow")
+    parser.add_argument("--planted-seeds", type=int, choices=range(6),
+                        help="additional paired trigger test with 0..5 different warlocks on the first mob")
+    parser.add_argument("--seed-progress", type=int, default=0,
+                        help="damage already taken towards triggering each starting aura")
     parser.add_argument("--role-roster", nargs="+", help="DPS specializations, one per actor, omit tank and slow mage")
-    parser.add_argument("--role-values", type=Path, help="JSON overrides of per-role cumulative damage, seconds 1..5")
+    parser.add_argument("--role-values", type=Path, help="JSON per-role cumulative damage at 10 half-seconds or 5 whole seconds")
     parser.add_argument("--margin", type=float, default=1, help="reserve in seconds before melee contact")
     parser.add_argument("--slow-left", type=float, help="seconds of slow remaining at first aggro switch")
     parser.add_argument("--reslow-after", type=float, help="seconds after OT when a replacement slow takes effect")
     parser.add_argument("--free-speed", type=float, default=7, help="yards per second after chill expires")
     a = parser.parse_args()
-    if a.seed_interval is None:
-        a.seed_interval = 1.5
-    elif (not a.ot_window or not 0.5 <= a.seed_interval <= 300 or not (2 * a.seed_interval).is_integer()):
+    if a.seed_interval is not None and (not a.ot_window or not 0.5 <= a.seed_interval <= 300 or not (2 * a.seed_interval).is_integer()):
         parser.error("--seed-interval requires OT mode and a multiple of 0.5 seconds from 0.5 to 300")
+    if ((a.planted_seeds is not None and (not a.role_roster or a.seed_interval is not None))
+            or (a.seed_progress and not a.planted_seeds) or not 0 <= a.seed_progress < SEED_TRIGGER):
+        parser.error("trigger test needs normal OT role replay and progress below the trigger on existing seeds")
     if a.reslow_after is not None and (not math.isfinite(a.reslow_after) or a.slow_left is None
                                        or a.reslow_after < a.slow_left):
         parser.error("--reslow-after requires --slow-left and cannot precede its expiry")
@@ -804,7 +1033,7 @@ def main():
     if len(identities) != len(runs):
         parser.error("repeated fight in calibration and validation")
     if any(a.out.resolve().parent == d.resolve() and a.out.resolve().name.lower() in
-           ("fight_samples.jsonl", "roster.json", "tide_roster.json", "result.json", "combat.csv",
+           ("fight_samples.jsonl", "roster.json", "tide_roster.json", "result.json", "packets.jsonl", "combat.csv",
             "combatlog_instances.csv", "instance_only.csv", "seed.log") for d in paths):
         parser.error("use a separate report filename")
     if any(not any(row[3] for row in r["rows"]) for r in runs):
