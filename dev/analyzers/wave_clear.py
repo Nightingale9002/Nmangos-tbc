@@ -299,6 +299,10 @@ def evaluate(run, candidate, table, lead, beta):
                 held_extra=bonus["1.0"]["added"], credit_sensitivity=bonus)
 
 
+def admit(hp, credit, cost, base, cap):
+    return credit > cost or hp <= base or (hp <= cap and credit > hp - base)
+
+
 def simulate(train, table, args):
     """Paired stress test, one grouped volley. All mobs are damaged, tanked and in range."""
     roster = Counter(row[2] for run in train for row in run["rows"]).most_common(1)[0][0]
@@ -352,7 +356,7 @@ def simulate(train, table, args):
                     if i in due:
                         continue
                     # Normal threat admission OR per-victim low-HP release.
-                    if all(h == 0 or credit > cost or h <= base or (h <= cap and credit > h - base)
+                    if all(h == 0 or admit(h, credit, cost, base, cap)
                            for h in hp):
                         due[i] = t + args.delay
             risk += crossed
@@ -372,6 +376,145 @@ def simulate(train, table, args):
 
 
 
+def ot_trial(args, base, cap, initial, actors, rolls, follow):
+    """Half-second ticks, melee mobs on a line from tank to a stationary ranged group."""
+    hp = list(args.simulate)
+    count = len(hp)
+    position = [0.0] * count
+    victim = [0] * count
+    threat = [[tank] + [own] * len(actors) + [0.0] * (1 + args.other_count)
+              for tank, own in initial]
+    ready = [i % 4 if actor[0] == "seed" else 0 for i, actor in enumerate(actors)]
+    pending = {}
+    first = contact = None
+    deadline = args.timeout * 2
+    tick = 0
+    while tick <= deadline:
+        if tick:
+            for j, h in enumerate(hp):
+                if h <= 0:
+                    continue
+                toward = 1 if victim[j] else -1
+                position[j] = max(0, min(args.gap, position[j] + toward * args.speed / 2))
+                if position[j] >= args.gap and contact is None:
+                    contact = tick
+                # Ground threat stays at the gate. The slow mage maintains coverage.
+                if position[j] <= 8:
+                    threat[j][0] += args.tank_growth / 2
+                    hp[j] -= args.tank_dps / 2
+                hp[j] -= (args.background + args.slow_dps) / 2
+                threat[j][len(actors) + 1] += args.slow_dps / 2
+                for other in range(args.other_count):
+                    threat[j][-1 - other] += args.background / (2 * args.other_count)
+
+        # Casts already in flight land even when someone else pulls aggro.
+        for i, (due, centre, hits) in list(pending.items()):
+            if tick < due:
+                continue
+            del pending[i]
+            for j, hit in enumerate(hits):
+                if hp[j] > 0 and abs(position[j] - position[centre]) <= 8:
+                    hp[j] -= hit
+                    threat[j][i + 1] += hit
+        live = [j for j, h in enumerate(hp) if h > 0]
+        if not live:
+            return first, tick, contact, 0
+
+        # ThreatContainer::selectNextVictim, ordinary unsuppressed threat only.
+        # Compare after all same-tick damage. A lethal volley cannot cause a new chase.
+        for j in live:
+            values = threat[j]
+            current = victim[j]
+            candidates = []
+            for i, value in enumerate(values):
+                melee = position[j] >= args.gap if i else position[j] <= 5
+                if value > values[current] * (1.1 if melee else 1.3):
+                    candidates.append(i)
+            if candidates:
+                victim[j] = max(candidates, key=values.__getitem__)
+            if victim[j] and first is None:
+                first = tick
+                deadline = max(deadline, first + 2 * max(args.ot_window))
+
+        centre = None
+        for i, (_, cost, period) in enumerate(actors):
+            if i in pending or tick < ready[i]:
+                continue
+            # This is one closed cohort. No new mobs can inherit its release.
+            if not (follow and first is not None):
+                if not all(admit(hp[j], threat[j][0] - threat[j][i + 1], cost, base, cap) for j in live):
+                    continue
+            if centre is None:
+                centre = max(live, key=lambda k: sum(abs(position[k] - position[j]) <= 8 for j in live))
+            pending[i] = tick + 2 * args.delay, centre, rolls[i][tick // period]
+            ready[i] = tick + period
+        tick += 1
+    return first, None, contact, len(live)
+
+
+def ot_summary(traces, windows):
+    """Use only trials with a victim switch as the denominator of the OT objective."""
+    ot = [t for t in traces if t[0] is not None]
+    elapsed = sorted((end - first) / 2 for first, end, _, _ in ot if end is not None)
+    clears = [end / 2 for _, end, _, _ in traces if end is not None]
+
+    def quantile(p):
+        index = math.ceil(len(ot) * p) - 1
+        return elapsed[index] if 0 <= index < len(elapsed) else None
+
+    counts = {n: sum(t <= n for t in elapsed) for n in windows}
+    contact_times = [(t[2] - t[0]) / 2 for t in ot if t[2] is not None]
+    return dict(trials=len(traces), no_ot=len(traces) - len(ot), ot=len(ot),
+                cleared_without_ot=len(clears) - len(elapsed), timeout=len(traces) - len(clears),
+                ot_timeout=len(ot) - len(elapsed), median_clear_seconds=statistics.median(clears) if clears else None,
+                first_ot_seconds=statistics.median(t[0] / 2 for t in ot) if ot else None,
+                reached_group=len(contact_times),
+                ot_to_contact_p50=statistics.median(contact_times) if contact_times else None,
+                cleared_before_contact=sum(t[2] is None and t[1] is not None for t in ot),
+                ot_to_clear_p50=quantile(.5), ot_to_clear_p90=quantile(.9),
+                cleared_in=counts, rates={n: v / len(ot) if ot else None for n, v in counts.items()},
+                mean_remaining=sum(t[3] for t in traces) / len(traces))
+
+
+def simulate_ot(train, table, args):
+    """Sample observed tank/caster pairs together. Keep draws fixed across admission rules."""
+    roster = (5, args.damage_mages)
+    cap = table[(*roster, 5000, 1200, args.percent[0])][1]
+    pairs = [(tank, own) for run in train for hp, _, tank, own, _ in run["holds"]
+             if hp <= cap and tank >= args.lead and 0 <= own <= tank and tank > 0]
+    costs = [v for run in train for v in run["estimates"]]
+    seeds = [round(v * args.seed_scale) for run in train for _, _, role, event, spell, _, v, main in run["events"]
+             if role in LOCKS and main and event == "SPELL_DAMAGE" and spell == 27285 and v > 0]
+    mages = [v for run in train for v in run["damage"]["mage"]]
+    if not pairs or not costs or not seeds or (args.damage_mages and not mages):
+        raise ValueError("need training low-health threat pairs, seed costs and damage logs")
+    actors = [("seed", statistics.median(costs) * args.seed_scale, 4)] * roster[0]
+    if roster[1]:
+        actors.extend([("mage", statistics.median(mages), args.horizon * 2)] * roster[1])
+    rng = random.Random(args.seed)
+    cases = [(pct, follow) for pct in sorted(set(args.percent)) for follow in (False, True)]
+    traces = {key: [] for key in cases}
+    for _ in range(args.trials):
+        initial = [rng.choice(pairs) for _ in args.simulate]
+        rolls = []
+        for kind, _, period in actors:
+            pool = seeds if kind == "seed" else mages
+            slots = 1 + math.ceil(2 * (args.timeout + max(args.ot_window)) / period)
+            rolls.append([rng.choices(pool, k=len(initial)) for _ in range(slots)])
+        for pct, follow in cases:
+            base = table[(*roster, 5000, 1200, pct)][0]
+            trace = ot_trial(args, base, cap, initial, actors, rolls, follow)
+            traces[pct, follow].append(trace)
+    return dict(hp=args.simulate, warlocks=roster[0], damage_mages=roster[1], slow_mages=1,
+                tank_growth=args.tank_growth, tank_dps=args.tank_dps, slow_dps=args.slow_dps,
+                other_count=args.other_count, background=args.background, gap=args.gap, speed=args.speed,
+                timeout=args.timeout, delay=args.delay, seed=args.seed, seed_scale=args.seed_scale,
+                initial_pairs=len(pairs), results=[
+                    dict(percent=p, after_ot="continue" if f else "gated",
+                         **ot_summary(traces[p, f], args.ot_window)) for p, f in cases])
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--train", type=Path, required=True, nargs="+")
@@ -381,8 +524,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--simulate", type=int, nargs="+", metavar="HP", help="one picked-up pack, remaining HP per mob")
     parser.add_argument("--room", type=float, help="starting threat headroom per caster and mob")
-    parser.add_argument("--tank-growth", type=float, default=0, help="additional threat per mob per second")
-    parser.add_argument("--background", type=int, default=0, help="other damage per mob per second")
+    parser.add_argument("--tank-growth", type=float, help="additional threat per mob per second")
+    parser.add_argument("--background", type=int, help="other damage per mob per second")
     parser.add_argument("--delay", type=int, default=2, help="seconds from approval to modeled volley")
     parser.add_argument("--trials", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=79)
@@ -394,7 +537,25 @@ def main():
     parser.add_argument("--percent", type=int, nargs="+", default=list(range(10, 101, 5)))
     parser.add_argument("--warlock", type=int, nargs="+", default=[5000])
     parser.add_argument("--mage", type=int, nargs="+", default=[1200])
+    parser.add_argument("--ot-window", type=float, nargs="+", help="seconds after first threat switch")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds allowed for the starting pack")
+    parser.add_argument("--tank-dps", type=float, default=87, help="paladin damage per mob per second")
+    parser.add_argument("--slow-dps", type=float, default=25, help="slow mage damage per mob per second")
+    parser.add_argument("--damage-mages", type=int, default=1, help="additional damage mages")
+    parser.add_argument("--other-count", type=int, default=8, help="DPS sharing background damage")
+    parser.add_argument("--gap", type=float, default=15, help="yards to reach the group's melee range")
+    parser.add_argument("--speed", type=float, default=2.1, help="yards per second under sustained slow")
     a = parser.parse_args()
+    if a.tank_growth is None:
+        a.tank_growth = 250 if a.ot_window else 0
+    if a.background is None:
+        a.background = 500 if a.ot_window else 0
+    if a.ot_window and (not a.simulate or a.room is not None or a.slow != 1 or a.other_count < 1
+                        or a.damage_mages < 0 or not 1 <= a.timeout <= 300
+                        or any(not math.isfinite(n) or not 0 < n <= 300 for n in a.ot_window)
+                        or any(not math.isfinite(v) or v < 0 for v in (a.tank_dps, a.slow_dps, a.speed, a.gap))
+                        or a.gap <= 0):
+        parser.error("OT mode needs --simulate, one slow mage, observed threat, positive deadlines and gap")
     if (not 1 <= a.horizon <= 60 or not math.isfinite(a.beta) or a.beta <= 0
             or min(a.lead, a.slow) < 0 or not all(0 < p <= 100 for p in a.percent)
             or not all(0 <= x <= 100000 for x in a.warlock + a.mage)):
@@ -445,6 +606,8 @@ def main():
         requests.update(run["keys"])
     if a.simulate:
         requests.update((*r, 5000, 1200, p) for r in rosters for p in a.percent)
+    if a.ot_window:
+        requests.update((5, a.damage_mages, 5000, 1200, p) for p in a.percent)
     table = windows(header, requests)
     for run in runs:
         fixed = [table[(*k[:2], 5000, 1200, pct)][0] for k in run["keys"]]
@@ -472,9 +635,16 @@ def main():
     report = dict(encounter=a.encounter, horizon=a.horizon, beta=a.beta, slow=a.slow, lead=a.lead,
                   train_count=len(a.train), runs=meta, train_winner=best, active_damage_grid=measured,
                   exploratory_improvements_over_50=stable, grid=rows)
-    if a.simulate:
+    if a.ot_window:
+        report["ot_simulation"] = simulate_ot(runs[:len(a.train)], table, a)
+    elif a.simulate:
         report["simulation"] = simulate(runs[:len(a.train)], table, a)
     a.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
+    if a.ot_window:
+        for result in report["ot_simulation"]["results"]:
+            print(result["percent"], result["after_ot"], "OT", result["ot"],
+                  "cleared by deadline", result["cleared_in"], "contact", result["reached_group"])
+        return
     print("Train winner", best["params"], [(round(r["precision"], 3), round(r["recall"], 3),
                             round(r["score"], 3)) for r in best["results"]])
     print("Exploratory improvements over 50%:", stable[:10], "total", len(stable))
