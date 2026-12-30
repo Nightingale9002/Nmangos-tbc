@@ -9762,7 +9762,9 @@ bool Unit::SelectHostileTarget()
 
         // check if currently selected target is reachable
         // NOTE: path alrteady generated from AttackStart()
-        if (AI()->IsCombatMovement())
+        // A charmed player can fail a chase, but has no creature home to
+        // evade to. Keep weapon hits and dispels working during that chase.
+        if (AI()->IsCombatMovement() && !(IsPlayer() && HasCharmer()))
         {
             if (!GetMotionMaster()->GetCurrent()->IsReachable())
             {
