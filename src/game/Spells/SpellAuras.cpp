@@ -528,6 +528,11 @@ void AreaAura::Update(uint32 diff)
                 {
                     Group* pGroup = nullptr;
 
+                    // NPC charm changes allegiance, not the player's party. Using the
+                    // charmer here would also buff it and every nearby NPC of its faction.
+                    if (caster->IsPlayer() && !owner->IsPlayer())
+                        owner = caster;
+
                     // Handle aura party for players
                     if (owner->IsPlayer())
                     {
