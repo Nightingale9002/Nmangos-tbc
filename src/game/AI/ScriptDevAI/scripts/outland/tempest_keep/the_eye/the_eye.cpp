@@ -125,8 +125,8 @@ void instance_the_eye::SetData(uint32 uiType, uint32 uiData)
                 OpenDoors();
             break;
         case TYPE_KAELTHAS:
-            // Don't set the same data twice
-            if (m_auiEncounter[uiType] == uiData)
+            // A late evade from an advisor or weapon cannot reset a kill.
+            if (m_auiEncounter[uiType] == uiData || (uiData == FAIL && m_auiEncounter[uiType] == DONE))
                 break;
             SetDoorStateExplicit(instance, GO_ARCANE_DOOR_HORIZ_3, uiData != IN_PROGRESS);
             SetDoorStateExplicit(instance, GO_ARCANE_DOOR_HORIZ_4, uiData != IN_PROGRESS);
@@ -141,7 +141,7 @@ void instance_the_eye::SetData(uint32 uiType, uint32 uiData)
                     if (Creature* add = GetSingleCreatureFromStorage(aAdvisor))
                         add->ForcedDespawn();
 
-                if (Creature* kael = GetSingleCreatureFromStorage(NPC_KAELTHAS))
+                if (Creature* kael = GetSingleCreatureFromStorage(NPC_KAELTHAS); kael && kael->IsAlive())
                 {
                     kael->AI()->SendAIEvent(AI_EVENT_CUSTOM_B, kael, kael);
                     kael->SetRespawnDelay(30, true);

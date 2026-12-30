@@ -434,7 +434,12 @@ struct boss_kaelthasAI : public CombatAI
         m_creature->CastSpell(nullptr, SPELL_REMOVE_WEAPONS, TRIGGERED_OLD_TRIGGERED);
 
         if (m_instance)
+        {
+            // FAIL already despawns us. A second one-shot override after
+            // despawn would survive the reset and shorten the next kill.
             m_instance->SetData(TYPE_KAELTHAS, FAIL);
+            return;
+        }
 
         m_creature->SetRespawnDelay(30, true);
         m_creature->ForcedDespawn();
