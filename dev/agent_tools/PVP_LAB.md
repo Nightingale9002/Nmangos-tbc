@@ -50,3 +50,5 @@ PlayerBots 的 PvPLabNagrand.h 通过现有 SimScenario::Update 接入。仅隔�
     python -B dev/agent_tools/pvp_duel_probe.py --lab D:\Game\cmangos\_agent_tmp\pvp_lab_v1
 
 取固定名单中 A0 冰法和 B0 武器战，在地图 0 的可决斗内场核对地面与视线。倒计时走原生决斗接口。开场与重新接敌都由 Bot 决斗策略完成，测试脚本不代选目标或施法。隔离服可启用 DisableActivityPriorities 和 DisableBotOptimizations，避免无人旁观时降频；不修改正式服。仅原生 DUEL_WON 事件算胜负；超时、逃离、读不到结束事件都不得计成击败，也不输出训练轨迹或权重。这是链路测试，不是职业强度结论。
+
+本地冰法基线允许安全读寒冰箭，近身压力下改用冰枪。施法走 Bot 正常接口和核心判定，不注入伤害，不修改胜负；这不是强化学习策略。无限消耗品沿用隔离服配置，跑结果时注明是否开启。
