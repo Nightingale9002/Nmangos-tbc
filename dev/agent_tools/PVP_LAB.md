@@ -64,3 +64,15 @@ PlayerBots 的 PvPLabNagrand.h 通过现有 SimScenario::Update 接入。仅隔�
 每个对局保存 JSONL（状态、合法动作、选择、原生执行反馈和结果）。首轮策略梯度仅使用有原生击败结果、真实施法、移动和对手掉血的对局；超时或中断不计胜负，也不更新权重。只有完成更新才生成 policy.pt。一个完成对局只能验证采样和更新流水线，不是胜率或职业强度证据。
 
 首局若超时但动作链路已验证，可使用 --aux-from 指向本地 episode-000.jsonl，按短窗口伤害交换做一次辅助更新。只接受首个未更新策略生成的真对局，输出 policy-auxiliary.pt；不推定输赢、不作为胜率成绩。胜负训练仍要求原生击败。
+
+### 无人值守续训
+
+沿用同一个隔离决斗进程和专用 mailbox。跑一轮恢复权重、再做模型/规则对照：
+
+    python -B dev/agent_tools/pvp_duel_train.py --lab D:\Game\cmangos\_agent_tmp\pvp_lab_v1 --mailbox D:\Game\cmangos\_agent_tmp\pvp_lab_v1\duel_mailbox --unattended --episodes 1 --check-every 1
+
+不指定 --resume 时优先恢复最近 policy-latest.pt，没有时才选最近辅助权重；--fresh 才明确从头开始。每局原子保存模型及优化器、随机数状态和计数器。12/16/22 码标称起手距离轮换训练，14/20/24 码不进训练集，仅让当前权重和规则冰法各打一局，保持对手、装备、起点及无限消耗品一致，交替测试顺序，评测不更新权重。报表分别列原生胜负、超时、无效、辅助更新；伤害对照用共同采样的最低敌方血量，不用不同频率累计损血量冒充可比指标。默认每 10 局对照，连续 3 局无有效伤害或结果自动停；总局数由 --episodes 限制。
+
+### 轻量训练服
+
+仅在本机 18086 隔离服启用环境变量 NMPVP_LAB_LEAN=1（仍需原有 SimMode 与专用 mailbox）。启动时跳过漫游传送缓存和 Bot 命令监听；地图地面、碰撞、寻路、施法、冷却和胜负判定均不缩减。低资源模式仅用于固定场地，不适合一般随机 Bot 漫游。带 step_observation 功能的 world 合并动作回执与下一帧观察，保留原生战斗时间；旧 world 则回退为单独拉取。不要调快世界钟：真实秒数驱动多个 Bot 决策和冷却。
