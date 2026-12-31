@@ -565,7 +565,9 @@ namespace Movement
         }
 
         if (!pathEmpty && !args.flags.isSmooth() && !args.flags.falling
-            && unit.IsPlayer() && GroundBotMaySettle(unit)
+            && (GroundBotMaySettle(unit) || (unit.GetObjectGuid().IsPet() && !args.flags.cyclic
+                && !args.flags.flying && !transport && !transportInfo && unit.IsInWorld()
+                && unit.IsAlive() && unit.GetMap()->IsDungeon() && !unit.IsInWater() && !unit.IsFlying()))
             && !unit.GetMotionMaster()->IsBotKnockback() && BotGroundRoutePlannerProvider())
         {
             if (!BotGroundRoutePlannerProvider()(unit, args) || !args.Validate(&unit))
