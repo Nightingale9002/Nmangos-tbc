@@ -75,14 +75,101 @@ def start(wire, pair):
     raise ValueError("No decision-ready duel")
 
 
+def train_auxiliary(args, torch, lab, manifest):
+    """Replay one first-policy trajectory; no terminal bonus is imputed."""
+    source = args.aux_from.resolve()
+    if not source.is_relative_to((lab / "duel_rl").resolve()):
+        raise ValueError("Auxiliary input must be an isolated native lab trajectory")
+    rows = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]
+    header, result = rows[0], rows[-1]
+    if (header.get("type") != "match" or header.get("mode") != "1v1"
+        or header.get("map") != "gurubashi" or header.get("action_mode") != "native"
+        or header.get("binary") != manifest["build_sha256"]["mangosd.exe"]
+        or header.get("episode") != 0 or result.get("type") != "result"
+        or result.get("native") != [0, 0] or result.get("trained")):
+        raise ValueError("Expected an untrained first-policy native interrupted trajectory")
+    steps = rows[1:-1]
+    if (len(steps) != result["decisions"] or len(steps) < 60 or result["casts"] < 3
+        or result["movements"] < 1 or result["observed_damage"] < 1):
+        raise ValueError("Not enough validated native transitions")
+    catalog = header["catalog"]
+    dim = len(steps[0]["state"]["state"])
+    weights = torch.nn.ModuleDict({
+        "skills": torch.nn.Linear(dim, len(catalog)), "move": torch.nn.Linear(dim, 7)
+    })
+    for head in weights.values():
+        torch.nn.init.zeros_(head.weight)
+        torch.nn.init.zeros_(head.bias)
+    with torch.no_grad():
+        weights["skills"].bias[:] = torch.tensor(
+            [0.0 if n == 0 else (-2.0 if n == 1 else PRIOR.get(spell, -1.25))
+             for n, (spell, _) in enumerate(catalog)]
+        )
+        weights["move"].bias[:] = torch.tensor([1.2, .4, -.9, -.5, -.5, -.5, -1.0])
+    log_probs, entropies, rewards = [], [], []
+    # The sparse win/loss return is intentionally absent. An 8-step
+    # auxiliary horizon also avoids propagating the interrupted end as a loss.
+    for row in steps:
+        if row.get("type") != "step" or not row["exec"].get("ok"):
+            raise ValueError("Invalid native step")
+        state = row["state"]
+        v = torch.tensor(state["state"], dtype=torch.float32)
+        lp, en = [], []
+        for head, mask, action in (
+                ("skills", state["skill_mask"], row["skill"]),
+                ("move", state["move_mask"], row["move"])):
+            if action not in mask:
+                raise ValueError("Action was not in the recorded server mask")
+            logits = weights[head](v)
+            valid = torch.zeros_like(logits, dtype=torch.bool)
+            valid[mask] = True
+            d = torch.distributions.Categorical(logits=logits.masked_fill(~valid, -1e9))
+            lp.append(d.log_prob(torch.tensor(action)))
+            en.append(d.entropy())
+        log_probs.append(sum(lp))
+        entropies.append(sum(en))
+        rewards.append(row["reward"])
+    short = []
+    for i in range(len(rewards)-7):
+        short.append(sum((.97**j)*rewards[i+j] for j in range(8)))
+    target = torch.tensor(short)
+    target = (target-target.mean()) / target.std(unbiased=False).clamp_min(.01)
+    loss = -(torch.stack(log_probs[:len(short)])*target).mean() - .015*torch.stack(entropies).mean()
+    if not bool(torch.isfinite(loss)):
+        raise ValueError("Non-finite auxiliary loss")
+    opt = torch.optim.Adam(weights.parameters(), lr=.01)
+    loss.backward()
+    grad = torch.nn.utils.clip_grad_norm_(weights.parameters(), 1.0)
+    if not bool(torch.isfinite(grad)) or float(grad)<=0:
+        raise ValueError("No finite auxiliary gradient")
+    opt.step()
+    out = source.parent / "policy-auxiliary.pt"
+    summary = source.parent / "auxiliary-update.json"
+    if out.exists() or summary.exists():
+        raise ValueError("Auxiliary output already exists")
+    metrics = {"trained":True,"win_loss_trained":False,"training":"auxiliary_short_horizon",
+               "decisions":len(steps),"usable_horizons":len(short),"loss":float(loss.detach()),
+               "grad_norm":float(grad),"native_result":result["native"]}
+    torch.save({"state_dict":weights.state_dict(),"catalog":catalog,"seed":header["seed"],
+                "schema":"gurubashi-1v1-v1","metrics":metrics}, out)
+    summary.write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf-8")
+    print(json.dumps(metrics),flush=True)
+    print(f"Saved: {out}",flush=True)
+    return 0
+
+
 def run(args):
     import torch
     torch.manual_seed(args.seed)
     torch.set_num_threads(2)
     lab = check_runtime(args.lab)
     manifest = json.loads((lab / "lab.json").read_text(encoding="utf-8-sig"))
+    if args.aux_from is not None:
+        return train_auxiliary(args, torch, lab, manifest)
     ids = roster(lab)
     pair = [ids[0], ids[2]]
+    if args.mailbox is None:
+        raise ValueError("--mailbox is required for live training")
     wire = Wire(args.mailbox.resolve())
     if wire.path.parent != lab.resolve() or not wire.path.name.startswith("duel_mailbox"):
         raise ValueError("refusing non-lab mailbox")
@@ -200,7 +287,8 @@ def run(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lab", required=True, type=Path)
-    p.add_argument("--mailbox", required=True, type=Path)
+    p.add_argument("--mailbox", type=Path)
+    p.add_argument("--aux-from", type=Path)
     p.add_argument("--episodes", type=int, default=1, choices=range(1,11))
     p.add_argument("--seed", type=int, default=42)
     raise SystemExit(run(p.parse_args()))
