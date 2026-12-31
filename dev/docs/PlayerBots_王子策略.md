@@ -13,7 +13,7 @@
 - 地狱火按地面危险源处理。EncounterPositioning.cpp → TickExplosionBand() 在分配王子站位之前按危险区缓存周期登记危险源。脚下不安全时放弃等待和回位，交给公共避险。30860 的数据半径为 20 码。
 - karazhan.cpp → OnCreatureRespawn() 记录本实例战中的地狱火。SetData() 在王子离开战斗状态时按 GUID 清除，保留战后迟到召唤的清理。
 - prince.cpp → TryBurst() 保留 60% 的个人爆发，停止自动施放英勇和嗜血，保留真人指令。
-- 2026-12-31 修订，替代战斗站位固定两端高度的旧判断。PartyPositionCoordinator.h → SlotHasLosTo() 在已知施法者时按双方碰撞高度，与 Object.cpp → IsWithinLOSInMap() 的目标法术视线一致。EncounterPositioning.cpp → UpdateTankWall() 复核缓存点及到位后的实际视线。候选点投影后复核导航终点，地形通行仍用移动碰撞体。卡拉赞静态地形常规样本 38,984 组均通视，未重现云端近身失去视线。白字命中不能证明技能可用。
+- 2026-12-31 修订，替代战斗站位固定两端高度的旧判断。PartyPositionCoordinator.h → SlotHasLosTo() 在已知施法者时按双方碰撞高度，与 Object.cpp → IsWithinLOSInMap() 的目标法术视线一致。EncounterPositioning.cpp → UpdateTankWall() 复核缓存点及到位后的实际视线。候选点投影后复核导航终点，地形通行仍用移动碰撞体。同日更正，首轮探针误用导航局部编号，38,984 组结果作废。核对卡拉赞 9 个 VMAP 分块、地板高度及遮挡后，三处王子计划站位和一处小怪点周围的 38,984 组静态可达样本中，旧判定误放 8,186 组、误拒 6 组，新判断与施法视线逐组一致。王子近身失去视线的 70 组方向与形态组合，在 4.5 码内采样未找到同时距目标 5 码内且通视的直达替代点。目标位置由离线采样生成，不能推断实战发生率或保证脱困。白字命中不能证明技能可用。
 
 ## 1. 现在实际管了什么
 
