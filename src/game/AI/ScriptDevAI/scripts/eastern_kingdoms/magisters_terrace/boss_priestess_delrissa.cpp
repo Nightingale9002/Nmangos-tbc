@@ -23,6 +23,7 @@ EndScriptData */
 
 #include "AI/ScriptDevAI/include/sc_common.h"
 #include "magisters_terrace.h"
+#include "Spells/SpellMgr.h"
 #include "AI/ScriptDevAI/base/CombatAI.h"
 
 enum Delrissa
@@ -152,7 +153,7 @@ struct boss_priestess_delrissaAI : public priestess_commonAI
         AddCombatAction(DELRISSA_RENEW, 0u);
         AddCombatAction(DELRISSA_SHIELD, 0u);
         AddCombatAction(DELRISSA_SHADOW_WORD_PAIN, 1000, 2000);
-        AddCombatAction(DELRISSA_DISPEL, 0, 1000);
+        AddCombatAction(DELRISSA_DISPEL, 5000, 8000);
         AddCombatAction(DELRISSA_SCREAM, 30000, 32000);
     }
 
@@ -289,14 +290,33 @@ struct boss_priestess_delrissaAI : public priestess_commonAI
                 break;
             case DELRISSA_DISPEL:
             {
-                std::vector<Unit*> unitVector;
-                m_creature->SelectAttackingTargets(unitVector, ATTACKING_TARGET_ALL_SUITABLE, 0, SPELL_DISPEL_MAGIC, SELECT_FLAG_PLAYER);
-                for (Unit* unit : unitVector) // TODO: Code dispel detection
-                {
-                    if (DoCastSpellIfCan(unit, SPELL_DISPEL_MAGIC) == CAST_OK)
-                        ResetCombatAction(action, urand(2000, 4000));
+                SpellEntry const* dispel = sSpellTemplate.LookupEntry<SpellEntry>(SPELL_DISPEL_MAGIC);
+                if (!dispel)
                     break;
-                }
+
+                // One shared roll across eligible players, the priestess and her four companions.
+                std::vector<Unit*> targets;
+                m_creature->SelectAttackingTargets(targets, ATTACKING_TARGET_ALL_SUITABLE, 0, SPELL_DISPEL_MAGIC, SELECT_FLAG_PLAYER);
+                targets.push_back(m_creature);
+                if (m_instance)
+                    for (uint8 i = 0; i < MAX_DELRISSA_ADDS && i < m_vuiLackeyEnties.size(); ++i)
+                        if (Creature* ally = m_instance->GetSingleCreatureFromStorage(m_vuiLackeyEnties[i], true))
+                            if (ally->GetSpawnerGuid() == m_creature->GetObjectGuid() && m_creature->CanAssist(ally))
+                                targets.push_back(ally);
+
+                float const range = CalculateSpellRange(dispel);
+                uint32 const mask = GetDispellMask(DISPEL_MAGIC);
+                targets.erase(std::remove_if(targets.begin(), targets.end(), [&](Unit* target)
+                {
+                    return !target->IsAlive() || !m_creature->IsWithinDistInMap(target, range)
+                        || !target->HasMechanicMaskOrDispelMaskAura(mask, 0, m_creature)
+                        || (target != m_creature && !m_creature->IsWithinLOSInMap(target));
+                }), targets.end());
+
+                if (targets.empty())
+                    ResetCombatAction(action, 1000);
+                else if (DoCastSpellIfCan(targets[urand(0, targets.size() - 1)], SPELL_DISPEL_MAGIC) == CAST_OK)
+                    ResetCombatAction(action, urand(8000, 12000));
                 break;
             }
             case DELRISSA_SHADOW_WORD_PAIN:
