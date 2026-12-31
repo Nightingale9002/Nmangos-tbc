@@ -5517,7 +5517,7 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 - `DpsFsm.cpp → TickHunter()` 进入射击盲区（目标小于最小射程）时改为近战平砍并尝试猛禽一击/摔绊，不再原地无输出。
 - `DpsFsm.cpp → TankChargeOpener()` 熊野性冲锋成功施放后核心 `MoveCharge` 同 tick 尚未显现不再当失败回退走路，本 tick 由冲锋占用。
 - 副坦收到手动拉怪/集怪命令后中途回头：`DpsFsm.cpp → TickTankGather()` 不再因 `MechanicOwnsPosition` / `TankWallAssigned` / `TacticalSpreadAssigned` 放弃集合；明确的集怪命令优先于普通站位所有权，危险区与读条门保留。若仍复现，需用该副坦日志确认是 pull 状态机还是站位执行器发起回头。
-- `PlayerbotAI.cpp → HandleCommand()` 新增聊天词「修理机器人」：30 码内最近且携带 18232 / 34121 修理机器人的 bot 原地使用物品（脱战执行，战斗中记请求），每人只响应一名。
+- 2026-12-31 修订（替代旧版仅限携带物品的说明并更正物品编号）。真人在同组内发「修理机器人」，由 30 码内一名符合条件的机器人响应，战斗中延后执行。优先用可用的 18232 / 34113。无可用实物时，仅此命令允许有物品作弊权限的机器人用虚拟 18232，豁免工程技能要求，保留其他使用条件。见 PlayerbotAI.cpp → CanHandleRepairBotRequest()、UseItemAction.cpp → CanDeployRepairBot()。
 
 ### 尚未完成 / 待后续
 
@@ -5637,3 +5637,7 @@ DpsTargetValue.cpp → CompareDamagePriority() 与 DpsFsm.cpp → CloseToMelee()
 第 40 场山猫冲锋在 424.34 秒换目标后，防骑于 424.84 秒把保护交给满血火法。首领身上已有 43152，目标身上尚无 43153，单查流血存在时间差。山鹰风蛇按移动包估算约 34 秒在首领 6 码内，约 146 秒在猎人 5 码内。56 次中风里 38 次靠近主人。位置统计优先使用移动包，静态采样中的首领坐标可能仍是开场位置。
 
 第 40 场祖尔金首领血量归零时全员存活。龙鹰阶段盗贼再次出现超过 7 秒的主动输出空档。寻路记录中 43218 的拒绝原因是落点在危险区内，需与第 37 场路径穿过火柱分开处理。
+
+### 2026-12-31 馆长厄运与真人提示
+
+DpsFsm.cpp → ManagedCurseTarget()、TryTimedDoom() 对馆长启用专属计时，不受 25 人强化破甲门槛影响。其余副本和盗贼、战士分工不变。curator.cpp → DoomWindow() 根据下一次星界耀斑计时、剩余蓝量和真实耗蓝预测唤醒。厄运 60 秒、唤醒 20 秒，两端各留 2 秒，即距预计唤醒 42 至 58 秒时施放。已唤醒、灌注或血量低于 15% 时停止安排。NotifyDoomWindow() 在窗口开启时由一名机器人私聊同团同地图存活且会厄运的真人术士，已有本人厄运时跳过。若随后提前转阶段或击杀，无法保证引爆时仍在唤醒。双端隔离编译链接、计时与通知离线验证通过，未做副本实战。
