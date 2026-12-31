@@ -1208,7 +1208,7 @@ void UnitAI::DistanceYourself()
         return;
 
     Unit* victim = m_unit->GetVictim();
-    if (!victim->CanReachWithMeleeAttack(m_unit))
+    if (!victim || !victim->CanReachWithMeleeAttack(m_unit))
         return;
 
     if (!IsEligibleForDistancing())
