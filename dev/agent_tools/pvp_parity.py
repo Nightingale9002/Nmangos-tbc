@@ -147,6 +147,26 @@ def action_deltas(native, offline):
     return result
 
 
+def unexpected_spell_timers(actors, trace):
+    """Flag spell timers absent from the opening profile, keeping category and GCD separate.
+
+    A later modifier or script can add a cooldown. Preserve the observation for diagnosis.
+    """
+    anomalies = {}
+    for sample in trace["samples"]:
+        for actor, unit in zip(actors, sample["units"]):
+            for spell, (remaining, category, _, permanent) in unit.get("cd", {}).items():
+                ability = actor["abilities"].get(spell)
+                if not ability or ability["cooldown"] or permanent or not remaining:
+                    continue
+                row = anomalies.setdefault((actor["guid"], spell), dict(
+                    guid=actor["guid"], spell=int(spell), first_ms=sample["ms"],
+                    spell_ms=remaining, category_ms=category, samples=0))
+                row["samples"] += 1
+                row["last_ms"] = sample["ms"]
+    return list(anomalies.values())
+
+
 def compare(out, remote):
     """Report differences without treating a coarse sample or an unmatched RNG as parity."""
     native = load(out/"native.json")
@@ -212,7 +232,10 @@ def compare(out, remote):
                            hp_delta=right["final_hp"]-left["final_hp"],
                            xy_error=math.dist(left["xy"], right["xy"])))
     gaps = [b["ms"]-a["ms"] for a,b in zip(native["samples"], native["samples"][1:])]
+    timers = {name: unexpected_spell_timers(native["actors"], trace)
+              for name, trace in (("native", native), ("subset", offline))}
     report = dict(verified=False, source=receipt["peer"], native_binary=native["binary"],
+                  transport=receipt.get("transport", "unknown"), unexpected_spell_timers=timers,
                   native_max_gap_ms=max(gaps), decisions=decisions, actors=actors,
                   pair_order=["native", "subset"], windows=action_deltas(native, offline),
                   reasons=["Native RNG stream not synchronized", "Native observations are not per-tick"])
@@ -223,6 +246,9 @@ def compare(out, remote):
             print(row)
     for row in actors:
         print(row["guid"], "HP delta", row["hp_delta"], "XY error", round(row["xy_error"], 3))
+    for name, anomalies in timers.items():
+        for row in anomalies:
+            print(name, "unexpected spell timer", row)
     print("Diagnostic only. Training remains disabled.")
 
 
