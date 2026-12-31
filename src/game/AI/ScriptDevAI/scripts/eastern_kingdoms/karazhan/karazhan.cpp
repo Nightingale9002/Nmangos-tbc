@@ -273,7 +273,7 @@ void instance_karazhan::OnCreatureRespawn(Creature* creature)
     else if (creature->GetEntry() == NPC_INFERNAL)
     {
         if (GetData(TYPE_MALCHEZZAR) == IN_PROGRESS)
-            return;
+            m_npcEntryGuidCollection[NPC_INFERNAL].push_back(creature->GetObjectGuid());
         else
             creature->ForcedDespawn(1);
     }
@@ -385,6 +385,8 @@ void instance_karazhan::SetData(uint32 uiType, uint32 uiData)
         case TYPE_MALCHEZZAR:
             SetDoorStateExplicit(instance, GO_NETHERSPACE_DOOR, uiData == FAIL || uiData == DONE, true);
             m_auiEncounter[uiType] = uiData;
+            if (uiData != IN_PROGRESS)
+                DespawnGuids(m_npcEntryGuidCollection[NPC_INFERNAL]);
             break;
         case TYPE_NIGHTBANE:
         {
