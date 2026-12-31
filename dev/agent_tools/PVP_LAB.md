@@ -142,3 +142,19 @@ Windows 便携包将 run_pvp.cmd、pvp_duel.exe、pvp-sub.json、gurubashi.json 
 - CombatCooldowns.h → Ready()、StartGCD() 和 CooldownContainer 复用技能、类别及 GCD。CombatMath.h → RollEffect()、RollWeapon()、ArmorDamage()、TickAura()、Level()、Increment()、AuraStack()、Diminish() 与 CombatRage.h → Rage() 由真服和独立程序共同调用。递减单测覆盖 15 秒边界、叠层和免疫，本场只处理主动定身组。
 - 尚未运行完整 Spell、Unit、PlayerBots 更新链。生命上限以起始存档值代替，缺少派生属性、攻击和法术强度、天赋与附魔修正、命中暴击、吸收抵抗、触发、宠物 AI、破控逻辑和完整光环叠加。只使用基础读条、直线弹道、简化打断锁系、平面追击、固定近战距离。随机源为独立 mt19937。药水有限量，验证数量、使用触发、等级和冷却覆盖，缺完整原服物品条件和事件冷却，不开放无限使用。
 - 首轮快照含 80 条技能、15 种物品、15 条附魔和水元素初始技能。WSL 隔离网络首局无网络系统调用。Windows 和 Linux 各十局结果一致，首局事件一致。该证据只说明可复现。PvPLabNagrand.h → Step() 只接收法师动作，决策间隔至少 250 ms，真服起始距离至少 10 码，已保存坐标相距约 7.6 码。待真服能固定双方初态、种子、动作及记录完整事件后，对齐施法返回码、GCD、类别、光环、递减、伤害和位置。此前不作真服胜率、正式吞吐或策略训练结论。
+
+### Windows 局域网验证节点
+
+PvPWorker.cs 是一次性配对的前台进程。只接受固定包内的 pvp_duel.exe 和两份固定 JSON，任务字段限于编号、局数（1 至 1000）和起始种子。每次运行前核验三个文件的摘要，不下载可执行程序，不支持远程命令或自启动。关窗口停止领取任务。配对从打包时起有效 24 小时，过期后需另建目录打包。网络只用于调度和回传，战斗子进程仍独立运行。当前仅能做子集验证，尚未接入策略训练。
+
+调度端使用 Python 标准库和 Windows .NET Framework 编译器。以下在仓库根目录执行，变量指向新建的私有临时目录、便携包目录、本机局域网 IPv4、对方 IPv4 和 Windows 机器名。
+
+```powershell
+$tool = 'dev/agent_tools/pvp_lan.py'
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /r:System.Web.Extensions.dll "/out:$root\PvP-Worker.exe" (Resolve-Path dev/agent_tools/PvPWorker.cs).Path
+python -B $tool $root package $bundle $hostIp $peerIp $computer
+python -B $tool $root queue 10 42
+python -B $tool $root serve
+```
+
+只把临时目录下的 PvP-Worker.zip 交给指定机器，解压至可写目录并启动 PvP-Worker.exe。包和 config.json 含临时密钥，不提交或公开分享。使用可信专用局域网，调度仅绑定指定地址 TCP 18461，校验对端地址、机器名、消息签名和响应随机数。流量未加密。没有为主机改动系统防火墙。status.json 记录最后报到时间和待执行任务，任务编号对应的 JSON 保存回执和运行统计。收到回执后可用 queue 下发下一批。向调度目录写入名为 stop 的文件停止接单。若配对文件丢失或泄露，停用该目录并重新配对。
