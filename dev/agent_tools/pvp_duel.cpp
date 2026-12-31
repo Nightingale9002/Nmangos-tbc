@@ -1,6 +1,7 @@
 // Standalone subset. See PVP_LAB.md for the boundary of the model.
 #include "Spells/CombatCooldowns.h"
 #include "Spells/CombatMath.h"
+#include "Spells/CombatProjectile.h"
 #include "Spells/CombatRage.h"
 #include "Spells/SpellEffectDefines.h"
 #include "Spells/SpellAuraDefines.h"
@@ -34,6 +35,8 @@ struct Effect
 {
     int type, aura, base, dice, sides;
     float perLevel, dicePerLevel;
+    int first = 0;
+    std::vector<int> normalHits;
 };
 
 struct Ability
@@ -50,6 +53,8 @@ struct Profile
     int guid, health, powerType, mana, rage, armor = 0, delay = 0;
     unsigned level, stance = 0;
     float x, y, z, low = 0, high = 0;
+    float normLow = 0, normHigh = 0, speed = 7.f;
+    int rageBonus = 0;
     std::map<int, Ability> abilities;
     std::map<int, int> inventory;
 };
@@ -153,6 +158,52 @@ Profile profile(Json const& data, Json const& actor)
     require(p.delay > 0 && p.health > 0, "missing weapon or health");
     for (int id : actor.at("actions")) add(id, 0);
     for (int item : actor.at("items")) add(lookup(data, "items", item).at("spellid_1"), item);
+    p.normLow = p.low;
+    p.normHigh = p.high;
+    if (actor.contains("native"))
+    {
+        auto const& n = actor.at("native");
+        require(n.at("guid") == p.guid && n.at("level") == p.level && n.at("class") == actor.at("class"),
+                "native actor mismatch");
+        p.health = n.at("hp");
+        p.mana = n.at("mana");
+        p.rage = n.at("rage");
+        p.armor = n.at("armor");
+        p.speed = n.at("speed");
+        p.delay = n.at("delay");
+        p.low = n.at("min");
+        p.high = n.at("max");
+        p.normLow = n.at("normMin");
+        p.normHigh = n.at("normMax");
+        p.rageBonus = n.at("rageBonus");
+        p.x = n.at("position").at(0);
+        p.y = n.at("position").at(1);
+        p.z = n.at("position").at(2);
+        unsigned form = n.at("form");
+        require(!p.stance || (form && form <= 32 && p.stance == (1u << (form-1))), "native stance mismatch");
+        for (auto& entry : p.abilities)
+        {
+            auto& a = entry.second;
+            if (a.item) continue;
+            auto const& skill = lookup(n, "abilities", a.id);
+            a.cast = skill.at("cast");
+            a.cost = skill.at("cost");
+            a.duration = skill.at("duration");
+            a.gcdTime = skill.at("gcd");
+            a.cooldown = skill.at("cooldown");
+            a.categoryTime = skill.at("category");
+            if (skill.contains("direct"))
+            {
+                for (auto const& line : skill.at("direct").items())
+                {
+                    auto& e = a.effects.at(std::stoul(line.key()));
+                    e.first = line.value().at("first");
+                    e.normalHits = line.value().at("values").get<std::vector<int>>();
+                    require(!e.normalHits.empty(), "empty native hit table");
+                }
+            }
+        }
+    }
     return p;
 }
 
@@ -163,12 +214,12 @@ struct DR
     DR(int group, unsigned time, unsigned count) : DRGroup(group), hitTime(time), hitCount(count) {}
 };
 
-struct Aura { int left, value, spell; };
+struct Aura { int left, value, spell, total; };
 struct Actor
 {
     Profile const& p;
     int hp, mana, rage, swing = 0, finish = 0, lock = 0, school = 0;
-    float x, y;
+    float x, y, forward = 0;
     Ability const* casting = nullptr;
     GCDMap gcd;
     CooldownContainer cds;
@@ -208,9 +259,9 @@ class Duel
         return std::hypot(units[0].x-units[1].x, units[0].y-units[1].y);
     }
 
-    float weapon(Actor const& a)
+    float weapon(Actor const& a, bool normalized = false)
     {
-        return Combat::RollWeapon(a.p.low, a.p.high, [&](float lo, float hi) {
+        return Combat::RollWeapon(normalized ? a.p.normLow : a.p.low, normalized ? a.p.normHigh : a.p.high, [&](float lo, float hi) {
             return lo + (hi-lo) * float(rng() >> 8) / 16777216.f;
         });
     }
@@ -224,7 +275,7 @@ class Duel
         ++hits;
         if (!id && a.p.powerType == 1)
             a.rage = std::min(1000, a.rage + int(10 * Combat::Rage(a.p.level, amount,
-                unsigned(a.p.delay / 1000.f * 3.5f), true, 0, false, 1.f)));
+                unsigned(a.p.delay / 1000.f * 3.5f), true, a.p.rageBonus, false, 1.f)));
         if (b.p.powerType == 1)
             b.rage = std::min(1000, b.rage + int(10 * Combat::Rage(b.p.level, amount, 0, false, 0, false, 1.f)));
         event(1-i, "damage", id, amount);
@@ -248,10 +299,12 @@ class Duel
                     event(i, "heal", s.id, value);
                     break;
                 case SPELL_EFFECT_SCHOOL_DAMAGE:
+                    if (!e.normalHits.empty())
+                        value = e.normalHits.at(value - e.first);
                     damage(i, s.id, float(value), s.school == 1);
                     break;
                 case SPELL_EFFECT_NORMALIZED_WEAPON_DMG:
-                    damage(i, s.id, weapon(a) + value, true);
+                    damage(i, s.id, weapon(a,true) + value, true);
                     break;
                 case SPELL_EFFECT_INTERRUPT_CAST:
                     if (b.casting)
@@ -274,7 +327,7 @@ class Duel
                         if (!b.auras.count(e.aura))
                             Combat::AuraStack(b.dr, e.aura, true, [&] { return time+1u; });
                     }
-                    b.auras[e.aura] = {duration, value, s.id};
+                    b.auras[e.aura] = {duration, value, s.id, duration};
                     event(1-i, "aura", s.id, duration);
                     break;
                 }
@@ -293,28 +346,48 @@ class Duel
         event(i, "release", s.id, s.cooldown);
         if (s.categoryTime) event(i, "category", s.category, s.categoryTime);
         if (s.speed > 0 && !s.item)
-            flights.push_back({time + int(1000 * distance() / s.speed), i, &s});
+            flights.push_back({time + int(Combat::FlightMs(std::hypot(distance(), a.p.z-units[1-i].p.z), s.speed)), i, &s});
         else
             apply(i, s);
     }
 
+    // Both movement commands follow the same unobstructed segment in the subset.
+    void approach(int i, float& remaining)
+    {
+        auto& a = units[i];
+        auto& b = units[1-i];
+        float d = distance();
+        if (d <= 0.001f || remaining <= 0.001f || a.auras.count(SPELL_AURA_MOD_ROOT)) return;
+        float step = std::min({d, remaining, a.p.speed * Tick / 1000 *
+                             (1+a.modifier(SPELL_AURA_MOD_DECREASE_SPEED)/100.f)});
+        a.x += (b.x-a.x) * step/d;
+        a.y += (b.y-a.y) * step/d;
+        remaining -= step;
+        event(i, "move", 0);
+    }
+
+    std::string verdict;
     void act(Action const& cmd)
     {
         int i = cmd.actor;
         auto& a = units[i];
         auto& b = units[1-i];
+        verdict = "busy";
         if (a.casting || !a.hp || !b.hp) return;
+        if (cmd.op == "forward")
+        {
+            a.forward = 4.f;
+            verdict = "move";
+            return;
+        }
         float d = distance();
         if (cmd.op == "chase" || cmd.op == "chase_if_empty")
         {
             if (cmd.op == "chase_if_empty")
                 for (auto const& entry : a.p.abilities)
                     if (!entry.second.item && !entry.second.power && entry.second.cost <= a.mana) return;
-            if (d <= 5.001f || a.auras.count(SPELL_AURA_MOD_ROOT)) return;
-            float step = std::min(d-5.f, 7.f * Tick / 1000 * (1+a.modifier(SPELL_AURA_MOD_DECREASE_SPEED)/100.f));
-            a.x += (b.x-a.x) * step/d;
-            a.y += (b.y-a.y) * step/d;
-            event(i, "move", 0);
+            float remaining = d - 5.f;
+            approach(i,remaining);
             return;
         }
         if (cmd.op == "swing")
@@ -331,6 +404,7 @@ class Duel
         if (s.item && (!a.items.at(s.item) || a.hp*100 > a.p.health*cmd.threshold)) return;
         auto reject = [&](char const* reason)
         {
+            verdict = reason;
             if (!log) return;
             auto& last = lastFailure[{i,s.id}];
             if (last != reason) event(i, reason, s.id);
@@ -344,6 +418,7 @@ class Duel
         if (!a.cds.IsGlobalCooldownExpired(now) ||
             !Combat::Ready(a.cds, now, s.id, s.category, s.item != 0, s.item)) return reject("cooldown");
         if (log) lastFailure.erase({i,s.id});
+        verdict = "ok";
         Combat::StartGCD(a.gcd, s.gcd, s.gcdTime);
         event(i, "cast", s.id, s.cast);
         if (s.gcdTime) event(i, "gcd", s.gcd, s.gcdTime);
@@ -355,15 +430,47 @@ class Duel
         else release(i, s);
     }
 
+    Json sample(Actor const& a) const
+    {
+        Json result = {{"hp",a.hp},{"power",a.p.powerType ? a.rage : a.mana},
+                       {"xy",{a.x,a.y}},{"cast",a.casting ? a.casting->id : 0}};
+        for (auto const& pair : a.auras)
+        {
+            auto const& aura = pair.second;
+            result["aura"][to_string(aura.spell)] = {aura.left, aura.total};
+        }
+        auto remaining = [](CooldownTimePoint expiry) {
+            return std::max(0,int((expiry-CalendarNow()).count()));
+        };
+        for (auto const& entry : a.p.abilities)
+        {
+            auto const& s = entry.second;
+            if (s.item) continue;
+            auto cd = a.cds.FindBySpellId(s.id);
+            auto cat = a.cds.FindByCategory(s.category);
+            auto g = a.gcd.find(s.gcd);
+            CooldownTimePoint end;
+            int spell = cd != a.cds.end() && cd->second->GetSpellCDExpireTime(end) ? remaining(end) : 0;
+            int category = cat != a.cds.end() && cat->second->GetCatCDExpireTime(end) ? remaining(end) : 0;
+            int gcd = g == a.gcd.end() ? 0 : int(std::chrono::duration_cast<Milliseconds>(g->second-SteadyNow()).count());
+            if (spell || category || gcd)
+                result["cd"][to_string(s.id)] = {spell,category,gcd,false};
+        }
+        return result;
+    }
+
 public:
     Duel(Profile const* profiles, unsigned seed, std::ostream* trace)
         : rng(seed), units{Actor(profiles[0]), Actor(profiles[1])}, log(trace) {}
 
-    Json run(std::vector<Action> const& script)
+    Json run(std::vector<Action> const& script, Json const* timeline = nullptr)
     {
         event(0, "start", 0);
         event(1, "start", 0);
-        for (; time < 180000; time += Tick)
+        Json report;
+        size_t next = 0;
+        int limit = timeline ? timeline->back().at(0).get<int>() + 3500 : 180000;
+        for (; time <= limit; time += Tick)
         {
             for (int i : {0, 1})
             {
@@ -390,9 +497,28 @@ public:
                 if (units[0].hp && units[1].hp) apply(it->actor, *it->spell);
                 it = flights.erase(it);
             }
-            for (auto const& cmd : script) act(cmd);
-            if (!units[0].hp || !units[1].hp) break;
+            if (timeline)
+            {
+                for (int i : {0,1}) approach(i,units[i].forward);
+                if (next < timeline->size() && timeline->at(next).at(0) == time)
+                {
+                    auto const& row = timeline->at(next++);
+                    int actor = row.at(1), id = row.at(2);
+                    require(actor == 0 || actor == 1, "bad timeline actor");
+                    act({id ? "cast" : "forward",actor,id,0});
+                    report["casts"].push_back(Json{{"ms",time},{"command",row},{"verdict",verdict}});
+                }
+                report["samples"].push_back(Json{{"ms",time},{"units",{sample(units[0]),sample(units[1])}}});
+            }
+            else
+                for (auto const& cmd : script) act(cmd);
+            if (!units[0].hp || !units[1].hp || time == limit) break;
             clock.Advance(Milliseconds{Tick});
+        }
+        if (timeline)
+        {
+            require(next == timeline->size(), "incomplete timeline");
+            return report;
         }
         return {{"ms",time},{"hits",hits},{"hp",{units[0].hp,units[1].hp}},
                 {"winner_guid",units[0].hp && units[1].hp ? 0 : units[units[0].hp ? 0 : 1].p.guid}};
@@ -404,11 +530,23 @@ int main(int argc, char** argv) try
     require(argc == 5 || argc == 6, "pvp_duel snapshot.json scenario.json rounds seed [first.csv]");
     auto data = read(argv[1]);
     auto scenario = read(argv[2]);
-    int rounds = std::stoi(argv[3]);
+    bool replay = std::string(argv[3]) == "--replay";
+    int rounds = replay ? 1 : std::stoi(argv[3]);
     unsigned seed = unsigned(std::stoul(argv[4]));
     require(rounds > 0 && data.at("version") == 1 && data.at("actors").size() == 2, "invalid fixture");
     auto const& actors = data.at("actors");
     Profile profiles[] = {profile(data, actors.at(0)), profile(data, actors.at(1))};
+    if (replay)
+    {
+        require(argc == 6 && !scenario.at("timeline").empty(), "need timeline and output");
+        Duel duel(profiles,seed,nullptr);
+        auto report = duel.run({},&scenario.at("timeline"));
+        std::ofstream file(argv[5]);
+        file << report.dump() << '\n';
+        file.close();
+        require(bool(file), "cannot save replay");
+        return 0;
+    }
     for (int i : {0,1})
         for (auto const& field : scenario.at("actors").at(i).items())
             require(actors.at(i).at(field.key()) == field.value(), "scenario snapshot mismatch");

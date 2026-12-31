@@ -16,6 +16,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "Spells/PlayerSpellTiming.h"
 #include "Spells/CombatRage.h"
 #include "Entities/Player.h"
 #include "Entities/GemConditions.h"
@@ -22758,23 +22759,7 @@ bool Player::IsPreventingDeath() const
 
 void Player::AddGCD(SpellEntry const& spellEntry, uint32 /*forcedDuration = 0*/, bool updateClient /*= false*/)
 {
-    int32 gcdDuration = spellEntry.StartRecoveryTime;
-    if (!spellEntry.StartRecoveryCategory && !gcdDuration)
-        return;
-
-    // gcd modifier auras applied only to self spells and only player have mods for this
-    ApplySpellMod(spellEntry.Id, SPELLMOD_GLOBAL_COOLDOWN, gcdDuration);
-
-    // apply haste rating
-    if (spellEntry.StartRecoveryCategory == 133 && gcdDuration == 1500 &&
-        spellEntry.DmgClass != SPELL_DAMAGE_CLASS_MELEE && spellEntry.DmgClass != SPELL_DAMAGE_CLASS_RANGED &&
-        !spellEntry.HasAttribute(SPELL_ATTR_USES_RANGED_SLOT) && !spellEntry.HasAttribute(SPELL_ATTR_IS_ABILITY))
-    {
-        gcdDuration = int32(float(gcdDuration) * GetFloatValue(UNIT_MOD_CAST_SPEED));
-        gcdDuration = std::max(gcdDuration, 1000);
-        gcdDuration = std::min(gcdDuration, 1500);
-    }
-
+    int32 gcdDuration = Combat::PlayerGCD(*this, spellEntry, true);
     if (!gcdDuration)
         return;
 
@@ -22867,18 +22852,9 @@ void Player::AddCooldown(SpellEntry const& spellEntry, ItemPrototype const* item
 
     // blizzlike code for choosing which is recTime > categoryRecTime after spellmod application
     // We use signed intermediates to prevent uint32 underflow when a flat reduction exceeds the CD value
-    if (recTime)
-    {
-        int32 signedRecTime = static_cast<int32>(recTime);
-        ApplySpellMod(spellEntry.Id, SPELLMOD_COOLDOWN, signedRecTime);
-        recTime = signedRecTime > 0 ? static_cast<uint32>(signedRecTime) : 0;
-    }
-    if (spellCategory && categoryRecTime)
-    {
-        int32 signedCatRecTime = static_cast<int32>(categoryRecTime);
-        ApplySpellMod(spellEntry.Id, SPELLMOD_COOLDOWN, signedCatRecTime);
-        categoryRecTime = signedCatRecTime > 0 ? static_cast<uint32>(signedCatRecTime) : 0;
-    }
+    recTime = Combat::ModifiedCooldown(*this, spellEntry.Id, recTime, true);
+    if (spellCategory)
+        categoryRecTime = Combat::ModifiedCooldown(*this, spellEntry.Id, categoryRecTime, true);
 
     if (recTime || categoryRecTime || wasPermanent)
     {

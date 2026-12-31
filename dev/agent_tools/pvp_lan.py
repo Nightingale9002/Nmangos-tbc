@@ -19,7 +19,15 @@ PORT = 18461
 def save(path, data):
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(data, ensure_ascii=True), encoding='ascii')
-    tmp.replace(path)
+    # A Windows reader may briefly hold the destination without FILE_SHARE_DELETE.
+    for attempt in range(5):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
 
 
 def load(path):
@@ -94,6 +102,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             msg = json.loads(body)
             if msg['computer'].lower() != cfg['computer'] or msg['hashes'] != cfg['hashes']:
                 return self.send_error(409)
+            if 'capabilities' in msg:
+                info = msg['capabilities']
+                flags = {'x64', 'msvc', 'cmake', 'python', 'git', 'dotnet', 'mysql'}
+                sizes = {'cpus', 'memoryGB', 'largestFreeGB'}
+                if (not isinstance(info, dict) or set(info) != flags | sizes
+                        or any(type(info[k]) is not bool for k in flags)
+                        or any(type(info[k]) is not int or not 0 <= info[k] <= 1000000 for k in sizes)):
+                    return self.send_error(400)
+                save(root / 'capabilities.json', dict(checked=time.time(), info=info))
+                self.send_response(204)
+                self.end_headers()
+                return
+            if 'replay' in msg:
+                expected = load(root / 'parity_manifest.json')
+                if msg.get('inputs') != expected['inputs']:
+                    return self.send_error(409)
+                data = json.loads(msg['replay'])
+                casts, samples = data['casts'], data['samples']
+                if ([r['command'] for r in casts] != expected['timeline']
+                        or len(samples) != expected['timeline'][-1][0] // 50 + 71
+                        or any(s['ms'] != i * 50 or len(s['units']) != 2
+                               for i, s in enumerate(samples))):
+                    return self.send_error(400)
+                save(root / 'parity_remote.json', dict(peer=cfg['peer'], received=time.time(),
+                     inputs=expected['inputs'], replay=data))
+                self.send_response(204)
+                self.end_headers()
+                return
             task = root / 'task.json'
             job = load(task) if task.exists() else None
             result = root / (job['id'] + '.json') if job else None

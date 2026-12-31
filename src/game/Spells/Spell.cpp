@@ -16,6 +16,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "Spells/CombatProjectile.h"
 #include "Spells/Spell.h"
 #include "Spells/BotCastTrace.h"
 #include <cstring>
@@ -1142,9 +1143,7 @@ void Spell::AddUnitTarget(Unit* target, uint8 effectMask, CheckException excepti
         float dist = missileSource->GetDistance(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), DIST_CALC_NONE);
         dist = sqrt(dist); // default distance calculation is raw, apply sqrt before the next step
 
-        if (dist < 5.0f)
-            dist = 5.0f;
-        targetInfo.timeDelay += (uint64) floor(dist / speed * 1000.0f);
+        targetInfo.timeDelay += Combat::FlightMs(dist, speed);
 
         // Calculate minimum incoming time
         if (m_delayMoment == 0 || m_delayMoment > targetInfo.timeDelay)
@@ -1255,9 +1254,7 @@ void Spell::AddGOTarget(GameObject* target, uint8 effectMask)
         // calculate spell incoming interval
         float dist = affectiveObject->GetDistance(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), DIST_CALC_NONE);
         dist = sqrt(dist); // default distance calculation is raw, apply sqrt before the next step
-        if (dist < 5.0f)
-            dist = 5.0f;
-        targetInfo.timeDelay = (uint64) floor(dist / speed * 1000.0f);
+        targetInfo.timeDelay = Combat::FlightMs(dist, speed);
         if (m_delayMoment == 0 || m_delayMoment > targetInfo.timeDelay)
             m_delayMoment = targetInfo.timeDelay;
     }
@@ -1323,9 +1320,7 @@ void Spell::AddDestExecution(SpellEffectIndex effIndex)
             m_targets.getDestination(x, y, z);
             float dist = affectiveObject->GetDistance(x, y, z, DIST_CALC_NONE);
             dist = sqrt(dist); // default distance calculation is raw, apply sqrt before the next step
-            if (dist < 5.0f)
-                dist = 5.0f;
-            m_destTargetInfo.timeDelay = (uint64)floor(dist / speed * 1000.0f);
+            m_destTargetInfo.timeDelay = Combat::FlightMs(dist, speed);
             if (m_delayMoment == 0 || m_delayMoment > m_destTargetInfo.timeDelay)
                 m_delayMoment = m_destTargetInfo.timeDelay;
         }
