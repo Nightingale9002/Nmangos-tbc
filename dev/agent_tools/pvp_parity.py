@@ -167,6 +167,33 @@ def unexpected_spell_timers(actors, trace):
     return list(anomalies.values())
 
 
+def decision_report(native, offline):
+    """Keep acceptance, native unit selection and rejection evidence separate."""
+    decisions = []
+    actors = native["actors"]
+    for left, right in zip(native["casts"], offline["casts"]):
+        planned, actor, spell = left["command"]
+        accepted = left["result"] == 255 if spell else left["moved"]
+        verdict = right["verdict"]
+        subset_accepted = verdict == ("ok" if spell else "move")
+        row = dict(at=planned, actor=actor, spell=spell, delay_ms=left["ms"]-planned,
+                   native=left["result"] if spell else left["moved"], subset=verdict,
+                   same_acceptance=accepted == subset_accepted)
+        if spell:
+            area = actors[actor]["abilities"][str(spell)].get("caster_area")
+            if area is not None:
+                if type(area) is not bool or "target_guid" not in left:
+                    raise ValueError("Incomplete native target observation")
+                expected = actors[actor if area else 1-actor]["guid"]
+                row.update(native_target_guid=left["target_guid"], caster_area=area,
+                           native_target_matches_profile=left["target_guid"] == expected)
+            if not accepted and not subset_accepted:
+                # A native error may cover several distinct subset failures.
+                row["rejection_reason_verified"] = False
+        decisions.append(row)
+    return decisions
+
+
 def compare(out, remote):
     """Report differences without treating a coarse sample or an unmatched RNG as parity."""
     native = load(out/"native.json")
@@ -191,16 +218,7 @@ def compare(out, remote):
         if not stamps or stamps[0] != 0 or stamps != sorted(stamps):
             raise ValueError("Missing or unordered observations")
 
-    # Preserve the server's actual return codes. The subset records named rejection
-    # reasons and has no exact native error for every condition.
-    decisions = []
-    for left, right in zip(native["casts"], offline["casts"]):
-        planned, actor, spell = left["command"]
-        accepted = left.get("result") == 255 if spell else left["moved"]
-        verdict = right["verdict"]
-        decisions.append(dict(at=planned, actor=actor, spell=spell, delay_ms=left["ms"]-planned,
-                              native=left.get("result", left.get("moved")), subset=verdict,
-                              same_acceptance=accepted == (verdict in ("move", "ok"))))
+    decisions = decision_report(native, offline)
 
     def observations(trace, actor):
         previous = None
@@ -242,7 +260,8 @@ def compare(out, remote):
     save(out/"comparison.json", report)
     print("Accepted/rejected matches", sum(row["same_acceptance"] for row in decisions), "/", len(decisions))
     for row in decisions:
-        if not row["same_acceptance"]:
+        if (not row["same_acceptance"] or row.get("native_target_matches_profile") is False
+                or row.get("rejection_reason_verified") is False):
             print(row)
     for row in actors:
         print(row["guid"], "HP delta", row["hp_delta"], "XY error", round(row["xy_error"], 3))
