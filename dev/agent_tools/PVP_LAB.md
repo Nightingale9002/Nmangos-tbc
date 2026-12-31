@@ -76,3 +76,28 @@ PlayerBots 的 PvPLabNagrand.h 通过现有 SimScenario::Update 接入。仅隔�
 ### 轻量训练服
 
 仅在本机 18086 隔离服启用环境变量 NMPVP_LAB_LEAN=1（仍需原有 SimMode 与专用 mailbox）。启动时跳过漫游传送缓存和 Bot 命令监听；地图地面、碰撞、寻路、施法、冷却和胜负判定均不缩减。低资源模式仅用于固定场地，不适合一般随机 Bot 漫游。带 step_observation 功能的 world 合并动作回执与下一帧观察，保留原生战斗时间；旧 world 则回退为单独拉取。不要调快世界钟：真实秒数驱动多个 Bot 决策和冷却。
+
+## Offline fast screening (Frost vs Arms, Gurubashi)
+
+Use a completed native 1v1 trace to seed health for the two pinned actors. The
+offline program reads only that input file and runs independent in-memory matches.
+It does not need MySQL, auth/world processes, client files, DBCs, or network access.
+Every decision advances 250 ms of simulated time without sleeping. For example:
+
+    python -B dev/agent_tools/pvp_duel_offline.py --trace PATH_TO_NATIVE_EPISODE.jsonl --output offline-report.json --workers 2
+
+The CLI searches eight policy thresholds (cross-entropy method). Workers evaluate
+candidates in parallel with matched seeds; selection never reads the 48 holdout
+seeds. The report includes paired holdout scores and outcomes, simulated time and
+wall time. Run the same seed with `--workers 1` to check serial/parallel consistency.
+Unlimited inventory with approximate cooldown-limited items is on by default;
+`--no-items` is a separate condition. No native checkpoints are modified.
+
+The arena is an approximate unobstructed disk. Only starting HP is sourced from
+the trace; damage, range, costs, cooldowns, durations, recovery, and opponent
+behavior are simplified hypotheses. The action subset is cast/hold, move,
+Frostbolt, Ice Lance, Frost Nova, Blink, Ice Barrier, and Ice Block. There is no
+native spell-data parity, pet, proc, DR, reflect, or detailed terrain. The offline
+result is not a live win rate or a deployable checkpoint. Next: calibrate with
+attributed spell/cooldown/damage events, then compare selected and baseline on
+the isolated native fixture at matching starting distances and item settings.
