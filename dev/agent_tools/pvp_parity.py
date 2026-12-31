@@ -194,6 +194,33 @@ def decision_report(native, offline):
     return decisions
 
 
+def damage_report(native, offline):
+    """Keep packet amounts separate from net HP. A missing stream is not a miss."""
+    actors = {actor["guid"] for actor in native["actors"]}
+    groups, coverage = {}, {}
+    for name, trace in (("native", native), ("subset", offline)):
+        if "spell_damage" not in trace and "damage_complete" not in trace:
+            coverage[name] = "unobserved"
+            continue
+        if type(trace.get("damage_complete")) is not bool or not isinstance(trace.get("spell_damage"), list):
+            raise ValueError("Malformed damage stream")
+        coverage[name] = "recorded" if trace["damage_complete"] else "truncated"
+        for hit in trace["spell_damage"]:
+            if ({hit["source"], hit["target"]} != actors or not hit["spell"]
+                    or type(hit["amount"]) is not int or hit["amount"] < 0
+                    or type(hit["ms"]) is not int or hit["ms"] < 0):
+                raise ValueError("Invalid duel damage event")
+            key = hit["source"], hit["target"], hit["spell"]
+            group = groups.setdefault(key, dict(source=key[0], target=key[1], spell=key[2]))
+            event = dict(ms=hit["ms"], amount=hit["amount"])
+            if name == "native":
+                event.update({field: hit[field] for field in ("critical", "absorbed", "blocked", "resisted")})
+            group.setdefault(name, []).append(event)
+    # Pair by source, target and spell only. Different cast outcomes or flight times
+    # can desynchronize hits even when both traces have the same number of actions.
+    return dict(coverage=coverage, groups=list(groups.values()))
+
+
 def compare(out, remote):
     """Report differences without treating a coarse sample or an unmatched RNG as parity."""
     native = load(out/"native.json")
@@ -254,6 +281,7 @@ def compare(out, remote):
               for name, trace in (("native", native), ("subset", offline))}
     report = dict(verified=False, source=receipt["peer"], native_binary=native["binary"],
                   transport=receipt.get("transport", "unknown"), unexpected_spell_timers=timers,
+                  spell_damage=damage_report(native, offline),
                   native_max_gap_ms=max(gaps), decisions=decisions, actors=actors,
                   pair_order=["native", "subset"], windows=action_deltas(native, offline),
                   reasons=["Native RNG stream not synchronized", "Native observations are not per-tick"])
