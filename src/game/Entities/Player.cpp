@@ -7384,6 +7384,15 @@ void Player::DuelComplete(DuelCompleteType type)
     if (!duel)
         return;
 
+    // Record the core's duel result in the isolated local lab only.
+    if (std::getenv("NMPVP_LAB_MAILBOX") && sConfig.GetIntDefault("WorldServerPort",0)==18086
+        && sConfig.GetStringDefault("BindIP","")=="127.0.0.1"
+        && GetMapId()==0 && duel->opponent && duel->opponent->GetMapId()==0
+        && GetPlayerbotAI() && duel->opponent->GetPlayerbotAI()
+        && GetSession()->GetAccountId()==duel->opponent->GetSession()->GetAccountId())
+        sLog.outString("[PVP-LAB-DUEL-RESULT] type=%u winner=%u loser=%u",uint32(type),
+            type==DUEL_INTERRUPTED ? 0u : duel->opponent->GetGUIDLow(),GetGUIDLow());
+
     WorldPacket data(SMSG_DUEL_COMPLETE, (1));
     data << (uint8)((type != DUEL_INTERRUPTED) ? 1 : 0);
     GetSession()->SendPacket(data);

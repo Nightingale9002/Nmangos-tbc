@@ -23,7 +23,7 @@ VERSION = 1
 AGENTS = ("A0", "A1", "B0", "B1")
 # Changes require an explicit protocol version bump and a new checkpoint family.
 MAX_FRAME = 1_048_576
-MAX_EPISODE_DECISIONS = 2048
+MAX_EPISODE_DECISIONS = 6000
 FAILURE_REASONS = {"path_failure", "backend_failure", "timeout"}
 MAP_KEYS = {key for key, _, _, _ in MAPS}
 
@@ -63,6 +63,11 @@ class Native:
                    set(h["supported_maps"]).issubset(MAP_KEYS) and bool(h["supported_maps"]),
                    "Driver did not declare native match maps")
             self.maps = set(h["supported_maps"])
+            declared=h.get("supported_matchups")
+            demand(isinstance(declared,list) and bool(declared) and
+                   all(isinstance(p,list) and len(p)==2 and all(isinstance(k,str) for k in p) for p in declared),
+                   "Native driver did not declare supported team pairings")
+            self.matchups={tuple(sorted(p)) for p in declared}
         except OSError as exc:
             self.close()
             raise DriverError(f"No verified live arena driver on 127.0.0.1:{PORT}; not training") from exc
@@ -75,13 +80,17 @@ class Native:
         demand(len(wire) < MAX_FRAME, "Native request too large")
         self.pipe.write(wire+b"\n")
         self.pipe.flush()
+        self.sock.settimeout(125 if req.get("op")=="reset" else 8)
         buf = self.pipe.readline(MAX_FRAME+1)
         demand(bool(buf) and len(buf) <= MAX_FRAME and buf.endswith(b"\n"), "Native response missing or oversized")
         try:
             value = json.loads(buf)
         except (UnicodeDecodeError, ValueError) as exc:
             raise DriverError("Native response is not JSON") from exc
-        demand(isinstance(value, dict) and value.get("ok") is True, "Native driver refused the operation")
+        demand(isinstance(value, dict), "Invalid native driver response")
+        if value.get("ok") is not True:
+            code = value.get("reason", "unknown")
+            raise DriverError("Native driver refused: " + (code if isinstance(code,str) and code.replace("_","").isalnum() else "unknown"))
         return value
 
     def close(self):
@@ -171,6 +180,8 @@ def rollout(driver, job, model, torch, build_hash, policy_hash, gamma=.997):
                     value*=gamma
                 rows.extend(steps)
             trace.append(dict(kind="result",reason=reason,winner=winner))
+            if not any(r.get("kind")=="decision" and r.get("chosen")!="baseline" and r.get("execution")=="applied" for r in trace):
+                return [],"no_executed_policy_action",None
             validate_trace(trace)
             return rows,reason,trace
         obs=validate_turn(state,len(driver.feature_ids),len(driver.action_ids),tick)
@@ -240,7 +251,7 @@ def open_manifest(runtime):
     return base,sha,fixtures
 
 
-def train(runtime, iterations, nrollouts, seed):
+def train(runtime, iterations, nrollouts, seed, resume=False):
     base,sha,fixtures=open_manifest(runtime)
     driver=Native(sha)
     try:
@@ -253,10 +264,26 @@ def train(runtime, iterations, nrollouts, seed):
         opt=torch.optim.Adam(model.parameters(),lr=3e-4)
         # Only approved match jobs on currently implemented native maps; hold out one
         # predefined scenario seed from training for evaluation EXTERNAL to this CLI.
-        jobs=[j for j in fixtures["jobs"] if j["map"] in driver.maps and j["seed"]!=401]
+        jobs=[j for j in fixtures["jobs"] if j["map"] in driver.maps and j["seed"]!=401
+              and tuple(sorted((j["alliance_side"],j["horde_side"]))) in driver.matchups]
         demand(bool(jobs),"No eligible verified native fixtures")
-        output=None
-        for i in range(iterations):
+        output=base/f"teacher-seed{seed}"
+        first=0
+        if resume:
+            previous=output/"teacher.pt"
+            demand(previous.is_file(),"No local verified checkpoint to resume")
+            ck=torch.load(previous,map_location="cpu",weights_only=True)
+            demand(ck["protocol"]==VERSION and ck["world_sha256"]==sha and ck["seed"]==seed
+                   and ck["features"]==driver.feature_ids and ck["actions"]==driver.action_ids,
+                   "Checkpoint is not compatible with the verified live backend")
+            model.load_state_dict(ck["weights"])
+            opt.load_state_dict(ck["optimizer"])
+            first=ck["iteration"]
+            randomizer.seed(seed+first)
+            torch.manual_seed(seed+first)
+        else:
+            demand(not output.exists(),"Teacher run exists; use --resume explicitly")
+        for i in range(first,first+iterations):
             batch=[]
             traces=[]
             digest=hashlib.sha256()
@@ -273,8 +300,7 @@ def train(runtime, iterations, nrollouts, seed):
                 batch.extend(rows)
             demand(bool(batch),"No valid real matches collected; refusing to write a checkpoint")
             loss=update(model,opt,batch,torch)
-            if output is None:
-                output=base/f"teacher-seed{seed}"
+            if not output.exists():
                 output.mkdir(exist_ok=False)
             for n,trace in enumerate(traces):
                 with (output/f"episode-{i+1:06d}-{n:03d}.jsonl").open("x",encoding="utf-8") as fp:
@@ -300,6 +326,7 @@ def main():
     ap.add_argument("--iterations",type=int,default=4)
     ap.add_argument("--rollouts",type=int,default=4)
     ap.add_argument("--seed",type=int,default=101)
+    ap.add_argument("--resume",action="store_true")
     a=ap.parse_args()
     demand(1<=a.iterations<=10000 and 1<=a.rollouts<=64,"Invalid rollout or iteration count")
     if a.command=="status":
@@ -308,7 +335,7 @@ def main():
         try: print(json.dumps({"native":True,"maps":sorted(d.maps),"features":len(d.feature_ids),"actions":len(d.action_ids)}))
         finally: d.close()
     else:
-        train(a.runtime,a.iterations,a.rollouts,a.seed)
+        train(a.runtime,a.iterations,a.rollouts,a.seed,a.resume)
 
 
 if __name__=="__main__":

@@ -25,7 +25,7 @@ python -B -m unittest discover -s dev/agent_tools -p test_pvp_lab.py
 2. 给教师 RL 只喂玩家可见状态与服务端合法动作；留遮挡、距离和短时间历史，不给隐藏冷却或隐身位置。固定地图与对手分割、多个随机种子、对手历史快照和旧策略基线。胜负为主，超时、寻路失败、后端失败分别记录。先验证教师有没有超过旧脚本、有没有绕开对局目标，再蒸馏。
 3. 每个真实对局单独存 JSONL：首行 `match`（v1、live、四人分组、地图、夹具、服务端和策略哈希）；中间 `decision`（agent、tick、obs.self/visible/geometry、legal、chosen、execution、可选 teacher_logits）；末行 `result`。动作必须在合法列表内且应区分选择与核心实际执行。用 `pvp_trace.py` 校验；它不会产生训练数据，合成回放不能标记为真实对局。
 4. 用同一批教师轨迹做两条对照：更小的网络（能拿到教师分数时可学软分布）和可导出普通 C++ 的浅决策树/状态机。规则只做意图挑选，核心继续把关技能与动作。用没参与拟合的地图/阵容/对手、配对换边胜率和 p95 决策开销比较，不靠动作一致率单独验收；性能差异的样本不足就不下结论。
-## 教师训练器与原生桥接（尚未接入世界服）
+## 教师训练器与纳格兰原生桥接
 
 `pvp_teacher.py status` 和 `train` 只连接本机 `127.0.0.1:18087`，不会回退到外服或假环境。无对应二进制哈希的原生驱动时直接停止；无有效对局时不产出权重。训练器使用 CPU PyTorch、合法动作掩码、共享演员/价值网络和四人的真实轨迹。每个成功批次保留独立的教师轨迹、模型分数和核心执行确认。它不负责联系外服。
 
@@ -37,3 +37,16 @@ python -B -m unittest discover -s dev/agent_tools -p test_pvp_lab.py
 - `step`：按同一原生地图线程的决策 tick 校验 A0/B0/A1/B1 的动作，执行或明确拒绝。返回下一快照及每人的 `execution`（applied / rejected_state_changed / not_executed）。终态返回 `terminal:true`、`reason`（win / draw / timeout / path_failure / backend_failure）、`winner`（A/B 或 null）。客户端不能伪造胜负或强制非法施法。
 
 完成实际桥接后，先在本地打出且校验一场完整的真实 2v2，再执行 `python -B dev/agent_tools/pvp_teacher.py train --iterations 4 --rollouts 4`。第一个固定留出种子 401 不参加训练，这不等于已经完成泛化评估。
+### 纳格兰试点
+
+PlayerBots 的 PvPLabNagrand.h 通过现有 SimScenario::Update 接入。仅隔离服的 AiPlayerbot.SimMode = 1、WorldServerPort = 18086、BindIP = "127.0.0.1" 和本地 NMPVP_LAB_MAILBOX 同时成立才处理请求。启动时把实验二进制 SHA-256 放在 NMPVP_LAB_BINARY_SHA，和 lab.json 一起验证。不要为正式服设置这些开关。
+
+试点白名单只接受实验账号 PVPLAB0 下的冰法、武器战和两名戒律牧，全部使用 TBC 70 级天赋和同档 S1 基础装备。一次只打一个原生实例。账号/角色清单仅放实验运行目录；若有额外的测试候选，native_roster.json 用 {"guids":[...]} 明确固定 A0/A1/B0/B1，再由数据库校验归属和职业。不把临时角色数据提交至 Git。
+
+启动世界服后，python -B dev/agent_tools/pvp_native_driver.py serve 启动本机适配器，再用 pvp_teacher.py status 核对原生握手；检查通过才可开一场 train --iterations 1 --rollouts 1。后续从同一已验证二进制上的本地权重恢复用 --resume。策略先选择是否让旧 AI 执行或请求几个职业动作；不能从单场探针推断模型强度。
+### 古拉巴什内场 1v1 基线（不启动强化学习）
+
+隔离世界进程单独设定 NMPVP_LAB_MAILBOX 指向实验目录下的 duel_mailbox，不要共用 2v2 的 native_mailbox。待 world 和专用 Bot 上线后运行：
+    python -B dev/agent_tools/pvp_duel_probe.py --lab D:\Game\cmangos\_agent_tmp\pvp_lab_v1
+
+取固定名单中 A0 冰法和 B0 武器战，在地图 0 的可决斗内场核对地面与视线。倒计时走原生决斗接口。正常武器接敌和一次冰箭请求只用于开场，之后用现有 Bot 策略。仅原生 DUEL_WON 事件算胜负；超时、逃离、读不到结束事件都不得计成击败，也不输出训练轨迹或权重。这是链路测试，不是职业强度结论。
