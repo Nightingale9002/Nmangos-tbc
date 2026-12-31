@@ -79,6 +79,8 @@ PlayerBots 的 PvPLabNagrand.h 通过现有 SimScenario::Update 接入。仅隔�
 
 ## Offline fast screening (Frost vs Arms, Gurubashi)
 
+Historical approximation only; use the native-runner route below for trustworthy PvP iteration.
+
 Use a completed native 1v1 trace to seed health for the two pinned actors. The
 offline program reads only that input file and runs independent in-memory matches.
 It does not need MySQL, auth/world processes, client files, DBCs, or network access.
@@ -101,3 +103,28 @@ native spell-data parity, pet, proc, DR, reflect, or detailed terrain. The offli
 result is not a live win rate or a deployable checkpoint. Next: calibrate with
 attributed spell/cooldown/damage events, then compare selected and baseline on
 the isolated native fixture at matching starting distances and item settings.
+
+## Native offline runner: implementation boundary
+
+The native route reuses CMaNGOS + PlayerBots for damage, targeting, cooldowns,
+auras, pets, equipment, consumables and movement. Do not export the approximate
+Python policy as a native checkpoint.
+
+- Gameplay clock seam: GCD, `WorldTimer` (including PvP diminishing-return
+  timing), and map time (spell/category cooldowns) accept the same fixed-step
+  clock. Live processes retain their existing real clocks. This change does not
+  enable virtual time in `mangosd`.
+- Runner still required: load a versioned local fixture with the exact actor
+  state (gear, enchants, gems, known spells/talents, pet, inventory), spell/DBC
+  data and just the Gurubashi collision/navigation tiles. Use the existing data
+  loaders and game objects where possible. Any required SQL extraction should
+  happen before training, never in reset/step. Prove a fresh process can launch
+  with the database and auth service unavailable.
+- Reset both actors and all duel-local state. Run existing update order in
+  50 ms ticks, return next observation on demand, and keep measurement and I/O
+  timeouts on wall time. Audit remaining direct wall-time calls in PlayerBots
+  and item/passive paths, and seed the actual engine RNG before measuring parity.
+- First integration acceptance: run the same scripted Frost-vs-Arms sequence
+  with consumables enabled, then compare cast results, aura/DR timestamps,
+  cooldown readiness, health events and positions against the native lab.
+  Benchmark only after this succeeds.

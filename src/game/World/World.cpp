@@ -21,6 +21,7 @@
 */
 
 #include "World/World.h"
+#include "Util/GameplayClock.h"
 #include "Maps/UpdateStallProbe.h"
 #include "Database/DatabaseEnv.h"
 #include "Config/Config.h"
@@ -1593,7 +1594,10 @@ void World::DetectDBCLang()
 void World::Update(uint32 diff)
 {
     m_currentMSTime = WorldTimer::getMSTime();
-    m_currentTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
+#ifdef BUILD_METRICS
+    auto const realTickStartTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
+#endif
+    m_currentTime = GameplayClock::CalendarNow();
     m_currentDiff = diff;
 
 #ifdef ENABLE_PLAYERBOTS
@@ -1846,8 +1850,8 @@ void World::Update(uint32 diff)
     }
 #ifdef BUILD_METRICS
     auto updateEndTime = std::chrono::time_point_cast<std::chrono::milliseconds>(Clock::now());
-    long long total = (updateEndTime - m_currentTime).count();
-    long long presession = (preSessionTime - m_currentTime).count();
+    long long total = (updateEndTime - realTickStartTime).count();
+    long long presession = (preSessionTime - realTickStartTime).count();
     long long premap = (preMapTime - preSessionTime).count();
     long long map = (postMapTime - preMapTime).count();
     long long singletons = (postSingletonTime - postMapTime).count();

@@ -18,6 +18,7 @@
 
 #include "Util/Util.h"
 #include "Util/Timer.h"
+#include "Util/GameplayClock.h"
 #include <utf8.h>
 #include "TSS.h"
 
@@ -71,7 +72,8 @@ uint32 WorldTimer::getMSTime()
 {
     using namespace std::chrono;
 
-    return static_cast<uint32>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch() - GetApplicationStartTime().time_since_epoch()).count());
+    auto const start = GetApplicationStartTime();
+    return static_cast<uint32>(duration_cast<milliseconds>(GameplayClock::SteadyNow() - start).count());
 }
 
 //////////////////////////////////////////////////////////////////////////

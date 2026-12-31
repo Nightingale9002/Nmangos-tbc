@@ -31,6 +31,7 @@
 #include "Entities/Transports.h"
 #include "UpdateMask.h"
 #include "Util/Util.h"
+#include "Util/GameplayClock.h"
 #include "Grids/CellImpl.h"
 #include "Grids/GridNotifiers.h"
 #include "Grids/GridNotifiersImpl.h"
@@ -2788,7 +2789,7 @@ void WorldObject::AddGCD(SpellEntry const& spellEntry, uint32 forcedDuration /*=
     if (!gcdRecTime)
         return;
 
-    m_GCDCatMap.emplace(spellEntry.StartRecoveryCategory, std::chrono::milliseconds(gcdRecTime) + std::chrono::steady_clock::now());
+    m_GCDCatMap.emplace(spellEntry.StartRecoveryCategory, std::chrono::milliseconds(gcdRecTime) + GameplayClock::SteadyNow());
 }
 
 bool WorldObject::HasGCD(SpellEntry const* spellEntry) const
@@ -2796,9 +2797,9 @@ bool WorldObject::HasGCD(SpellEntry const* spellEntry) const
     if (spellEntry)
     {
         auto gcdItr = m_GCDCatMap.find(spellEntry->StartRecoveryCategory);
-        return gcdItr != m_GCDCatMap.end() && (*gcdItr).second > std::chrono::steady_clock::now();
+        return gcdItr != m_GCDCatMap.end() && (*gcdItr).second > GameplayClock::SteadyNow();
     }
-    auto const now = std::chrono::steady_clock::now();
+    auto const now = GameplayClock::SteadyNow();
     for (auto const& gcd : m_GCDCatMap)
         if (gcd.second > now)
             return true;
@@ -2812,7 +2813,7 @@ TimePoint WorldObject::GetGCD(SpellEntry const* spellEntry) const
         auto gcdItr = m_GCDCatMap.find(spellEntry->StartRecoveryCategory);
         if (gcdItr != m_GCDCatMap.end())
             return GetMap()->GetCurrentClockTime() + std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::max(gcdItr->second - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()));
+                std::max(gcdItr->second - GameplayClock::SteadyNow(), std::chrono::steady_clock::duration::zero()));
     }
 
     return GetMap()->GetCurrentClockTime();
@@ -2829,7 +2830,7 @@ void WorldObject::AddCooldown(SpellEntry const& spellEntry, ItemPrototype const*
 void WorldObject::UpdateCooldowns(TimePoint const& now)
 {
     // handle GCD independently of calendar time
-    auto const gcdNow = std::chrono::steady_clock::now();
+    auto const gcdNow = GameplayClock::SteadyNow();
     auto cdItr = m_GCDCatMap.begin();
     while (cdItr != m_GCDCatMap.end())
     {
@@ -2920,7 +2921,7 @@ void WorldObject::GetCooldownRemainingMs(SpellEntry const& spellEntry, uint32& s
     auto gcdItr = m_GCDCatMap.find(spellEntry.StartRecoveryCategory);
     if (gcdItr != m_GCDCatMap.end())
     {
-        auto const gcdNow = std::chrono::steady_clock::now();
+        auto const gcdNow = GameplayClock::SteadyNow();
         if (gcdItr->second > gcdNow)
             gcdMs = uint32(std::min<int64>(std::chrono::duration_cast<std::chrono::milliseconds>(gcdItr->second - gcdNow).count(), UINT32_MAX));
     }
@@ -3001,7 +3002,7 @@ bool WorldObject::HasGCDOrCooldownWithinMargin(SpellEntry const& spellEntry, Ite
     uint64 diff = 0;
     auto gcdItr = m_GCDCatMap.find(spellEntry.StartRecoveryCategory);
     if (gcdItr != m_GCDCatMap.end())
-        diff = uint64(std::max<int64>(0, std::chrono::duration_cast<std::chrono::milliseconds>(gcdItr->second - std::chrono::steady_clock::now()).count()));
+        diff = uint64(std::max<int64>(0, std::chrono::duration_cast<std::chrono::milliseconds>(gcdItr->second - GameplayClock::SteadyNow()).count()));
 
     uint32 spellCategory = spellEntry.Category;
     if (itemProto)
@@ -3111,7 +3112,7 @@ void WorldObject::PrintCooldownList(ChatHandler& chat) const
     uint32 cdCount = 0;
     uint32 permCDCount = 0;
 
-    auto const gcdNow = std::chrono::steady_clock::now();
+    auto const gcdNow = GameplayClock::SteadyNow();
     for (auto& cdItr : m_GCDCatMap)
     {
         auto& cdData = cdItr.second;
