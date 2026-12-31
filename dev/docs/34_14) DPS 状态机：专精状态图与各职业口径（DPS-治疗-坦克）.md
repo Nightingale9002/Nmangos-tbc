@@ -1331,6 +1331,8 @@ TBC 元素**没有熔岩爆裂**，核心决策只有一条：当前蓝量下打
 - 没有/失败时用 `hand of reckoning`（若学会）；
 - 远程接怪用 `avenger's shield`（弹射属于法术本身行为，不需要我们选落点）。
 
+2026-12-31 站长要求回滚 12-26 的飞盘弹射保护。防骑手动 pullback 选中复仇者之盾后，PullStrategy.cpp → RefreshManualPullOpener() 不再为弹射改用审判。DpsFsm.cpp → CanStartDamageArea() 与 TargetCastAdmission.cpp → Allows() 保留起手主目标检查，弹射按原生法术选取，可能命中邻组或被控怪。驱邪术优先条件、专属单体起手、其他连锁技能和奉献规则不变。
+
 其余照 §14：`Prep`（`righteous fury` + `holy shield` + 虔诚光环）→ `Maintain`（奉献/神圣之盾/审判/复仇者之盾）→ `Survival`（圣佑/神盾）→ `Pickup`/`Taunt`。
 
 **2026-11-13 防骑 Boss 审判与低蓝圣印（站长需求）**：
