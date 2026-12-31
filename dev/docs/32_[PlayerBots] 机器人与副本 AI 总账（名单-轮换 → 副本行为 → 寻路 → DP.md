@@ -5653,3 +5653,11 @@ DpsFsm.cpp → TryFurySunder() 在人数上限不超过 10 人的副本中跳过
 ### 2026-12-31 猎人宠物副本防引怪
 
 MoveSplineInit.cpp → Launch() 将副本内猎人机器人当前宠物的普通地面追击、补追和跟随路径送入 HazardsValue.cpp → PlanGroundRoute()。PullbackSafety.cpp → LiveObstacles() 沿宠物的实际路线查询闲怪及巡逻走廊。开怪权限和战斗移动安全开关沿用主人，侦测距离、视线、体型和绕路寻路使用宠物自身。宠物与主人不共享视线结果。碰到可能引怪的路线先尝试绕行，再核对新路径经过的区域，无安全路线时不下发该次危险移动。真人宠物、其他召唤物、飞行与强制位移不在本次范围。
+
+### 2026-12-31 英雄魔导师平台三号德莉希亚的近战控制与陷阱
+
+delrissa.cpp → Build() 在可控人数相同的方案中给武僧、盗贼、战士分别加 20、18、17 分，同分时优先让法师变羊武僧。保留人工标记、已分配任务和原集火顺序。TryFrostTrap() 在确认坦克起手且有至少两个危险近战时允许猎人在后排预放冰霜陷阱。战中对追击附近远程队员的未控近战补放。沿用 MeleeTargetEscape.h → Tick() 和 delrissa.cpp → PursuitClearance() 撤离。陷阱减速不保证敌人始终在攻击范围外。
+
+固定武僧、盗贼、战士、术士，单件上限 115 高耐队实测 1/3 通过。三场均预放，合计八次冰霜陷阱，未见陷阱破控。两场失败分别出现盗贼解恐惧后击杀术士、武僧解羊后击杀冰法。样本仅代表这组配置。此后追加的短控衔接未纳入上述三场。
+
+EncounterCombat.cpp → EncounterSpell::AllowsRole() 与 delrissa.cpp → CanCoverControl() 区分预留目标和已有控制。危险近战攻击非坦克队员、没有已生效或正在施放的长控时，允许符合条件且无持续伤害的短控救援。DpsFsm.cpp → TryAssignedControls() 让负责恐惧的术士在近身危险时优先尝试死亡缠绕。TargetCastAdmission.cpp → RefreshesAssignedControl() 允许指定施法者在短晕或死亡缠绕期间开始长控，仍检查其他人正在施放的长控。
