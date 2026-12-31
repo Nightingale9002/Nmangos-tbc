@@ -5368,6 +5368,36 @@ bool Spell::CheckBotTargets()
     return true;
 }
 
+// Secondary ray for a direct hostile spell only. Match the player's
+// GetNearPointAt sight line at both ends, including M2 collision.
+static bool HasPlayerHeightSpellLos(WorldObject const* caster, Unit const* target,
+    Unit const* explicitTarget, SpellEntry const* spell)
+{
+    if (target != explicitTarget || !caster->IsInMap(target))
+        return false;
+
+    Unit const* player;
+    Unit const* creature;
+    if (caster->IsPlayer() && target->IsCreature())
+    {
+        player = static_cast<Unit const*>(caster);
+        creature = target;
+    }
+    else if (caster->IsCreature() && target->IsPlayer())
+    {
+        player = target;
+        creature = static_cast<Unit const*>(caster);
+    }
+    else
+        return false;
+
+    float const height = player->GetCollisionHeight();
+    return creature->GetCollisionHeight() > height && !creature->IsPlayerControlled()
+        && player->IsEnemy(creature) && !IsPositiveSpell(spell, caster, target)
+        && player->IsWithinLOSForMe(creature->GetPositionX(), creature->GetPositionY(),
+            creature->GetPositionZ(), height, false);
+}
+
 SpellCastResult Spell::CheckCast(bool strict)
 {
     if (m_caster && !m_IsTriggeredSpell && BotCastGateProvider()
@@ -5594,7 +5624,8 @@ SpellCastResult Spell::CheckCast(bool strict)
 
                 if (m_spellInfo->HasAttribute(SPELL_ATTR_EX5_ALWAYS_LINE_OF_SIGHT) ||
                     (!IsIgnoreLosSpellCast(m_spellInfo) && !m_IsTriggeredSpell))
-                    if (!target->IgnoreLosWhenCastingOnMe() && !m_trueCaster->IsWithinLOSInMap(target, true))
+                    if (!target->IgnoreLosWhenCastingOnMe() && !m_trueCaster->IsWithinLOSInMap(target, true)
+                        && !HasPlayerHeightSpellLos(m_trueCaster, target, m_targets.getUnitTarget(), m_spellInfo))
                         return SPELL_FAILED_LINE_OF_SIGHT;
 
                 if (m_trueCaster->IsPlayer())
@@ -7857,7 +7888,8 @@ bool Spell::CheckTarget(Unit* target, SpellEffectIndex eff, bool targetB, bool n
                                 }
                                 else if (WorldObject* caster = GetCastingObject())
                                 {
-                                    if (!target->IgnoreLosWhenCastingOnMe() && !target->IsWithinLOSInMap(caster, true))
+                                    if (!target->IgnoreLosWhenCastingOnMe() && !target->IsWithinLOSInMap(caster, true)
+                                        && !HasPlayerHeightSpellLos(caster, target, m_targets.getUnitTarget(), m_spellInfo))
                                         return false;
                                 }
                             }
