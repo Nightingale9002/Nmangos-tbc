@@ -104,27 +104,41 @@ result is not a live win rate or a deployable checkpoint. Next: calibrate with
 attributed spell/cooldown/damage events, then compare selected and baseline on
 the isolated native fixture at matching starting distances and item settings.
 
-## Native offline runner: implementation boundary
+## 原生战斗子集原型（2026-12-31）
 
-The native route reuses CMaNGOS + PlayerBots for damage, targeting, cooldowns,
-auras, pets, equipment, consumables and movement. Do not export the approximate
-Python policy as a native checkpoint.
+本节更新原先的运行器计划。已有独立 C++ 进程，仍未通过隔离服逐事件对照。上面的 Python 筛选实验不参与本流程。
 
-- Gameplay clock seam: GCD, `WorldTimer` (including PvP diminishing-return
-  timing), and map time (spell/category cooldowns) accept the same fixed-step
-  clock. Live processes retain their existing real clocks. This change does not
-  enable virtual time in `mangosd`.
-- Runner still required: load a versioned local fixture with the exact actor
-  state (gear, enchants, gems, known spells/talents, pet, inventory), spell/DBC
-  data and just the Gurubashi collision/navigation tiles. Use the existing data
-  loaders and game objects where possible. Any required SQL extraction should
-  happen before training, never in reset/step. Prove a fresh process can launch
-  with the database and auth service unavailable.
-- Reset both actors and all duel-local state. Run existing update order in
-  50 ms ticks, return next observation on demand, and keep measurement and I/O
-  timeouts on wall time. Audit remaining direct wall-time calls in PlayerBots
-  and item/passive paths, and seed the actual engine RNG before measuring parity.
-- First integration acceptance: run the same scripted Frost-vs-Arms sequence
-  with consumables enabled, then compare cast results, aura/DR timestamps,
-  cooldown readiness, health events and positions against the native lab.
-  Benchmark only after this succeeds.
+### 生成与运行
+
+在仓库根目录执行。只有导出需要 Python、PyMySQL、隔离库和客户端 DBC。只读事务读取已保存状态，在线角色当前血蓝、姿态和位置可能不同。更改参战角色、技能、物品或姿态后重新导出。仅调整脚本优先级无需导出。
+
+```powershell
+python dev/agent_tools/pvp_snapshot.py ../_agent_tmp/pvp_lab_v1 dev/agent_tools/gurubashi.json ../_agent_tmp/pvp-sub.json
+```
+
+在 VS 2022 x64 开发者命令提示符构建。输出放在仓库外。
+
+```bat
+cl /std:c++17 /O2 /DNDEBUG /MT /EHsc /utf-8 /Isrc/game /Isrc/shared /Idep dev/agent_tools/pvp_duel.cpp /Fo..\_agent_tmp\pvp_duel.obj /Fe..\_agent_tmp\pvp_duel.exe
+..\_agent_tmp\pvp_duel.exe ..\_agent_tmp\pvp-sub.json dev\agent_tools\gurubashi.json 10 42 ..\_agent_tmp\first.csv
+```
+
+Linux 使用相同输入。以下命令假设临时目录已存在。
+
+```sh
+g++ -std=c++17 -O2 -DNDEBUG -Isrc/game -Isrc/shared -Idep dev/agent_tools/pvp_duel.cpp -o ../_agent_tmp/pvp_duel
+g++ -std=c++17 -O2 -DNDEBUG -Isrc/game -Isrc/shared dev/agent_tools/test_combat_subset.cpp -o ../_agent_tmp/test_subset
+../_agent_tmp/test_subset
+../_agent_tmp/pvp_duel ../_agent_tmp/pvp-sub.json dev/agent_tools/gurubashi.json 10 42 ../_agent_tmp/first.csv
+python3 dev/agent_tools/check_pvp_subset.py ../_agent_tmp/pvp_duel ../_agent_tmp/pvp-sub.json dev/agent_tools/gurubashi.json
+```
+
+Windows 便携包将 run_pvp.cmd、pvp_duel.exe、pvp-sub.json、gurubashi.json 放在同一目录。双击批处理生成 results.jsonl 和 first.csv。每局种子为起始值加局序号（从 0 开始）。输出 hp 顺序与 actors 一致，winner_guid 为 0 表示 180 秒超时，程序退出码 2 表示有超时。末行统计批次墙钟时间与完成局数每秒，包括局内重置和可选首局轨迹写入，不含启动、解析及结果打印。短批次抖动大。
+
+### 模型边界
+
+- pvp_snapshot.py → export() 只取脚本指定的已学技能、主动姿态、天赋和被动、穿戴与选定物品、附魔、持久宠物和召唤模板，递归追踪 EffectTriggerSpell、附魔和宠物初始技能。仅保存所需 DBC 行。未解析脚本隐式依赖、所有套装奖励和通用宠物法术列表。地图只核验古拉巴什位置与单块地图文件摘要，运行时使用保存坐标所在的平面，不读取高度、碰撞或导航网格。
+- pvp_duel.cpp → profile() 将角色映射为资源、主手、护甲和可选动作。技能 ID、职业选择、姿态和脚本顺序位于场景文件。每 50 ms 按行尝试动作，actor 是从 0 开始的下标。cast 和 interrupt 取技能 ID，heal 取物品 ID 及血量百分比，swing 使用主手，chase 直线接近，chase_if_empty 在法力不足以施放任一法术时接近。只支持法力和怒气，新增技能须检查效果及特殊脚本。每局重建局内对象和时钟，快照解析一次。一次只运行一局，不能在线程间并发使用全局模拟时钟。
+- CombatCooldowns.h → Ready()、StartGCD() 和 CooldownContainer 复用技能、类别及 GCD。CombatMath.h → RollEffect()、RollWeapon()、ArmorDamage()、TickAura()、Level()、Increment()、AuraStack()、Diminish() 与 CombatRage.h → Rage() 由真服和独立程序共同调用。递减单测覆盖 15 秒边界、叠层和免疫，本场只处理主动定身组。
+- 尚未运行完整 Spell、Unit、PlayerBots 更新链。生命上限以起始存档值代替，缺少派生属性、攻击和法术强度、天赋与附魔修正、命中暴击、吸收抵抗、触发、宠物 AI、破控逻辑和完整光环叠加。只使用基础读条、直线弹道、简化打断锁系、平面追击、固定近战距离。随机源为独立 mt19937。药水有限量，验证数量、使用触发、等级和冷却覆盖，缺完整原服物品条件和事件冷却，不开放无限使用。
+- 首轮快照含 80 条技能、15 种物品、15 条附魔和水元素初始技能。WSL 隔离网络首局无网络系统调用。Windows 和 Linux 各十局结果一致，首局事件一致。该证据只说明可复现。PvPLabNagrand.h → Step() 只接收法师动作，决策间隔至少 250 ms，真服起始距离至少 10 码，已保存坐标相距约 7.6 码。待真服能固定双方初态、种子、动作及记录完整事件后，对齐施法返回码、GCD、类别、光环、递减、伤害和位置。此前不作真服胜率、正式吞吐或策略训练结论。

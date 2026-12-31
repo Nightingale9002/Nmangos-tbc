@@ -16,6 +16,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "Spells/CombatRage.h"
 #include "Entities/Player.h"
 #include "Entities/GemConditions.h"
 #include "Tools/Language.h"
@@ -2411,28 +2412,9 @@ void Player::RemoveFromWorld()
 
 void Player::RewardRage(uint32 damage, uint32 weaponSpeedHitFactor, bool attacker)
 {
-    float addRage;
-
-    float rageconversion = float((0.0091107836 * GetLevel() * GetLevel()) + 3.225598133 * GetLevel()) + 4.2652911f;
-
-    if (attacker)
-    {
-        addRage = ((damage / rageconversion * 7.5f + weaponSpeedHitFactor) / 2.0f);
-
-        // talent who gave more rage on attack
-        addRage *= 1.0f + GetTotalAuraModifier(SPELL_AURA_MOD_RAGE_FROM_DAMAGE_DEALT) / 100.0f;
-    }
-    else
-    {
-        addRage = damage / rageconversion * 2.5f;
-
-        // Berserker Rage effect
-        if (HasAura(18499, EFFECT_INDEX_0))
-            addRage *= 1.3f;
-    }
-
-    addRage *= sWorld.getConfig(CONFIG_FLOAT_RATE_POWER_RAGE_INCOME);
-
+    float const addRage = Combat::Rage(GetLevel(), damage, weaponSpeedHitFactor, attacker,
+        attacker ? GetTotalAuraModifier(SPELL_AURA_MOD_RAGE_FROM_DAMAGE_DEALT) : 0,
+        !attacker && HasAura(18499, EFFECT_INDEX_0), sWorld.getConfig(CONFIG_FLOAT_RATE_POWER_RAGE_INCOME));
     ModifyPower(POWER_RAGE, uint32(addRage * 10));
 }
 

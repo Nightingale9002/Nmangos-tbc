@@ -16,6 +16,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "Spells/CombatMath.h"
 #include "Entities/Unit.h"
 #include "Util/CallerAddress.h"
 #include "Log/Log.h"
@@ -2778,24 +2779,7 @@ float Unit::CalcArmorReducedDamage(WorldObject* attacker, Unit* victim, const fl
     if (attacker->IsUnit())
         armor -= static_cast<Unit*>(attacker)->GetResistancePenetration(SPELL_SCHOOL_NORMAL);
 
-    if (armor < 0.0f)
-        armor = 0.0f;
-
-    float levelModifier = (float)attacker->GetLevel();
-    if (levelModifier > 59)
-        levelModifier = levelModifier + (4.5f * (levelModifier - 59));
-
-    float tmpvalue = 0.1f * armor / (8.5f * levelModifier + 40);
-    tmpvalue = tmpvalue / (1.0f + tmpvalue);
-
-    if (tmpvalue < 0.0f)
-        tmpvalue = 0.0f;
-    if (tmpvalue > 0.75f)
-        tmpvalue = 0.75f;
-
-    float newdamage = damage - (damage * tmpvalue);
-
-    return (newdamage > 1) ? newdamage : 1.0f;
+    return Combat::ArmorDamage(armor, float(attacker->GetLevel()), damage);
 }
 
 void Unit::CalculateDamageAbsorbAndResist(Unit* caster, SpellSchoolMask schoolMask, DamageEffectType damagetype, const uint32 damage, uint32* absorb, int32* resist, bool canReflect, bool canResist, bool binary)
@@ -3241,15 +3225,7 @@ float Unit::CalculateDamage(WeaponAttackType attType, bool normalized, uint8 ind
         }
     }
 
-    if (min_damage > max_damage)
-    {
-        std::swap(min_damage, max_damage);
-    }
-
-    if (max_damage == 0.0f)
-        max_damage = 5.0f;
-
-    return frand(min_damage, max_damage);
+    return Combat::RollWeapon(min_damage, max_damage, [](float low, float high) { return frand(low, high); });
 }
 
 float Unit::CalculateLevelPenalty(SpellEntry const* spellProto) const
@@ -9850,52 +9826,12 @@ int32 Unit::CalculateAuraDuration(SpellEntry const* spellInfo, uint32 effectMask
 
 DiminishingLevels Unit::GetDiminishing(DiminishingGroup group)
 {
-    for (auto& i : m_Diminishing)
-    {
-        if (i.DRGroup != group)
-            continue;
-
-        if (!i.hitCount)
-            return DIMINISHING_LEVEL_1;
-
-        if (!i.hitTime)
-            return DIMINISHING_LEVEL_1;
-
-        const bool pvp = (GetTypeId() == TYPEID_PLAYER);
-        const bool diminished = IsDiminishingReturnsGroupDurationDiminished(group, pvp);
-
-        // If enough time has passed sinc the last spell from this group was casted - reset the count
-        if (diminished && i.stack == 0 && WorldTimer::getMSTimeDiff(i.hitTime, WorldTimer::getMSTime()) > (15 * IN_MILLISECONDS))
-        {
-            i.hitCount = DIMINISHING_LEVEL_1;
-            return DIMINISHING_LEVEL_1;
-        }
-        // or else increase the count.
-        return DiminishingLevels(i.hitCount);
-    }
-    return DIMINISHING_LEVEL_1;
+    return Combat::Level(m_Diminishing, group, IsDiminishingReturnsGroupDurationDiminished(group, GetTypeId() == TYPEID_PLAYER), [](uint32 hit) { return WorldTimer::getMSTimeDiff(hit, WorldTimer::getMSTime()); });
 }
 
 void Unit::IncrDiminishing(DiminishingGroup group, bool pvp)
 {
-    const bool diminished = IsDiminishingReturnsGroupDurationDiminished(group, pvp);
-
-    // Checking for existing in the table
-    for (auto& i : m_Diminishing)
-    {
-        if (i.DRGroup != group)
-            continue;
-
-        if (!diminished)
-            i.hitCount += (i.hitCount < std::numeric_limits<uint32>::max() ? 1 : 0);
-        else if (i.hitCount < DIMINISHING_LEVEL_IMMUNE)
-            i.hitCount += 1;
-        else
-            i.hitCount = DIMINISHING_LEVEL_IMMUNE;
-
-        return;
-    }
-    m_Diminishing.push_back(DiminishingReturn(group, GetMap()->GetCurrentMSTime(), DIMINISHING_LEVEL_2));
+    return Combat::Increment(m_Diminishing, group, IsDiminishingReturnsGroupDurationDiminished(group, pvp), [this] { return GetMap()->GetCurrentMSTime(); });
 }
 
 void Unit::ApplyDiminishingToDuration(DiminishingGroup group, int32& duration, Unit* caster, DiminishingLevels Level, bool isReflected, SpellEntry const* /*spellInfo*/, bool hasAuraScript)
@@ -9914,46 +9850,13 @@ void Unit::ApplyDiminishingToDuration(DiminishingGroup group, int32& duration, U
                 duration = limitduration;
     }
 
-    float mod = 1.0f;
-
-    // Some diminishings applies to mobs too (for example, Stun)
-    if (IsSubjectToDiminishingLevels(group, pvp))
-    {
-        if (IsDiminishingReturnsGroupDurationDiminished(group, pvp))
-        {
-            DiminishingLevels diminish = Level;
-
-            switch (diminish)
-            {
-                case DIMINISHING_LEVEL_1: break;
-                case DIMINISHING_LEVEL_2: mod = 0.5f; break;
-                case DIMINISHING_LEVEL_3: mod = 0.25f; break;
-                case DIMINISHING_LEVEL_IMMUNE: mod = 0.0f; break;
-                default: break;
-            }
-        }
-    }
-
-    duration = int32(duration * mod);
+    if (IsSubjectToDiminishingLevels(group, pvp) && IsDiminishingReturnsGroupDurationDiminished(group, pvp))
+        duration = Combat::Diminish(duration, Level);
 }
 
 void Unit::ApplyDiminishingAura(DiminishingGroup group, bool apply)
 {
-    // Checking for existing in the table
-    for (auto& i : m_Diminishing)
-    {
-        if (i.DRGroup != group)
-            continue;
-
-        i.hitTime = WorldTimer::getMSTime();
-
-        if (apply)
-            i.stack += 1;
-        else if (i.stack)
-            i.stack -= 1;
-
-        break;
-    }
+    return Combat::AuraStack(m_Diminishing, group, apply, [] { return WorldTimer::getMSTime(); });
 }
 
 bool Unit::isVisibleForInState(Player const* u, WorldObject const* viewPoint, bool inVisibleList) const

@@ -1,0 +1,19 @@
+{
+  "actors": [
+    {"guid":3, "actions":[27088,27072,30455], "items":[22829]},
+    {"guid":1, "actions":[6554,30330], "items":[22829], "stanceSpell":2458}
+  ],
+  "script": [
+    ["chase", 1],
+    ["swing", 1],
+    ["interrupt", 1, 6554],
+    ["cast", 1, 30330],
+    ["heal", 0, 22829, 50],
+    ["heal", 1, 22829, 50],
+    ["cast", 0, 27088],
+    ["cast", 0, 27072],
+    ["cast", 0, 30455],
+    ["chase_if_empty", 0],
+    ["swing", 0]
+  ]
+}

@@ -26,6 +26,7 @@
 #ifndef __UNIT_H
 #define __UNIT_H
 
+#include "Spells/CombatMath.h"
 #include "Common.h"
 #include "Entities/Object.h"
 #include "Server/Opcodes.h"
@@ -570,14 +571,6 @@ namespace Movement
  * The different available diminishing return levels.
  * \see DiminishingReturn
  */
-enum DiminishingLevels
-{
-    DIMINISHING_LEVEL_1             = 0,         //< Won't make a difference to stun duration
-    DIMINISHING_LEVEL_2             = 1,         //< Reduces stun time by 50%
-    DIMINISHING_LEVEL_3             = 2,         //< Reduces stun time by 75%
-    DIMINISHING_LEVEL_IMMUNE        = 3          //< The target is immune to the DiminishingGrouop
-};
-
 /**
  * Structure to keep track of diminishing returns, for more information
  * about the idea behind diminishing returns, see: http://www.wowwiki.com/Diminishing_returns

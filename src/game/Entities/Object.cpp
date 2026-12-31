@@ -16,6 +16,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "Spells/CombatMath.h"
 #include "Entities/Object.h"
 #include "Globals/SharedDefines.h"
 #include "Server/WorldPacket.h"
@@ -2785,19 +2786,14 @@ void WorldObject::SetNotifyOnEventState(bool state)
 
 void WorldObject::AddGCD(SpellEntry const& spellEntry, uint32 forcedDuration /*= 0*/, bool /*updateClient = false*/)
 {
-    uint32 gcdRecTime = forcedDuration ? forcedDuration : spellEntry.StartRecoveryTime;
-    if (!gcdRecTime)
-        return;
-
-    m_GCDCatMap.emplace(spellEntry.StartRecoveryCategory, std::chrono::milliseconds(gcdRecTime) + GameplayClock::SteadyNow());
+    Combat::StartGCD(m_GCDCatMap, spellEntry.StartRecoveryCategory, spellEntry.StartRecoveryTime, forcedDuration);
 }
 
 bool WorldObject::HasGCD(SpellEntry const* spellEntry) const
 {
     if (spellEntry)
     {
-        auto gcdItr = m_GCDCatMap.find(spellEntry->StartRecoveryCategory);
-        return gcdItr != m_GCDCatMap.end() && (*gcdItr).second > GameplayClock::SteadyNow();
+        return Combat::HasGCD(m_GCDCatMap, spellEntry->StartRecoveryCategory);
     }
     auto const now = GameplayClock::SteadyNow();
     for (auto const& gcd : m_GCDCatMap)
@@ -2830,16 +2826,7 @@ void WorldObject::AddCooldown(SpellEntry const& spellEntry, ItemPrototype const*
 void WorldObject::UpdateCooldowns(TimePoint const& now)
 {
     // handle GCD independently of calendar time
-    auto const gcdNow = GameplayClock::SteadyNow();
-    auto cdItr = m_GCDCatMap.begin();
-    while (cdItr != m_GCDCatMap.end())
-    {
-        auto& cd = cdItr->second;
-        if (cd <= gcdNow)
-            cdItr = m_GCDCatMap.erase(cdItr);
-        else
-            ++cdItr;
-    }
+    Combat::UpdateGCD(m_GCDCatMap);
 
     // handle spell and category cooldowns
     m_cooldownMap.Update(now);
@@ -2953,19 +2940,8 @@ bool WorldObject::IsSpellReady(SpellEntry const& spellEntry, ItemPrototype const
         }
     }
 
-    {
-        auto itr = m_cooldownMap.FindBySpellId(spellEntry.Id);
-        if (itr != m_cooldownMap.end() && !(*itr).second->IsSpellCDExpired(now))
-            if (!itemProto || itemProto->ItemId == (*itr).second.get()->GetItemId())
-                return false;
-    }
-
-    if (spellCategory)
-    {
-        auto itr = m_cooldownMap.FindByCategory(spellCategory);
-        if (itr != m_cooldownMap.end() && !(*itr).second->IsCatCDExpired(now))
-            return false;
-    }
+    if (!Combat::Ready(m_cooldownMap, now, spellEntry.Id, spellCategory, itemProto != nullptr, itemProto ? itemProto->ItemId : 0))
+        return false;
 
     if (spellEntry.PreventionType == SPELL_PREVENTION_TYPE_SILENCE && CheckLockout(GetSpellSchoolMask(&spellEntry), now))
         return false;
@@ -3217,38 +3193,10 @@ int32 WorldObject::CalculateSpellEffectValue(Unit const* target, SpellEntry cons
 
     float comboDamage = spellProto->EffectPointsPerComboPoint[effect_index];
     int32 randomPoints = spellProto->EffectDieSides[effect_index];
-    if (unitCaster && basePointsPerLevel != 0.f)
-    {
-        int32 level = int32(unitCaster->GetSpellRank(spellProto) / 5);
-        if (level > (int32)spellProto->maxLevel && spellProto->maxLevel > 0)
-            level = (int32)spellProto->maxLevel;
-        else if (level < (int32)spellProto->baseLevel)
-            level = (int32)spellProto->baseLevel;
-        level -= (int32)spellProto->spellLevel;
-        basePoints += level * basePointsPerLevel;
-        randomPoints += int32(level * randomPointsPerLevel);
-    }
-
-    switch (randomPoints)
-    {
-        case 0:
-        case 1: basePoints += baseDice; break;              // range 1..1
-        default:
-        {
-            if (maximum)
-                basePoints += randomPoints;
-            else
-            {
-                // range can have positive (1..rand) and negative (rand..1) values, so order its for irand
-                int32 randvalue = baseDice >= randomPoints
-                    ? irand(randomPoints, baseDice)
-                    : irand(baseDice, randomPoints);
-
-                basePoints += randvalue;
-            }
-            break;
-        }
-    }
+    basePoints = Combat::RollEffect(basePoints, baseDice, randomPoints, unitCaster ? basePointsPerLevel : 0.f,
+        randomPointsPerLevel, unitCaster && basePointsPerLevel != 0.f ? int32(unitCaster->GetSpellRank(spellProto) / 5) : 0,
+        spellProto->maxLevel, spellProto->baseLevel, spellProto->spellLevel, maximum,
+        [](int32 low, int32 high) { return irand(low, high); });
 
     float value = basePoints;
 
@@ -3417,38 +3365,7 @@ bool WorldObject::CheckAndIncreaseCastCounter()
 
 bool CooldownContainer::AddCooldown(TimePoint clockNow, uint32 spellId, uint32 duration, uint32 spellCategory, uint32 categoryDuration, uint32 itemId, bool onHold)
 {
-    RemoveBySpellId(spellId);
-    auto resultItr = m_spellIdMap.emplace(spellId, std::make_unique<CooldownData>(clockNow, spellId, duration, spellCategory, categoryDuration, itemId, onHold));
-    // do not overwrite one permanent category cooldown with another permanent category cooldown
-    if (resultItr.second && spellCategory && categoryDuration)
-    {
-        SpellCategoryEntry const* spellCategoryEntry = sSpellCategory.LookupEntry(spellCategory);
-        if (spellCategoryEntry->flags & uint32(SpellCategoryFlags::CooldownIsGlobal))
-        {
-            m_globalCooldown = std::chrono::milliseconds(categoryDuration) + clockNow;
-            return resultItr.second;
-        }
-
-        auto catItr = FindByCategory(spellCategory);
-        if (!onHold || catItr == m_spellIdMap.end() || !catItr->second->IsPermanent())
-        {
-            // we must keep original category cd owner for sake of client sync
-            if (catItr != m_spellIdMap.end())
-            {
-                catItr->second->SetCatCDExpireTime(std::chrono::milliseconds(categoryDuration) + clockNow);
-                catItr->second->m_typePermanent = false;
-                resultItr.first->second->m_category = 0;
-            }
-            else
-                m_categoryMap.emplace(spellCategory, resultItr.first);
-        }
-        else
-            resultItr.first->second->m_category = 0;
-    }
-
-    return resultItr.second;
-}
-bool CooldownContainer::IsGlobalCooldownExpired(TimePoint& now) const
-{
-    return m_globalCooldown <= now;
+    bool const categoryIsGlobal = spellCategory && categoryDuration &&
+        (sSpellCategory.LookupEntry(spellCategory)->flags & uint32(SpellCategoryFlags::CooldownIsGlobal));
+    return AddCooldownWithCategoryRule(clockNow, spellId, duration, spellCategory, categoryDuration, itemId, onHold, categoryIsGlobal);
 }
