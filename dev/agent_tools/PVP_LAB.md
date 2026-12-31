@@ -49,4 +49,4 @@ PlayerBots 的 PvPLabNagrand.h 通过现有 SimScenario::Update 接入。仅隔�
 隔离世界进程单独设定 NMPVP_LAB_MAILBOX 指向实验目录下的 duel_mailbox，不要共用 2v2 的 native_mailbox。待 world 和专用 Bot 上线后运行：
     python -B dev/agent_tools/pvp_duel_probe.py --lab D:\Game\cmangos\_agent_tmp\pvp_lab_v1
 
-取固定名单中 A0 冰法和 B0 武器战，在地图 0 的可决斗内场核对地面与视线。倒计时走原生决斗接口。正常武器接敌和一次冰箭请求只用于开场，之后用现有 Bot 策略。仅原生 DUEL_WON 事件算胜负；超时、逃离、读不到结束事件都不得计成击败，也不输出训练轨迹或权重。这是链路测试，不是职业强度结论。
+取固定名单中 A0 冰法和 B0 武器战，在地图 0 的可决斗内场核对地面与视线。倒计时走原生决斗接口。开场与重新接敌都由 Bot 决斗策略完成，测试脚本不代选目标或施法。隔离服可启用 DisableActivityPriorities 和 DisableBotOptimizations，避免无人旁观时降频；不修改正式服。仅原生 DUEL_WON 事件算胜负；超时、逃离、读不到结束事件都不得计成击败，也不输出训练轨迹或权重。这是链路测试，不是职业强度结论。
