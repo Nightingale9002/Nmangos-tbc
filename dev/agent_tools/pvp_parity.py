@@ -93,6 +93,60 @@ def join(out):
     save(out/"fixture.json", snapshot)
 
 
+def action_observations(trace):
+    """Use the post-command observation on each side, not the nearest wall timestamp."""
+    samples = trace["samples"]
+    initial = trace.get("actors")
+    by_ms = {s["ms"]: s["units"] for s in samples}
+    if len(by_ms) != len(samples):
+        raise ValueError("Ambiguous duplicate observation time")
+    observations = []
+    for event in trace["casts"]:
+        ms = event["ms"]
+        if ms not in by_ms:
+            raise ValueError(f"No observation at action time {ms}")
+        observations.append((ms, by_ms[ms]))
+    if not observations or observations[0][0] != 0:
+        raise ValueError("A time-zero observation is required")
+    if initial and any(p["hp"] != u["hp"] for p, u in zip(initial, observations[0][1])):
+        raise ValueError("First action changed health before the baseline observation")
+    return observations + [(samples[-1]["ms"], samples[-1]["units"])]
+
+
+def action_deltas(native, offline):
+    """Net changes by sampling window. A window can include several hits or regeneration."""
+    windows = [action_observations(trace) for trace in (native, offline)]
+    result = []
+    for i, command in enumerate(native["script"]):
+        row = {"command": command, "actors": []}
+        for name, timeline in zip(("native", "subset"), windows):
+            row[name + "_window_ms"] = [timeline[i][0], timeline[i+1][0]]
+        for actor, profile in enumerate(native["actors"]):
+            left, right = [timeline[i][1][actor] for timeline in windows]
+            changes = [[timeline[i+1][1][actor][key] - timeline[i][1][actor][key]
+                        for key in ("hp", "power")] for timeline in windows]
+            timers = {}
+            for kind, labels in (("cd", ("spell_ms", "category_ms", "gcd_ms", "permanent")),
+                                 ("aura", ("remaining_ms", "duration_ms"))):
+                a, b = left.get(kind, {}), right.get(kind, {})
+                for spell in sorted(a.keys() | b.keys()):
+                    # Missing a timer is distinct from observing its expiration.
+                    v, w = a.get(spell), b.get(spell)
+                    if v == w:
+                        continue
+                    timers[kind + "/" + spell] = {
+                        "native": dict(zip(labels, v)) if v is not None else None,
+                        "subset": dict(zip(labels, w)) if w is not None else None,
+                    }
+            row["actors"].append(dict(
+                guid=profile["guid"], xy_error=math.dist(left["xy"], right["xy"]),
+                current_cast=[left["cast"], right["cast"]],
+                net_hp=[changes[0][0], changes[1][0]],
+                net_power=[changes[0][1], changes[1][1]], timer_differences=timers))
+        result.append(row)
+    return result
+
+
 def compare(out, remote):
     """Report differences without treating a coarse sample or an unmatched RNG as parity."""
     native = load(out/"native.json")
@@ -101,6 +155,15 @@ def compare(out, remote):
     expected = [out.parent/"pvp_duel.exe", out/"fixture.json", out/"script.json"]
     if receipt["inputs"] != [hashlib.sha256(p.read_bytes()).hexdigest() for p in expected]:
         raise ValueError("Unrelated replay inputs")
+    fixture = load(out/"fixture.json")
+    if (fixture["native_binary"] != native["binary"] or not native["complete"]
+            or [a["native"] for a in fixture["actors"]] != native["actors"]
+            or load(out/"script.json")["timeline"] != native["script"]):
+        raise ValueError("Native snapshot, binary or script mismatch")
+    if [s["ms"] for s in offline["samples"]] != list(range(0, native["script"][-1][0] + 3501, 50)):
+        raise ValueError("Offline coverage must include every 50 ms step through the final observation")
+    if [r["ms"] for r in offline["casts"]] != [cmd[0] for cmd in native["script"]]:
+        raise ValueError("Replay did not issue the actions on the requested ticks")
     for trace in [native, offline]:
         if [event["command"] for event in trace["casts"]] != native["script"]:
             raise ValueError("Different action inputs")
@@ -151,6 +214,7 @@ def compare(out, remote):
     gaps = [b["ms"]-a["ms"] for a,b in zip(native["samples"], native["samples"][1:])]
     report = dict(verified=False, source=receipt["peer"], native_binary=native["binary"],
                   native_max_gap_ms=max(gaps), decisions=decisions, actors=actors,
+                  pair_order=["native", "subset"], windows=action_deltas(native, offline),
                   reasons=["Native RNG stream not synchronized", "Native observations are not per-tick"])
     save(out/"comparison.json", report)
     print("Accepted/rejected matches", sum(row["same_acceptance"] for row in decisions), "/", len(decisions))

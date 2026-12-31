@@ -125,8 +125,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         or any(s['ms'] != i * 50 or len(s['units']) != 2
                                for i, s in enumerate(samples))):
                     return self.send_error(400)
-                save(root / 'parity_remote.json', dict(peer=cfg['peer'], received=time.time(),
-                     inputs=expected['inputs'], replay=data))
+                receipt = root / 'parity_remote.json'
+                if receipt.exists():
+                    previous = load(receipt)
+                    if previous['inputs'] != msg['inputs'] or previous['replay'] != data:
+                        return self.send_error(409)
+                else:
+                    save(receipt, dict(peer=cfg['peer'], received=time.time(),
+                                      inputs=expected['inputs'], replay=data))
                 self.send_response(204)
                 self.end_headers()
                 return
@@ -161,14 +167,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
 
 
-def serve(root):
+def serve(root, parity_dir=None):
     settings = load(root / 'config.json')
+    receipt = root / 'parity_remote.json'
+    if parity_dir:
+        from pvp_parity import compare
+        manifest = load(root / 'parity_manifest.json')
+        paths = [parity_dir.parent/'pvp_duel.exe', parity_dir/'fixture.json', parity_dir/'script.json']
+        if manifest['inputs'] != [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]:
+            raise ValueError("Coordinator and requested replay have different inputs")
     with http.server.HTTPServer((settings['host'], settings['port']), Handler) as server:
         server.settings, server.root = settings, root
         server.timeout = 3
         print('Waiting for', settings['computer'], flush=True)
         while time.time() < settings['expires'] and not (root / 'stop').exists():
             server.handle_request()
+            if parity_dir and receipt.exists():
+                # Only inspect a paired receipt. Never launch the simulator on this host.
+                try:
+                    if not (parity_dir / 'comparison.json').exists():
+                        compare(parity_dir, receipt)
+                    print('Replay comparison available. Diagnostic only.', flush=True)
+                except (ValueError, KeyError, IndexError, TypeError, OSError) as error:
+                    print('Replay comparison failed:', type(error).__name__, flush=True)
+                parity_dir = None
 
 
 if __name__ == '__main__':
@@ -183,11 +205,11 @@ if __name__ == '__main__':
     queue = modes.add_parser('queue')
     queue.add_argument('rounds', type=int)
     queue.add_argument('seed', type=int)
-    modes.add_parser('serve')
+    modes.add_parser('serve').add_argument('--parity-dir', type=Path)
     args = parser.parse_args()
     if args.mode == 'package':
         package(args.root, args.bundle, args.host, args.peer, args.computer)
     elif args.mode == 'queue':
         enqueue(args.root, args.rounds, args.seed)
     else:
-        serve(args.root)
+        serve(args.root, args.parity_dir)
