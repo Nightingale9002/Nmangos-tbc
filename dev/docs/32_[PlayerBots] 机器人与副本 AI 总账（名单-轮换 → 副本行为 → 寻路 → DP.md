@@ -1933,6 +1933,10 @@ boss/免疫默认值 1000/1500 未动。效果：`hold fire` 反而由 8573 涨�
 2. **当场读条**：敌人 `CURRENT_GENERIC/CHANNELED` 里带 fear/charm/sleep 机制或 `MOD_FEAR` → `shFearCasting`（只覆盖有读条的恐惧）。
 3. **已落地恐惧（本次新增）**：自己或同队成员身上已有 `SPELL_AURA_MOD_FEAR` → `shFearApplied`。
 根因：`Intimidating Shout(5246)` 是 `CastingTimeIndex=1` 的**瞬发**恐惧，第 2 条永远抓不到；而 2026-11-17 战栗"按脉冲定时重插"改造后，`ShDesiredTotem()` 明确禁止用 `has_fear` 预插（旧注释），于是第 1 条数据形同虚设 ⇒ 战栗从不出现。**替代口径（2026-12-06，作废 11-17 的"不要预插"）**：A 方案——交战范围有已知恐惧怪时大地槽**预插战栗**（原来"正在读条/保持窗口交给定时器"的 guard 保留）；并在"已落地恐惧"时跳过读条预判立即补插（`[TREMOR-FEAR]` 日志），避免瞬发恐惧后被白打 5 秒。
+**2026-12-31 仇恨豁免按每个受击目标生效**。替代此前仅对单体、已进战目标或特定图腾生效的例外。有效掩码含 `ignore threat`（4）时，`PossibleAttackTargetsValue.h → IgnoresThreat()` 统一跳过该怪的接怪等待、开场仇恨、施法预测及范围伤害仇恨检查。治疗预测也跳过该怪的仇恨上限。此位不改变服务器实际仇恨，也不授予主动引怪权限。
+
+`DpsFsm.cpp → FsmAreaCanAffect()` 和 `WarlockSeedThreatSafe()` 仍按实际覆盖范围计算伤害目标，标记怪不计入仇恨通过数和检查数。全标记时无需仇恨预算，混合时仅按其余目标计算，普通怪仍需至少一半通过，精英及独立硬限制照旧。免仇恨不取消控场保护、职责、`ignore aoe` 或防误引规则。
+
 **2026-12-06 坦克拉不动 ignore-threat 的怪（`PossibleAttackTargetsValue.cpp → AllowsTargetWithoutControl()`、`PullActions.cpp → PullRequestAction::Execute()`）**：`AllowsTargetWithoutControl()` 里有一条口径——`IgnoresThreat(ignore) && !target->IsInCombat()` 时必须 `AllowsIdleTarget()`（= DB `ignore_mode` Combat 位/旧 `attack_unengaged`）或 `PullStrategy::IsManualPullTarget()` 才放行。问题在顺序：`PullRequestAction::Execute()` 的准入检查 `IsPossibleTarget()` 在 `AllowManualPull()` **之前**执行，那一刻 `IsManualPullTarget()` 还是 false，所以真人 `pull` 一个"ignore threat 且未进战斗"的怪必定报"目标不满足可攻击条件"。
 修法：给 `IsPossibleTarget/AllowsDamageTarget/AllowsTarget/AllowsTargetWithoutControl` 增加默认 `manualPull=false` 参数，`PullRequestAction` 在手动开怪（pull/push）时传 `true` 跳过上述 idle 门槛；其余（自动选怪、DB idle 机制目标）默认 false，行为不变。测试：`TankPullOrdersTest` 312/0（新增 `manualPullSeen` 断言）；同时修了该测试因另一次重命名重构留下的旧路径（`JanalaiTactics.h` → `encounters/janalai/janalai.cpp`、`inline Tanks AssignTanks(` → `Tanks AssignTanks(`）。`TankCombatPickupTest` 偶发 10 秒超时（负载下），此前多次通过。未上云。
 

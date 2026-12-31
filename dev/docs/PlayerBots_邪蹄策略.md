@@ -5,6 +5,8 @@
 > 号码：邪蹄本体 **15688**（15687 是莫罗斯）、Kil'rek **17229**、Fiendish Portal **17265**、
 > Fiendish Imp **17267**、Demon Chains **17248**。
 
+**2026-12-31 更新**　恶魔之链（17248）改用角色库目标标记，取代 `EncounterCombat.cpp → BypassesThreatControl()` 中的专属免仇恨判断。模块脚本 `20261231_illhoof_chains_threat.sql` 只追加 threat 位 4。本次本地与云端均由 8 变为 12，保留 engage 和优先级 5。拆链选怪逻辑不变，种子爆炸波及的其他怪按各自标记检查。
+
 ## 1. 原生机制（可从脚本证实）
 
 | 触发 | 行为 |
