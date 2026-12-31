@@ -13,7 +13,7 @@
 - 地狱火按地面危险源处理。EncounterPositioning.cpp → TickExplosionBand() 在分配王子站位之前按危险区缓存周期登记危险源。脚下不安全时放弃等待和回位，交给公共避险。30860 的数据半径为 20 码。
 - karazhan.cpp → OnCreatureRespawn() 记录本实例战中的地狱火。SetData() 在王子离开战斗状态时按 GUID 清除，保留战后迟到召唤的清理。
 - prince.cpp → TryBurst() 保留 60% 的个人爆发，停止自动施放英勇和嗜血，保留真人指令。
-- 贴墙仍有独立风险。PartyPositionCoordinator.h → SlotHasLosTo() 固定两端高度，Object.cpp → IsWithinLOSInMap() 使用双方碰撞高度。近距离视线失败时仍可能有平砍伤害，不能仅凭白字判断技能可用。
+- 2026-12-31 修订，替代战斗站位固定两端高度的旧判断。PartyPositionCoordinator.h → SlotHasLosTo() 在已知施法者时按双方碰撞高度，与 Object.cpp → IsWithinLOSInMap() 的目标法术视线一致。EncounterPositioning.cpp → UpdateTankWall() 复核缓存点及到位后的实际视线。候选点投影后复核导航终点，地形通行仍用移动碰撞体。卡拉赞静态地形常规样本 38,984 组均通视，未重现云端近身失去视线。白字命中不能证明技能可用。
 
 ## 1. 现在实际管了什么
 
