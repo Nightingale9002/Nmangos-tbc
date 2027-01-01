@@ -97,6 +97,75 @@ namespace Movement
         }
     }
 
+    // Refit only the vertical profile of a short, dry, grounded corridor.
+    // Mesh smoothing can start a ramp early or extend a lip past its edge.
+    static void FitGroundCorner(Unit& unit, PointsArray& path, size_t first, size_t last)
+    {
+        auto const& start = path[first];
+        auto const& end = path[last];
+        auto const body = GetMovementBodySize(unit);
+        float const direction = end.z >= start.z ? 1.f : -1.f;
+        PointsArray fitted{start};
+        unsigned budget = 192; // at most twelve yards at 1/16 yard spacing
+        for (size_t i = first + 1; i <= last; ++i)
+        {
+            auto const& a = path[i - 1];
+            auto const& b = path[i];
+            float const length = std::hypot(b.x - a.x, b.y - a.y);
+            unsigned const steps = std::max(1u, unsigned(std::ceil(length * 16.f)));
+            if (steps > budget)
+                return;
+            budget -= steps;
+            size_t const anchor = fitted.size() - 1;
+            for (unsigned j = i == first + 1 ? 0 : 1; j <= steps; ++j)
+            {
+                auto point = j == steps ? b : a + (b - a) * (float(j) / steps);
+                float floor;
+                if (!GroundBotSupportZ(unit, point.x, point.y, point.z, floor) ||
+                    unit.GetTerrain()->IsInWater(point.x, point.y, floor) ||
+                    unit.GetTerrain()->IsInWater(point.x, point.y, point.z))
+                    return;
+                if (!j || (i == last && j == steps))
+                {
+                    if (std::fabs(floor - point.z) > 0.02f)
+                        return;
+                    if (!j)
+                        continue;
+                }
+                else
+                    point.z = floor;
+
+                // Reject dips, missing steps and transitions to another floor.
+                float const rise = point.z - fitted.back().z;
+                if (rise * direction < -MinFallDistance || rise > MinFallDistance ||
+                    -rise >= body.height || (point.z - end.z) * direction > MinFallDistance)
+                    return;
+                // At a descending edge leave room for the body to clear the lip.
+                if (!MovementSegmentClear(unit, fitted.back(), point))
+                {
+                    if (j == steps || rise >= -MinFallDistance ||
+                        std::hypot(point.x - fitted.back().x, point.y - fitted.back().y) > body.width)
+                        return;
+                    continue;
+                }
+                // Coalesce collinear samples without cutting any XY corners.
+                if (fitted.size() > anchor + 1)
+                {
+                    auto const& prev = fitted[fitted.size() - 2];
+                    auto const line = point - prev;
+                    auto const mid = fitted.back() - prev;
+                    if (line.squaredLength() > 0.f &&
+                        (mid - line * (mid.dot(line) / line.squaredLength())).squaredLength() < 0.0001f &&
+                        MovementSegmentClear(unit, prev, point))
+                        fitted.pop_back();
+                }
+                fitted.push_back(point);
+            }
+        }
+        path.erase(path.begin() + first + 1, path.begin() + last);
+        path.insert(path.begin() + first + 1, fitted.begin() + 1, fitted.end() - 1);
+    }
+
     int32 MoveSplineInit::Launch()
     {
         static bool const traceEnabled = []
@@ -592,13 +661,20 @@ namespace Movement
         // its final dry vertices, preserving both adjacent capsule sweeps.
         if (!pathEmpty && args.pathOrigin == PathOrigin::Navmesh && !args.flags.isSmooth() &&
             !args.flags.flying && !args.flags.falling && args.knockbackTimes.empty() &&
-            GroundBotMaySettle(unit) && !unit.GetMotionMaster()->IsBotKnockback())
+            // A shallow-water start must not suppress dry stairs later in the path.
+            GroundBotMaySettle(unit, true) && !unit.GetMotionMaster()->IsBotKnockback())
         {
+            std::vector<size_t> above;
             for (size_t i = 1; i < args.path.size(); ++i)
             {
                 auto point = args.path[i];
-                if (!GroundBotFootZ(unit, point.x, point.y, point.z))
+                bool elevated = false;
+                if (!GroundBotFootZ(unit, point.x, point.y, point.z, &elevated))
+                {
+                    if (elevated)
+                        above.push_back(i);
                     continue;
+                }
                 if (!MovementSegmentClear(unit, args.path[i - 1], point) ||
                     (i + 1 < args.path.size() && !MovementSegmentClear(unit, point, args.path[i + 1])))
                     continue;
@@ -610,6 +686,19 @@ namespace Movement
                         continue;
                 }
                 args.path[i] = point;
+            }
+            // Insert backwards to preserve earlier indices and fixed endpoints.
+            while (!above.empty() && !args.flags.cyclic && args.pathPointIds.empty())
+            {
+                size_t const last = above.back() + 1;
+                size_t first;
+                do
+                {
+                    first = above.back() - 1;
+                    above.pop_back();
+                } while (!above.empty() && above.back() == first);
+                if (last < args.path.size())
+                    FitGroundCorner(unit, args.path, first, last);
             }
         }
 

@@ -15,7 +15,7 @@ namespace Movement
 
     // Server-driven players have no client to settle their feet after a spline.
     // Keep this separate from scripted creature placement and client movement.
-    inline bool GroundBotMaySettle(Unit& unit)
+    inline bool GroundBotMaySettle(Unit& unit, bool allowWading = false)
     {
 #ifdef ENABLE_PLAYERBOTS
         if (!unit.IsPlayer() || static_cast<Player&>(unit).isRealPlayer() || !unit.IsAlive() || !unit.IsInWorld())
@@ -25,7 +25,8 @@ namespace Movement
             MOVEFLAG_SWIMMING | MOVEFLAG_WATERWALKING | MOVEFLAG_FLYING | MOVEFLAG_LEVITATING | MOVEFLAG_HOVER | MOVEFLAG_ONTRANSPORT);
         if (player.IsBeingTeleported() || player.IsTaxiFlying() || player.IsLaunched() ||
             unit.GetTransport() || unit.GetTransportInfo() || unit.IsFlying() || unit.IsLevitating() || unit.IsHovering() ||
-            unit.IsInWater() || unit.m_movementInfo.HasMovementFlag(special) || unit.movespline->IsFalling())
+            (unit.IsInWater() && (!allowWading || unit.ShouldSwimAtCurrentPosition())) ||
+            unit.m_movementInfo.HasMovementFlag(special) || unit.movespline->IsFalling())
             return false;
         MotionMaster const& motion = *unit.GetMotionMaster();
         if (!motion.empty())
@@ -94,10 +95,14 @@ namespace Movement
 
     // Only correct mesh rounding on a dry walking surface. Larger drops
     // belong to falling, and the first spline vertex is the live position.
-    inline bool GroundBotFootZ(Unit& unit, float x, float y, float& z)
+    inline bool GroundBotFootZ(Unit& unit, float x, float y, float& z, bool* above = nullptr)
     {
         float floor;
-        if (!GroundBotSupportZ(unit, x, y, z, floor) || std::fabs(floor - z) > MinFallDistance ||
+        if (!GroundBotSupportZ(unit, x, y, z, floor))
+            return false;
+        if (above)
+            *above = z - floor > MinFallDistance;
+        if (std::fabs(floor - z) > MinFallDistance ||
             std::fabs(floor - z) <= 0.01f || unit.GetTerrain()->IsInWater(x, y, z) ||
             unit.GetTerrain()->IsInWater(x, y, floor))
             return false;
