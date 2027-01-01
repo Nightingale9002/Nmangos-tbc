@@ -27,6 +27,7 @@
 #include "World/World.h"
 #include "Movement/MoveSpline.h"
 #include "Movement/MovementCollision.h"
+#include "MotionGenerators/WaterPath.h"
 #include "Maps/GridMap.h"
 #include "Maps/MapManager.h"
 #include "Grids/GridNotifiers.h"
@@ -560,7 +561,7 @@ void ChaseMovementGenerator::FanOut(Unit& owner)
     }
 }
 
-namespace
+namespace Movement
 {
     // An underwater straight chase can dive into the seabed when the target is
     // far from shore: subdivide the swim line and keep every intermediate point
@@ -568,7 +569,7 @@ namespace
     // terrain instead of clipping through it (and getting stuck underground).
     // Return true when only a prefix is swimmable. Never launch a duplicate
     // start point when the fish is already at the edge.
-    bool RefineWaterPath(Unit& owner, PointsArray& path, bool pureSwimmer)
+    bool RefineWaterPath(Unit const& owner, PointsArray& path, bool pureSwimmer)
     {
         if (path.size() < 2)
             return false;
@@ -865,7 +866,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     // far from shore: refine the swim line so it follows the terrain instead of
     // clipping through it.
     if (ownerInWater && !pureSwimmer)
-        RefineWaterPath(owner, this->i_path->getPath(), false);
+        Movement::RefineWaterPath(owner, this->i_path->getPath(), false);
 
     if (owner.IsDebuggingMovement())
     {
@@ -896,7 +897,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
         // the chaser is actually in water (the ownerInWater branch above already
         // refined the first calculate; this one re-refines after a re-calculate).
         if (ownerInWater && !pureSwimmer)
-            RefineWaterPath(owner, this->i_path->getPath(), false);
+            Movement::RefineWaterPath(owner, this->i_path->getPath(), false);
         if (this->i_path->getPathType() & PATHFIND_NOPATH)
         {
             // [PFDBG] chase gave up here (the unit will evade): is its own footing a
@@ -909,7 +910,7 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
     auto& path = this->i_path->getPath();
     Movement::RestoreSwimPathDepth(owner, path, G3D::Vector3(x, y, z));
     // Only the final chase path is authoritative after re-routing and depth restoration.
-    if (pureSwimmer && RefineWaterPath(owner, path, true))
+    if (pureSwimmer && Movement::RefineWaterPath(owner, path, true))
         this->i_path->setPathType(PATHFIND_INCOMPLETE);
     if (path.size() < 2)
     {

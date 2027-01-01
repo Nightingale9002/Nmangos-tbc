@@ -24,6 +24,7 @@
 #include "MotionGenerators/PfProbe.h"
 #include "MotionGenerators/GroundPathQuery.h"
 #include "Movement/MovementCollision.h"
+#include "MotionGenerators/WaterPath.h"
 #include "Log/Log.h"
 #include "World/World.h"
 #include "Entities/Transports.h"
@@ -128,6 +129,50 @@ bool PathFinder::calculate(float destX, float destY, float destZ, bool forceDest
     return calculate(Vector3(x, y, z), dest, forceDest, straightLine);
 }
 
+// IsInWater also covers wading. A shallow start must not grant new
+// terrain permissions when a partial shore path is retried.
+static bool HasSingleHabitat(Unit const* unit)
+{
+    return unit && unit->GetTypeId() == TYPEID_UNIT && !unit->CanFly() &&
+        !unit->GetTransport() && !unit->GetTransportInfo() &&
+        !unit->m_movementInfo.HasMovementFlag(MOVEFLAG_WATERWALKING) &&
+        unit->CanWalk() != unit->CanSwim();
+}
+
+// Polygon filtering cannot constrain projected endpoints or straight
+// segments. Random movement discards a clipped choice, directed movement
+// can still approach the shore along the valid prefix.
+static bool TrimHabitatPath(Unit const* unit, PointsArray& path)
+{
+    if (!HasSingleHabitat(unit) || path.size() < 2)
+        return false;
+
+    if (unit->CanSwim())
+        return Movement::RefineWaterPath(*unit, path, true);
+
+    auto const* terrain = unit->GetTerrain();
+    float const depth = unit->GetCollisionHeight();
+    for (size_t i = 1; i < path.size(); ++i)
+    {
+        Vector3 const from = path[i - 1];
+        Vector3 const delta = path[i] - from;
+        int const steps = std::max(1, int(std::ceil(std::hypot(delta.x, delta.y))));
+        for (int j = 1; j <= steps; ++j)
+        {
+            Vector3 const p = from + delta * (float(j) / steps);
+            GridMapLiquidData liquid;
+            if (!terrain->IsSwimmable(p.x, p.y, p.z, depth, &liquid) || p.z > liquid.level + 0.2f)
+                continue;
+
+            path.resize(i);
+            if (j > 1)
+                path.push_back(from + delta * (float(j - 1) / steps));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool forceDest/* = false*/, bool straightLine/* = false*/)
 {
     m_pathExecutable = false;
@@ -199,7 +244,22 @@ bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool force
 #endif
         DEBUG_FILTER_LOG(LOG_FILTER_PATHFINDING, "++ PathFinder::calculate() for %u \n", m_sourceUnit->GetGUIDLow());
 
-    // make sure navMesh works - we can run on map w/o mmap
+    auto constrainHabitat = [&]()
+    {
+        if (!TrimHabitatPath(m_sourceUnit, m_pathPoints))
+            return;
+        if (m_pathPoints.size() < 2 || (m_type & PATHFIND_NOPATH))
+        {
+            m_pathPoints.clear();
+            m_type = PATHFIND_NOPATH;
+            m_pathExecutable = false;
+            setActualEndPosition(start);
+            return;
+        }
+        m_type = PATHFIND_INCOMPLETE;
+        setActualEndPosition(m_pathPoints.back());
+    };
+
     // check if the start and end point have a .mmtile loaded (can we pass via not loaded tile on the way?)
     if (!m_navMesh || !m_navMeshQuery || !HaveTile(start) || !HaveTile(dest))
     {
@@ -231,33 +291,40 @@ bool PathFinder::calculate(Vector3 const& start, Vector3 const& dest, bool force
                 // [感知层 2026-10-19] 每个 map 只报一次：`target reachable` 这类感知值会每 2 秒
                 //   对一个 bot 求一次值，真没提取 mmap 的地图会把这里刷成每 bot 每 2 秒一条。
                 {
+                    static std::mutex reportMutex;
+                    std::lock_guard<std::mutex> guard(reportMutex);
                     static std::set<uint32> sNoMmapReportedMaps;
                     if (sNoMmapReportedMaps.insert(m_defaultMapId).second)
                     {
-                        sLog.outError("[PATH-NOMMAP] map=%u start=(%.1f,%.1f) dest=(%.1f,%.1f) ignorePF=%d -> no mmap, refusing straight shortcut"
+                        sLog.outError("[PATH-NOMMAP] map=%u start=(%.1f,%.1f) dest=(%.1f,%.1f) ignorePF=%d source=%s mesh=%d query=%d tiles=%d/%d transport=%d -> refusing straight shortcut"
                                       " (this map will not be reported again)",
-                                      m_defaultMapId, start.x, start.y, dest.x, dest.y, ignorePf ? 1 : 0);
+                                      m_defaultMapId, start.x, start.y, dest.x, dest.y, ignorePf ? 1 : 0,
+                                      m_sourceUnit ? m_sourceUnit->GetGuidStr().c_str() : "none",
+                                      int(m_navMesh != nullptr), int(m_navMeshQuery != nullptr),
+                                      int(HaveTile(start)), int(HaveTile(dest)), int(m_sourceUnit && m_sourceUnit->GetTransport()));
                     }
                 }
                 m_pathPoints.clear();
                 m_type = PathType(PATHFIND_NOPATH);
                 return true;
             }
-        }
 
-        // 同格 / 非陆地（飞/游）/ ignorePF ⇒ 保留上游的直连行为
-        PFDBG_MSG(m_sourceUnit, "NO tile: navMesh=%d query=%d ignorePF=%d haveStartTile=%d haveEndTile=%d -> BuildShortcut NORMAL|NOT_USING",
-                  m_navMesh ? 1 : 0, m_navMeshQuery ? 1 : 0, ignorePf ? 1 : 0,
-                  HaveTile(start) ? 1 : 0, HaveTile(dest) ? 1 : 0);
-        PfProbe::PfProbeAt(m_sourceUnit, dest.x, dest.y, dest.z, "pf-no-tile-dest");
-        BuildShortcut();
-        m_type = PathType(PATHFIND_NORMAL | PATHFIND_NOT_USING_PATH);
-        return true;
+            // Only a still-missing same-cell tile may use the legacy shortcut.
+            PFDBG_MSG(m_sourceUnit, "NO tile: navMesh=%d query=%d ignorePF=%d haveStartTile=%d haveEndTile=%d -> BuildShortcut NORMAL|NOT_USING",
+                      m_navMesh ? 1 : 0, m_navMeshQuery ? 1 : 0, ignorePf ? 1 : 0,
+                      HaveTile(start) ? 1 : 0, HaveTile(dest) ? 1 : 0);
+            PfProbe::PfProbeAt(m_sourceUnit, dest.x, dest.y, dest.z, "pf-no-tile-dest");
+            BuildShortcut();
+            m_type = PathType(PATHFIND_NORMAL | PATHFIND_NOT_USING_PATH);
+            constrainHabitat();
+            return true;
+        }
     }
 
     updateFilter();
 
     BuildPolyPath(start, dest);
+    constrainHabitat();
 
     // ConstrainGroundPath deliberately excludes swimmers. A real water
     // corridor needs its own admission before a bot can swim back to shore.
@@ -1673,6 +1740,9 @@ void PathFinder::createFilter()
 
 void PathFinder::updateFilter()
 {
+    if (HasSingleHabitat(m_sourceUnit))
+        return;
+
     // allow creatures to cheat and use different movement types if they are moved
     // forcefully into terrain they can't normally move in
     if (m_sourceUnit && (m_sourceUnit->IsInWater() || m_sourceUnit->IsUnderwater()))
@@ -2128,14 +2198,14 @@ void PathFinder::ComputePathToRandomPoint(Vector3 const& startPoint, float maxRa
     setStartPosition(currPos);
     setEndPosition(endPoint);
 
-    // make sure navMesh works - we can run on map w/o mmap
     // check if the start and end point have a .mmtile loaded (can we pass via not loaded tile on the way?)
     if (!m_navMesh || !m_navMeshQuery || m_sourceUnit->hasUnitState(UNIT_STAT_IGNORE_PATHFINDING) ||
         !HaveTile(currPos) || !HaveTile(endPoint))
     {
         BuildShortcut();
         m_type = PathType(PATHFIND_NORMAL | PATHFIND_SHORTCUT);
-        //sLog.outString("PathFinder::GetPathToRandomPoint> Shortcut for %s\n", m_sourceUnit->GetGuidStr().c_str());
+        if (TrimHabitatPath(m_sourceUnit, m_pathPoints))
+            m_type = PATHFIND_NOPATH;
         return;
     }
 
@@ -2256,6 +2326,8 @@ void PathFinder::ComputePathToRandomPoint(Vector3 const& startPoint, float maxRa
     {
         BuildShortcut();
     }
+    if (!(m_type & PATHFIND_NOPATH) && TrimHabitatPath(m_sourceUnit, m_pathPoints))
+        m_type = PATHFIND_NOPATH;
 }
 
 bool PathFinder::inRangeYZX(const float* v1, const float* v2, float r, float h) const

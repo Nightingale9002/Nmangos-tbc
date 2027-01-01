@@ -731,9 +731,10 @@ GridMap* TerrainInfo::Load(const uint32 x, const uint32 y, bool mapOnly /*= fals
     // reference grid as a first step
     RefGrid(x, y);
 
-    // quick check if GridMap already loaded
+    // Area lookups can cache only the .map. A grid created for movement
+    // needs the same upgrade to full terrain as GetGrid(..., false).
     GridMap* pMap = m_GridMaps[x][y];
-    if (!pMap)
+    if (!pMap || (!mapOnly && !pMap->IsFullyLoaded()))
     {
         pMap = LoadMapAndVMap(x, y, mapOnly);
         m_GridMapsLoadAttempted[x][y] = true;

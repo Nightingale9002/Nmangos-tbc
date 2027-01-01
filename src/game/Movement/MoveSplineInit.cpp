@@ -68,7 +68,11 @@ namespace Movement
     {
         MovebyPath(path.getPath(), path.IsPathExecutable() ? PathOrigin::Navmesh : PathOrigin::Unverified,
             path.IsPathComplete(), path_offset);
-        if (GroundBotMaySettle(unit))
+        // An empty rejected route is not a facing-only move. Launch would
+        // otherwise substitute the current position and report arrival.
+        if (unit.IsCreature() && path.getPath().empty() && (path.getPathType() & PATHFIND_NOPATH))
+            m_pathRejected = true;
+        else if (GroundBotMaySettle(unit))
             m_pathRejected = !path.IsPathExecutable();
     }
 
