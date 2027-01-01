@@ -433,6 +433,11 @@ namespace Movement
             // unit.IsInWater() gate. Amphibious / water units get per-point handling.
             if (unit.IsInWater() || canSwim)
             {
+                bool const amphibious = unit.IsCreature() && canSwim && unit.CanWalk() &&
+                    !unit.CanFly() && !walkInWater && !args.flags.isSmooth();
+                // The swim-to-walk speed change can rebuild the last leg after the
+                // creature is already dry. Keep generated ground paths on support too.
+                bool const settlePath = amphibious && (args.pathOrigin == PathOrigin::Navmesh || unit.IsInWater());
                 bool sawUnderwater = false;
                 Map const* map = unit.GetMap();
                 auto terrain = map->GetTerrain();
@@ -453,7 +458,20 @@ namespace Movement
                             && !terrain->IsInWater(p.x, p.y, support))
                             p.z = support;
                     }
+                    // Keep the map collision surface (including dynamic objects).
+                    // GetWaterLevel overwrites groundZ with the static liquid bottom.
+                    float const support = groundZ;
                     float waterLevel = terrain->GetWaterLevel(p.x, p.y, p.z, &groundZ);
+                    // A swimmer can re-path on the last shallow step. On the bank
+                    // neither the mesh offset nor the swimming floor margin belongs
+                    // under its feet. Reject distant layers at bridges and WMO seams.
+                    if ((settlePath || (amphibious && sawUnderwater)) &&
+                        std::fabs(p.z - support) <= 1.5f &&
+                        (waterLevel <= INVALID_HEIGHT || waterLevel - support <= unit.GetSwimStartDepth()))
+                    {
+                        p.z = support;
+                        continue;
+                    }
                     if (waterLevel <= INVALID_HEIGHT)
                         continue;                                   // no liquid here
                     if (walkInWater || !canSwim)
