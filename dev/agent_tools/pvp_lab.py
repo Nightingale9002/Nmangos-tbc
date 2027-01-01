@@ -19,7 +19,7 @@ DEFAULT_RUNTIME = LOCAL_TMP / "pvp_lab_v1"
 DEFAULT_DATA = REPO.parent / "x64_Debug"
 DEFAULT_BUILD = REPO.parent / "build1/bin/x64_Release"
 LAB_SCHEMA = {"Login": "nmpvp_realmd_v1", "World": "nmpvp_world_v1",
-              "Character": "nmpvp_characters_v1"}
+              "Character": "nmpvp_characters_v1", "Logs": "nmpvp_logs_v1"}
 REALM_PORT, WORLD_PORT = 13724, 18086
 MAPS = (
     ("nagrand", 559, 4, (929, 936)),
@@ -28,7 +28,7 @@ MAPS = (
     ("gurubashi_open", 0, None, ()),
 )
 SERVER_VERSION = {"Login": "realmd_db_version", "World": "db_version",
-                  "Character": "character_db_version"}
+                  "Character": "character_db_version", "Logs": "logs_db_version"}
 
 
 def safe_id(name):

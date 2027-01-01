@@ -2347,8 +2347,11 @@ class Unit : public WorldObject
             return SPELL_AURA_PROC_CANT_TRIGGER;
         }
 
-        void SetLastManaUse() { m_lastManaUseTimer = 5000; }
-        bool IsUnderLastManaUseEffect() const { return m_lastManaUseTimer != 0 && m_lastManaUseTimer != 5000; }
+        void SetLastManaUse() { m_lastManaUseTimer = Combat::ManaUseWindowMs; }
+        bool IsUnderLastManaUseEffect() const { return Combat::RecentManaUse(m_lastManaUseTimer); }
+        uint32 GetLastManaUseRemaining() const { return m_lastManaUseTimer; }
+        uint32 GetRegenElapsed() const { return m_regenTimer; }
+        uint32 GetSplineSyncRemaining() const { return m_movesplineTimer.GetExpiry(); }
 
         void SetContestedPvP(Player* attackedPlayer = nullptr);
 

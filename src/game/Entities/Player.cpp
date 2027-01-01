@@ -18,6 +18,7 @@
 
 #include "Spells/PlayerSpellTiming.h"
 #include "Spells/CombatRage.h"
+#include "Combat/PlayerRegeneration.h"
 #include "Entities/Player.h"
 #include "Entities/GemConditions.h"
 #include "Tools/Language.h"
@@ -2451,25 +2452,12 @@ void Player::Regenerate(Powers power, uint32 diff)
         {
             bool recentCast = IsUnderLastManaUseEffect();
             float ManaIncreaseRate = sWorld.getConfig(CONFIG_FLOAT_RATE_POWER_MANA);
-            if (recentCast)
-            {
-                // Mangos Updates Mana in intervals of 2s, which is correct
-                addvalue = GetFloatValue(PLAYER_FIELD_MOD_MANA_REGEN_INTERRUPT) *  ManaIncreaseRate * uint32(float(diff) / 1000);
-            }
-            else
-            {
-                addvalue = GetFloatValue(PLAYER_FIELD_MOD_MANA_REGEN) * ManaIncreaseRate * uint32(float(diff) / 1000);
-            }
+            auto field = recentCast ? PLAYER_FIELD_MOD_MANA_REGEN_INTERRUPT : PLAYER_FIELD_MOD_MANA_REGEN;
+            addvalue = Combat::ManaRegeneration(GetFloatValue(field), ManaIncreaseRate, diff);
         }   break;
         case POWER_RAGE:                                    // Regenerate rage
         {
-            float RageDecreaseRate = sWorld.getConfig(CONFIG_FLOAT_RATE_POWER_RAGE_LOSS);
-            addvalue = uint32(float(diff) / 200) * 2.5 * RageDecreaseRate; // decay 2.5 rage per 2 seconds
-
-            AuraList const& ModPowerRegenPCTAuras = GetAurasByType(SPELL_AURA_MOD_POWER_REGEN_PERCENT);
-            for (auto ModPowerRegenPCTAura : ModPowerRegenPCTAuras)
-                if (ModPowerRegenPCTAura->GetModifier()->m_miscvalue == int32(power))
-                    addvalue *= (ModPowerRegenPCTAura->GetModifier()->m_amount + 100) / 100.0f;
+            addvalue = Combat::RageDecay(*this, diff);
         }   break;
         case POWER_ENERGY:                                  // Regenerate energy
         {
@@ -2506,34 +2494,7 @@ void Player::RegenerateHealth(uint32 diff)
 
     if (curValue >= maxValue) return;
 
-    float HealthIncreaseRate = sWorld.getConfig(CONFIG_FLOAT_RATE_HEALTH);
-
-    float addvalue = 0.0f;
-
-    // normal regen case (maybe partly in combat case)
-    if (!IsInCombat() || HasAuraType(SPELL_AURA_MOD_REGEN_DURING_COMBAT))
-    {
-        addvalue = OCTRegenHPPerSpirit() * HealthIncreaseRate;
-        if (!IsInCombat())
-        {
-            AuraList const& mModHealthRegenPct = GetAurasByType(SPELL_AURA_MOD_HEALTH_REGEN_PERCENT);
-            for (auto i : mModHealthRegenPct)
-                addvalue *= (100.0f + i->GetModifier()->m_amount) / 100.0f;
-        }
-        else if (HasAuraType(SPELL_AURA_MOD_REGEN_DURING_COMBAT))
-            addvalue *= GetTotalAuraModifier(SPELL_AURA_MOD_REGEN_DURING_COMBAT) / 100.0f;
-
-        if (!IsStandState())
-            addvalue *= 1.5;
-    }
-
-    // always regeneration bonus (including combat)
-    addvalue += GetTotalAuraModifier(SPELL_AURA_MOD_HEALTH_REGEN_IN_COMBAT);
-
-    if (addvalue < 0)
-        addvalue = 0;
-
-    ModifyHealth(int32(addvalue * float(diff) / 1000));
+    ModifyHealth(Combat::HealthRegeneration(*this, IsInCombat(), diff));
 }
 
 Creature* Player::GetNPCIfCanInteractWith(ObjectGuid guid, uint32 npcflagmask)

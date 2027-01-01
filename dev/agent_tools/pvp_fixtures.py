@@ -51,7 +51,7 @@ PAIRINGS = (
 SEEDS = (101,211,307,401)
 
 
-def talent_fixtures(data, conf):
+def talent_fixtures(data, conf, profiles=PROFILES, items=ITEMS, *, catalog=False):
     tabs = {}
     for raw in dbc_rows(data/"dbc/TalentTab.dbc"):
         values=struct.unpack_from("<22I",raw)
@@ -59,7 +59,7 @@ def talent_fixtures(data, conf):
     talents=[struct.unpack_from("<21I",raw) for raw in dbc_rows(data/"dbc/Talent.dbc")]
     text=conf.read_text(encoding="utf-8-sig")
     out={}
-    for key,(cls,index,race,must) in PROFILES.items():
+    for key,(cls,index,race,must) in profiles.items():
         # Some config files contain older duplicate entries. The first PvP class/index
         # must resolve to exactly one distinct legal level-70 candidate under TBC DBC.
         candidates=set(re.findall(rf"^AiPlayerbot\.PremadeSpecLink\.{cls}\.{index}\.70\s*=\s*([0-5-]+)",text,re.M))
@@ -91,7 +91,10 @@ def talent_fixtures(data, conf):
             legal.append(dict(class_id=cls, race_id=race, level=70,
                               premade=f"{cls}.{index}", points=list(map(sum,ranks)),
                               encoded=link, talent_ranks={i:v[0] for i,v in alloc.items()},
-                              locked_slots=dict(zip(SLOTS,ITEMS[cls]))))
+                              locked_slots=dict(zip(SLOTS,items.get(cls,())))))
+        if catalog:
+            out[key]=legal
+            continue
         if len(legal)!=1:
             raise ValueError(f"Fixture {key} has {len(legal)} legal builds matching required TBC spells")
         out[key]=legal[0]

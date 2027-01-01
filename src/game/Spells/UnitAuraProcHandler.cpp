@@ -24,6 +24,10 @@
 #include "Entities/Unit.h"
 #include "Spells/Spell.h"
 #include "Spells/SpellAuras.h"
+#include "Spells/CombatFrozen.h"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/PvPDuelControl.h"
+#endif
 #include "Entities/Totem.h"
 #include "Entities/Creature.h"
 #include "DBScripts/ScriptMgr.h"
@@ -813,7 +817,14 @@ Unit::SpellProcEventTriggerCheck Unit::IsTriggeredAtSpellProcEvent(ProcExecution
     if (!canProc[EFFECT_INDEX_0] && !canProc[EFFECT_INDEX_1] && !canProc[EFFECT_INDEX_2])
         return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_FAILED;
 
-    if (roll_chance_f(chance))
+    double rawChanceRoll=rand_chance();
+#ifdef ENABLE_PLAYERBOTS
+    if (pvp_duel_control::peer.load(std::memory_order_relaxed) && data.spellInfo && IsPlayer() &&
+        data.victim && data.victim->IsPlayer() && (spellProto->EffectTriggerSpell[0]==12536 || spellProto->EffectTriggerSpell[0]==12579))
+        pvp_duel_control::damage.Observe({GetGUIDLow(),data.victim->GetGUIDLow(),data.spellInfo->Id,
+            "proc",int(spellProto->Id),0,100,rawChanceRoll});
+#endif
+    if (chance>rawChanceRoll)
         return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_OK;
     else
         return SpellProcEventTriggerCheck::SPELL_PROC_TRIGGER_ROLL_FAILED;
@@ -1385,13 +1396,11 @@ SpellAuraProcResult Unit::HandleDummyAuraProc(ProcExecutionData& data)
                 if (!(GetAllSpellMechanicMask(spellInfo) & IMMUNE_TO_ROOT_AND_STUN_MASK))
                     return SPELL_AURA_PROC_FAILED;
 
-                switch (dummySpell->Id)
+                triggered_spell_id = Combat::SecondWindProc(dummySpell->Id);
+                if (!triggered_spell_id)
                 {
-                    case 29838: triggered_spell_id = 29842; break;
-                    case 29834: triggered_spell_id = 29841; break;
-                    default:
-                        sLog.outError("Unit::HandleDummyAuraProc: non handled spell id: %u (SW)", dummySpell->Id);
-                        return SPELL_AURA_PROC_FAILED;
+                    sLog.outError("Unit::HandleDummyAuraProc: non handled spell id: %u (SW)", dummySpell->Id);
+                    return SPELL_AURA_PROC_FAILED;
                 }
 
                 target = this;
@@ -2942,9 +2951,14 @@ SpellAuraProcResult Unit::HandleRemoveByDamageChanceProc(ProcExecutionData& data
     if (triggeredByAura->GetSpellProto()->Id == 46102) // does not follow this logic
         return SPELL_AURA_PROC_OK;
     // The chance to dispel an aura depends on the damage taken with respect to the casters level.
-    uint32 max_dmg = GetLevel() > 8 ? 25 * GetLevel() - 150 : 50;
-    float chance = float(damage) / max_dmg * 100.0f;
-    if (roll_chance_f(chance))
+    float chance = Combat::DamageBreakChance(GetLevel(), damage);
+    double draw=rand_chance();
+#ifdef ENABLE_PLAYERBOTS
+    if (pvp_duel_control::peer.load(std::memory_order_relaxed) && IsPlayer() && triggeredByAura->GetCasterGuid().IsPlayer())
+        pvp_duel_control::damage.Observe({triggeredByAura->GetCasterGuid().GetCounter(),GetGUIDLow(),triggeredByAura->GetId(),
+            "break",0,0,100,draw});
+#endif
+    if (chance>draw)
     {
         RemoveAurasByCasterSpell(triggeredByAura->GetId(), triggeredByAura->GetCasterGuid());
         return SPELL_AURA_PROC_OK;

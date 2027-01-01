@@ -17,6 +17,7 @@
  */
 
 #include "MoveSpline.h"
+#include "LinearSegment.h"
 #include <sstream>
 #include <algorithm>
 #include "Log/Log.h"
@@ -34,10 +35,8 @@ namespace Movement
             return blockedPosition;
         MANGOS_ASSERT(Initialized());
 
-        float u = 1.f;
         int32 seg_time = spline.length(point_Idx, point_Idx + 1);
-        if (seg_time > 0)
-            u = (time_passed - spline.length(point_Idx)) / (float)seg_time;
+        float u = SegmentProgress(time_passed - spline.length(point_Idx), seg_time);
         Location c;
         spline.evaluate_percent(point_Idx, u, c);
 
@@ -97,7 +96,7 @@ namespace Movement
         int32 time;
         inline int32 operator()(Spline<int32>& s, int32 i)
         {
-            time += (s.SegLength(i) * velocityInv);
+            time = SegmentEnd(time, s.SegLength(i), velocityInv);
             return time;
         }
     };

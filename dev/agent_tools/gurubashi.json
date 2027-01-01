@@ -1,7 +1,16 @@
 {
   "actors": [
-    {"guid":3, "actions":[27088,27072,30455], "items":[22829]},
-    {"guid":1, "actions":[6554,30330], "items":[22829], "stanceSpell":2458}
+    {"guid":3, "actions":[27088,27072,30455], "items":[22829], "reserveItems":[23737,32413], "requiredSkills":[95,136,415,202]},
+    {"guid":1, "actions":[6554,30330,25212,25275], "items":[22829], "stanceSpell":2458, "stanceOptions":[2457,71,2458], "reserveItems":[23737,32413], "requiredSkills":[95,172,293,202]}
+  ],
+  "expert": [
+    [["heal",0,22829,50],["cover",0],["frozen",0,30455],["control",0,27088],
+     ["throw",0,32413,7],["ranged",0,27072,18],["kite",0,16],["cast",0,27072],
+     ["cast",0,30455],["chase_if_empty",0],["swing",0]],
+    [["charge_stance",1,2458,25275],["counter_stance",1,2458,7],["guard",1,71,35],["stance",1,2457],
+     ["cast",1,25275],
+     ["interrupt",1,6554],["snare",1,25212],["cover",1],["throw",1,32413,10],
+     ["chase",1],["swing",1],["cast",1,30330],["heal",1,22829,50]]
   ],
   "script": [
     ["chase", 1],

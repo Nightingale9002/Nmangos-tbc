@@ -17,6 +17,8 @@
  */
 
 #include "Spells/CombatMath.h"
+#include "Combat/CombatTimers.h"
+#include "Spells/CombatSpellHit.h"
 #include "Entities/Unit.h"
 #include "Util/CallerAddress.h"
 #include "Log/Log.h"
@@ -60,8 +62,10 @@
 #include "Anticheat/Anticheat.hpp"
 #include "Spells/SpellStacking.h"
 #include "Combat/CombatLogRecorder.h"
+#include "Combat/CombatReach.h"
 #ifdef ENABLE_PLAYERBOTS
 #include "playerbot/PartyControl.h"
+#include "playerbot/PvPDuelControl.h"
 #endif
 
 #ifdef BUILD_METRICS
@@ -973,7 +977,7 @@ bool Unit::CanReachWithMeleeAttack(Unit const* pVictim, float flat_mod /*= 0.0f*
     if (IsPlayerControlled())
     {
         float dz = GetPositionZ() - pVictim->GetPositionZ();
-        return dx * dx + dy * dy + dz * dz < reach* reach;
+        return Combat::WithinMeleeReach(dx,dy,dz,reach);
     }
 
     return dx * dx + dy * dy < reach* reach;
@@ -2845,8 +2849,7 @@ void Unit::CalculateDamageAbsorbAndResist(Unit* caster, SpellSchoolMask schoolMa
 
         // currentAbsorb - damage can be absorbed by shield
         // If need absorb less damage
-        if (remainingDamage < currentAbsorb)
-            currentAbsorb = remainingDamage;
+        currentAbsorb = Combat::SchoolAbsorb(remainingDamage, currentAbsorb);
 
         bool preventedDeath = preventDeathAura != nullptr;
         bool dropCharge = true;
@@ -3268,21 +3271,7 @@ void Unit::SendMeleeAttackStop(const Unit& victim) const
 
 SpellMissInfo Unit::MeleeSpellHitResult(Unit* pVictim, SpellEntry const* spellInfo, uint32* heartbeatResistChance/* = nullptr*/)
 {
-    Die<UnitCombatDieSide, UNIT_COMBAT_DIE_HIT, NUM_UNIT_COMBAT_DIE_SIDES> die;
-    die.set(UNIT_COMBAT_DIE_MISS, CalculateSpellMissChance(pVictim, SPELL_SCHOOL_MASK_NORMAL, spellInfo));
-    die.set(UNIT_COMBAT_DIE_RESIST, CalculateSpellResistChance(pVictim, SPELL_SCHOOL_MASK_NORMAL, spellInfo));
-    if (pVictim->CanReactOnAbility(spellInfo))
-    {
-        const WeaponAttackType attackType = GetWeaponAttackType(spellInfo);
-        if (pVictim->CanDodgeAbility(this, spellInfo))
-            die.set(UNIT_COMBAT_DIE_DODGE, pVictim->CalculateEffectiveDodgeChance(this, attackType, spellInfo));
-        if (pVictim->CanParryAbility(this, spellInfo))
-            die.set(UNIT_COMBAT_DIE_PARRY, pVictim->CalculateEffectiveParryChance(this, attackType, spellInfo));
-        if (pVictim->CanDeflectAbility(this, spellInfo))
-            die.set(UNIT_COMBAT_DIE_DEFLECT, pVictim->CalculateAbilityDeflectChance(this, spellInfo));
-        if (pVictim->CanBlockAbility(this, spellInfo, true))
-            die.set(UNIT_COMBAT_DIE_BLOCK, pVictim->CalculateEffectiveBlockChance(this, attackType, spellInfo));
-    }
+    auto die = Combat::MeleeSpellDie(this,pVictim,spellInfo);
     DEBUG_FILTER_LOG(LOG_FILTER_COMBAT, "MeleeSpellHitResult: New ability hit die: %u [MISS:%u, RESIST:%u, DODGE:%u, PARRY:%u, DEFLECT:%u, BLOCK:%u]", spellInfo->Id,
                      die.chance[UNIT_COMBAT_DIE_MISS], die.chance[UNIT_COMBAT_DIE_RESIST], die.chance[UNIT_COMBAT_DIE_DODGE],
                      die.chance[UNIT_COMBAT_DIE_PARRY], die.chance[UNIT_COMBAT_DIE_DEFLECT], die.chance[UNIT_COMBAT_DIE_BLOCK]);
@@ -3292,30 +3281,22 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* pVictim, SpellEntry const* spellIn
         *heartbeatResistChance = (die.chance[UNIT_COMBAT_DIE_RESIST] + die.chance[UNIT_COMBAT_DIE_MISS]);
 
     const uint32 random = urand(1, 10000);
+#ifdef ENABLE_PLAYERBOTS
+    if (pvp_duel_control::peer.load(std::memory_order_relaxed) && IsPlayer() && pVictim->IsPlayer())
+        pvp_duel_control::damage.Observe({GetGUIDLow(),pVictim->GetGUIDLow(),spellInfo->Id,"hit",0,1,10000,double(random)});
+#endif
     const UnitCombatDieSide side = die.roll(random);
     if (side != UNIT_COMBAT_DIE_HIT)
         DEBUG_FILTER_LOG(LOG_FILTER_COMBAT, "MeleeSpellHitResult: Rolled %u, result: %s (chance %u)", random, UnitCombatDieSideText(side), die.chance[side]);
-    switch (uint32(side))
-    {
-        case UNIT_COMBAT_DIE_MISS:      return SPELL_MISS_MISS;
-        case UNIT_COMBAT_DIE_RESIST:    return SPELL_MISS_RESIST;
-        case UNIT_COMBAT_DIE_DODGE:     return SPELL_MISS_DODGE;
-        case UNIT_COMBAT_DIE_PARRY:     return SPELL_MISS_PARRY;
-        case UNIT_COMBAT_DIE_DEFLECT:   return SPELL_MISS_DEFLECT;
-        case UNIT_COMBAT_DIE_BLOCK:     return SPELL_MISS_BLOCK;
-    }
+    if (auto miss=Combat::AbilityMiss(side); miss!=SPELL_MISS_NONE)
+        return miss;
     DEBUG_FILTER_LOG(LOG_FILTER_COMBAT, "MeleeSpellHitResult: Rolled %u, result: HIT", random);
     return SPELL_MISS_NONE;
 }
 
 SpellMissInfo Unit::MagicSpellHitResult(Unit* pVictim, SpellEntry const* spellInfo, SpellSchoolMask schoolMask, uint32* heartbeatResistChance/* = nullptr*/)
 {
-    Die<UnitCombatDieSide, UNIT_COMBAT_DIE_HIT, NUM_UNIT_COMBAT_DIE_SIDES> die;
-    die.set(UNIT_COMBAT_DIE_RESIST, CalculateSpellResistChance(pVictim, schoolMask, spellInfo));
-    /* Deflect for spells is currently unused up until WotLK, commented out for performance
-    if (victim->CanDeflectAbility(this, spell))
-       die.set(UNIT_COMBAT_DIE_DEFLECT, victim->CalculateAbilityDeflectChance(this, spell));
-    */
+    auto die = Combat::MagicSpellDie(this,pVictim,spellInfo,schoolMask);
     DEBUG_FILTER_LOG(LOG_FILTER_COMBAT, "MagicSpellHitResult: New spell hit die: %u [RESIST:%u, DEFLECT:%u]", spellInfo->Id,
                      die.chance[UNIT_COMBAT_DIE_RESIST], die.chance[UNIT_COMBAT_DIE_DEFLECT]);
 
@@ -3324,14 +3305,15 @@ SpellMissInfo Unit::MagicSpellHitResult(Unit* pVictim, SpellEntry const* spellIn
         *heartbeatResistChance = (die.chance[UNIT_COMBAT_DIE_RESIST] + die.chance[UNIT_COMBAT_DIE_MISS]);
 
     const uint32 random = urand(1, 10000);
+#ifdef ENABLE_PLAYERBOTS
+    if (pvp_duel_control::peer.load(std::memory_order_relaxed) && IsPlayer() && pVictim->IsPlayer())
+        pvp_duel_control::damage.Observe({GetGUIDLow(),pVictim->GetGUIDLow(),spellInfo->Id,"hit",0,1,10000,double(random)});
+#endif
     const UnitCombatDieSide side = die.roll(random);
     if (side != UNIT_COMBAT_DIE_HIT)
         DEBUG_FILTER_LOG(LOG_FILTER_COMBAT, "MagicSpellHitResult: Rolled %u, result: %s (chance %u)", random, UnitCombatDieSideText(side), die.chance[side]);
-    switch (uint32(side))
-    {
-        case UNIT_COMBAT_DIE_RESIST:    return SPELL_MISS_RESIST;   // Pre-WotLK: magic resist and miss/hit are on the same die side
-        case UNIT_COMBAT_DIE_DEFLECT:   return SPELL_MISS_DEFLECT;
-    }
+    if (auto miss=Combat::AbilityMiss(side); miss!=SPELL_MISS_NONE)
+        return miss;
     DEBUG_FILTER_LOG(LOG_FILTER_COMBAT, "MagicSpellHitResult: Rolled %u, result: HIT", random);
     return SPELL_MISS_NONE;
 }
@@ -4438,6 +4420,16 @@ bool Unit::RollSpellCritOutcome(Unit* caster, const Unit* victim, SpellSchoolMas
         return true;
 
     const float chance = caster->CalculateSpellCritChance(victim, schoolMask, spell);
+#ifdef ENABLE_PLAYERBOTS
+    if (pvp_duel_control::peer.load(std::memory_order_relaxed) && caster->IsPlayer() && victim && victim->IsPlayer() && spell)
+    {
+        uint32 threshold=chance_u(chance);
+        if (!threshold) return false;
+        uint32 roll=urand(1,10000);
+        pvp_duel_control::damage.Observe({caster->GetGUIDLow(),victim->GetGUIDLow(),spell->Id,"crit",0,1,10000,double(roll)});
+        return threshold>roll;
+    }
+#endif
     return roll_chance_combat(chance);
 }
 
@@ -6743,7 +6735,10 @@ void Unit::CasterHitTargetWithSpell(Unit* realCaster, Unit* target, SpellEntry c
 
     if (realCaster->CanAttack(target))
     {
-        if (spellInfo->HasAttribute(SPELL_ATTR_EX2_NO_INITIAL_THREAT) && !spellInfo->HasAttribute(SPELL_ATTR_EX3_PVP_ENABLING))
+        static_assert(Combat::NoThreat == SPELL_ATTR_EX_NO_THREAT &&
+                      Combat::NoInitialThreat == SPELL_ATTR_EX2_NO_INITIAL_THREAT &&
+                      Combat::PvPEnabling == SPELL_ATTR_EX3_PVP_ENABLING, "Spell threat attributes changed");
+        if (Combat::IgnoreInitialThreat(spellInfo->AttributesEx2,spellInfo->AttributesEx3))
             return;
 
         // we want to change the stand state of each character if possible/required
@@ -11460,7 +11455,7 @@ void Unit::ApplyAttackTimePercentMod(WeaponAttackType att, float val, bool apply
     float newVal = GetFloatValue(static_cast<uint16>(UNIT_FIELD_BASEATTACKTIME) + static_cast<uint16>(att));
     uint32 attackTimer = getAttackTimer(att);
     int32 diff = newVal - oldVal;
-    setAttackTimer(att, diff < -int32(attackTimer) ? 0 : attackTimer + diff);
+    setAttackTimer(att, Combat::AdjustedSwingTimer(attackTimer,diff));
 }
 
 void Unit::ApplyCastTimePercentMod(float val, bool apply)
@@ -12199,10 +12194,7 @@ void Unit::OnRelocated()
 
 void Unit::UpdateSplineMovement(uint32 t_diff)
 {
-    enum
-    {
-        POSITION_UPDATE_DELAY = 400,
-    };
+    constexpr uint32 POSITION_UPDATE_DELAY = Movement::NativePositionDelayMs;
 
     if (movespline->Finalized())
     {

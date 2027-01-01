@@ -18,6 +18,7 @@
 
 #include "Spells/Scripts/SpellScript.h"
 #include "Spells/SpellMgr.h"
+#include "Spells/CombatFrozen.h"
 
 // 11170 - Shatter
 struct ShatterMage : public AuraScript
@@ -29,17 +30,8 @@ struct ShatterMage : public AuraScript
 
     void OnCritChanceCalculate(Aura* aura, Unit const* target, float& chance, SpellEntry const* /*spellInfo*/) const override
     {
-        switch (aura->GetModifier()->m_miscvalue)
-        {
-            // Shatter
-            case 849: if (target->isFrozen()) chance += 10.0f; break;
-            case 910: if (target->isFrozen()) chance += 20.0f; break;
-            case 911: if (target->isFrozen()) chance += 30.0f; break;
-            case 912: if (target->isFrozen()) chance += 40.0f; break;
-            case 913: if (target->isFrozen()) chance += 50.0f; break;
-            default:
-                break;
-        }
+        if (target->isFrozen())
+            chance += Combat::ShatterBonus(aura->GetModifier()->m_miscvalue);
     }
 };
 
@@ -110,8 +102,9 @@ struct IceLance : public SpellScript
             return;
 
         Unit* target = spell->GetUnitTarget();
-        if (target->isFrozen()) // does not affect damage taken modifiers per research
-            spell->SetDamageDoneModifier(3.f, EFFECT_INDEX_0);
+        float const modifier = Combat::IceLanceModifier(effIdx, target->isFrozen());
+        if (modifier != 1.f)
+            spell->SetDamageDoneModifier(modifier, EFFECT_INDEX_0);
     }
 };
 

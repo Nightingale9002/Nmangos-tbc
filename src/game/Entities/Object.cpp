@@ -17,6 +17,10 @@
  */
 
 #include "Spells/CombatMath.h"
+#include "Movement/LinearSegment.h"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/PvPDuelControl.h"
+#endif
 #include "Entities/Object.h"
 #include "Globals/SharedDefines.h"
 #include "Server/WorldPacket.h"
@@ -1625,12 +1629,7 @@ bool WorldObject::IsInRange3d(float x, float y, float z, float minRange, float m
 // Return angle in range 0..2*pi
 float WorldObject::GetAngleAt(float x, float y, float ox, float oy)
 {
-    float dx = (ox - x);
-    float dy = (oy - y);
-
-    float ang = std::atan2(dy, dx);                              // returns value between -Pi..Pi
-    ang = (ang >= 0) ? ang : 2 * M_PI_F + ang;
-    return ang;
+    return Movement::Bearing(x,y,ox,oy);
 }
 
 float WorldObject::GetAngle(float x, float y) const
@@ -1804,8 +1803,8 @@ void WorldObject::UpdateAllowedPositionZ(float x, float y, float& z, Map* atMap 
 
 void WorldObject::MovePositionToFirstCollision(Position& pos, float dist, float angle)
 {
-    float destX = pos.x + dist * cos(angle);
-    float destY = pos.y + dist * sin(angle);
+    float destX, destY;
+    Movement::OffsetPoint(pos.x,pos.y,dist,angle,destX,destY);
     float destZ = pos.z;
 
     GenericTransport* transport = GetTransport();
@@ -3196,7 +3195,16 @@ int32 WorldObject::CalculateSpellEffectValue(Unit const* target, SpellEntry cons
     basePoints = Combat::RollEffect(basePoints, baseDice, randomPoints, unitCaster ? basePointsPerLevel : 0.f,
         randomPointsPerLevel, unitCaster && basePointsPerLevel != 0.f ? int32(unitCaster->GetSpellRank(spellProto) / 5) : 0,
         spellProto->maxLevel, spellProto->baseLevel, spellProto->spellLevel, maximum,
-        [](int32 low, int32 high) { return irand(low, high); });
+        [&](int32 low, int32 high)
+        {
+            int32 value=irand(low,high);
+#ifdef ENABLE_PLAYERBOTS
+            if (pvp_duel_control::peer.load(std::memory_order_relaxed) && unitPlayer && target && target->IsPlayer() && finalUse)
+                pvp_duel_control::damage.Observe({unitPlayer->GetGUIDLow(),target->GetGUIDLow(),spellProto->Id,
+                    "effect",int(effect_index),low,high,double(value)});
+#endif
+            return value;
+        });
 
     float value = basePoints;
 

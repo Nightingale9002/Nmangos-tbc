@@ -6,6 +6,8 @@ import argparse
 import hashlib
 import json
 import math
+import subprocess
+import tempfile
 from pathlib import Path
 import time
 
@@ -34,15 +36,13 @@ def capture(lab, out, scenario, timeline):
     binary = hashlib.sha256((lab/"mangosd.parity.exe").read_bytes()).hexdigest()
     if not (identity.get("isolated") and identity.get("native") and identity.get("build_sha256") == binary):
         raise ValueError("Unexpected lab binary")
-    ids = roster(lab)
-    pair = [ids[0], ids[2]]
-    snapshot = export(lab, load(scenario))
-    if [a["guid"] for a in snapshot["actors"]] != pair:
+    pair = roster(lab, duel=True)
+    spec = load(scenario)
+    if [a["guid"] for a in spec["actors"]] != pair:
         raise ValueError("Wrong actors")
     script = load(timeline)["timeline"]
     out.mkdir(exist_ok=False)
     save(out/"identity.json", {"binary": binary})
-    save(out/"saved.json", snapshot)
     save(out/"script.json", {"timeline": script})
     response = wire.call("duel_parity_start", roster=pair, script=script)
     if not response.get("ok"):
@@ -57,6 +57,8 @@ def capture(lab, out, scenario, timeline):
             report = response["report"]
             report["binary"] = binary
             save(out/"native.json", report)
+            live = {actor["guid"]: actor for actor in report["actors"]}
+            save(out/"saved.json", export(lab, spec, live))
             print("native samples", len(report["samples"]), "actions", len(report["casts"]))
             return
     raise TimeoutError("No completed duel")
@@ -88,7 +90,20 @@ def join(out):
             raise ValueError(("Saved and live loadout differ", actor["guid"], gear, native["gear"]))
         if set(map(int, native["abilities"])) != set(actor["actions"]):
             raise ValueError(("Different abilities", actor["guid"]))
+        if any(not v or k not in actor["skills"] for k,v in native.get("skills", {}).items()):
+            raise ValueError(("Missing gear proficiency", actor["guid"]))
+        if 202 in actor.get("requiredSkills", []):
+            if native.get("engineering") != actor["skills"]["202"]:
+                raise ValueError(("Engineering skill differs", actor["guid"]))
+            for item in actor["items"] + actor.get("reserveItems", []):
+                live = native.get("items", {}).get(str(item), {})
+                if not live.get("usable") or (live.get("requires_item", True) and not live["count"]):
+                    raise ValueError(("Missing or unusable live item", actor["guid"], item))
         actor["native"] = native
+    if "floor" in report:
+        snapshot["floor"] = report["floor"]
+    if "forms" in report:
+        snapshot["forms"] = report["forms"]
     snapshot["native_binary"] = report["binary"]
     save(out/"fixture.json", snapshot)
 
@@ -171,14 +186,18 @@ def decision_report(native, offline):
     """Keep acceptance, native unit selection and rejection evidence separate."""
     decisions = []
     actors = native["actors"]
+    samples = {sample["ms"]:sample["units"] for sample in native.get("samples", [])}
     for left, right in zip(native["casts"], offline["casts"]):
-        planned, actor, spell = left["command"]
+        planned, actor, spell = left["command"][:3]
         accepted = left["result"] == 255 if spell else left["moved"]
         verdict = right["verdict"]
         subset_accepted = verdict == ("ok" if spell else "move")
         row = dict(at=planned, actor=actor, spell=spell, delay_ms=left["ms"]-planned,
                    native=left["result"] if spell else left["moved"], subset=verdict,
                    same_acceptance=accepted == subset_accepted)
+        if not spell:
+            row["movement"]=left["command"][3] if len(left["command"])==4 else 2
+            row["native_destination"]=left.get("point")
         if spell:
             area = actors[actor]["abilities"][str(spell)].get("caster_area")
             if area is not None:
@@ -190,6 +209,11 @@ def decision_report(native, offline):
             if not accepted and not subset_accepted:
                 # A native error may cover several distinct subset failures.
                 row["rejection_reason_verified"] = False
+                observed = samples.get(left["ms"])
+                if observed:
+                    cd = observed[actor].get("cd", {}).get(str(spell))
+                    row["native_active_timers"] = (dict(zip(("spell_ms","category_ms","gcd_ms","permanent"),cd))
+                                                    if cd else {})
         decisions.append(row)
     return decisions
 
@@ -215,17 +239,75 @@ def damage_report(native, offline):
             event = dict(ms=hit["ms"], amount=hit["amount"])
             if name == "native":
                 event.update({field: hit[field] for field in ("critical", "absorbed", "blocked", "resisted")})
+            else:
+                event.update({field: hit[field] for field in ("critical", "absorbed") if field in hit})
             group.setdefault(name, []).append(event)
     # Pair by source, target and spell only. Different cast outcomes or flight times
     # can desynchronize hits even when both traces have the same number of actions.
     return dict(coverage=coverage, groups=list(groups.values()))
 
 
-def compare(out, remote):
+def position_report(native, offline, actor):
+    """Compare published server XY with the nearest 50 ms state, without interpolating either."""
+    frames=offline["samples"]
+    errors=[]
+    for sample in native["samples"]:
+        at=sample["ms"]
+        frame=frames[min((at+25)//50,len(frames)-1)]
+        if abs(frame["ms"]-at)>25:
+            continue
+        left=sample["units"][actor]["xy"]
+        right=frame["units"][actor]["xy"]
+        errors.append((math.dist(left,right),at,frame["ms"],left,right))
+    if not errors:
+        raise ValueError("No position samples in the common time window")
+    error,server_ms,subset_ms,left,right=max(errors,key=lambda row:row[0])
+    return dict(paired_samples=len(errors),outside_window=len(native["samples"])-len(errors),
+                peak_yards=error,peak_native_ms=server_ms,peak_subset_ms=subset_ms,
+                peak_native_xy=left,peak_subset_xy=right,
+                mean_yards=sum(row[0] for row in errors)/len(errors),
+                above_one_yard=sum(row[0]>1 for row in errors))
+
+
+def audit_draws(out, remote):
+    """Replay raw random inputs separately. No observed HP, damage, or cast results enter the child."""
+    native = load(out/"native.json")
+    if not native.get("draws_complete") or not native.get("damage_complete") or not native.get("draws"):
+        raise ValueError("Missing complete native draw or damage trace")
+    receipt = load(remote)
+    binary = out.parent/"pvp_duel.exe"
+    fixture = out/"fixture.json"
+    script = out/"script.json"
+    if receipt["inputs"] != [hashlib.sha256(p.read_bytes()).hexdigest() for p in (binary,fixture,script)]:
+        raise ValueError("Unrelated replay inputs")
+    if load(out/"identity.json")["binary"] != native["binary"]:
+        raise ValueError("Native build mismatch")
+    if receipt["replay"].get("mode")=="diagnostic-only" or not (out/"comparison.json").exists():
+        raise ValueError("Run the independent comparison first")
+    with tempfile.TemporaryDirectory(dir=out) as temp:
+        inputs, output = Path(temp)/"draws.json", Path(temp)/"audit.json"
+        save(inputs,native["draws"])
+        subprocess.run([binary,fixture,script,"--audit-draws",inputs,output],check=True,timeout=30)
+        offline=load(output)
+        if offline.get("mode")!="diagnostic-only" or offline.get("draws_consumed")!=len(native["draws"]):
+            raise ValueError("Incomplete diagnostic replay")
+        hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in (binary,fixture,script,out/"native.json",inputs,output)}
+        report=compare(out,remote,audited=offline)
+        report.update(draws_consumed=len(native["draws"]),hashes=hashes,
+                      untraced_swings=offline.get("untraced_swings"))
+        save(out/"draw-replay.json",offline)
+        save(out/"draw-comparison.json",report)
+        return report
+
+
+def compare(out, remote, *, audited=None):
     """Report differences without treating a coarse sample or an unmatched RNG as parity."""
     native = load(out/"native.json")
     receipt = load(remote)
-    offline = receipt["replay"]
+    offline = receipt["replay"] if audited is None else audited
+    if audited is None and offline.get("mode")=="diagnostic-only":
+        raise ValueError("Diagnostic replay cannot stand in for an independent run")
     expected = [out.parent/"pvp_duel.exe", out/"fixture.json", out/"script.json"]
     if receipt["inputs"] != [hashlib.sha256(p.read_bytes()).hexdigest() for p in expected]:
         raise ValueError("Unrelated replay inputs")
@@ -250,11 +332,14 @@ def compare(out, remote):
     def observations(trace, actor):
         previous = None
         hits, changes, first_cd = [], [], {}
+        power_changes = []
         units = [(sample["ms"], sample["units"][actor]) for sample in trace["samples"]]
         for ms, unit in units:
             if previous:
                 if unit["hp"] != previous["hp"]:
                     hits.append([ms, unit["hp"] - previous["hp"]])
+                if unit["power"] != previous["power"]:
+                    power_changes.append([ms, unit["power"] - previous["power"]])
                 if unit["cast"] != previous["cast"]:
                     changes.append([ms, unit["cast"]])
             for spell, cd in unit.get("cd", {}).items():
@@ -267,7 +352,15 @@ def compare(out, remote):
             for spell, (remaining, maximum) in unit.get("aura", {}).items():
                 auras.setdefault(spell, [ms, remaining, maximum])
         end = units[-1][1]
-        return dict(health_changes=hits, cast_transitions=changes, first_cooldowns=first_cd,
+        modifiers=[]
+        for ms, unit in units:
+            if "run_speed" not in unit:
+                continue
+            values=[round(unit["run_speed"],4),unit["swing_ms"],unit.get("stacks",{})]
+            if not modifiers or modifiers[-1][1:]!=values:
+                modifiers.append([ms,*values])
+        return dict(health_changes=hits, power_changes=power_changes, modifiers=modifiers,
+                    cast_transitions=changes, first_cooldowns=first_cd,
                     first_auras=auras, final_hp=end["hp"], final_power=end["power"], xy=end["xy"])
 
     actors = []
@@ -275,6 +368,8 @@ def compare(out, remote):
         left, right = observations(native, i), observations(offline, i)
         actors.append(dict(guid=actor["guid"], native=left, subset=right,
                            hp_delta=right["final_hp"]-left["final_hp"],
+                           power_delta=right["final_power"]-left["final_power"],
+                           path=position_report(native,offline,i),
                            xy_error=math.dist(left["xy"], right["xy"])))
     gaps = [b["ms"]-a["ms"] for a,b in zip(native["samples"], native["samples"][1:])]
     timers = {name: unexpected_spell_timers(native["actors"], trace)
@@ -285,6 +380,16 @@ def compare(out, remote):
                   native_max_gap_ms=max(gaps), decisions=decisions, actors=actors,
                   pair_order=["native", "subset"], windows=action_deltas(native, offline),
                   reasons=["Native RNG stream not synchronized", "Native observations are not per-tick"])
+    if audited is not None:
+        fields=("source","target","spell","amount","critical","absorbed")
+        rows=[]
+        for left,right in zip(native["spell_damage"],offline["spell_damage"]):
+            rows.append(dict(same=all(left[k]==right[k] for k in fields),delay_ms=right["ms"]-left["ms"]))
+        report.update(mode="diagnostic-only",ordered_hits=rows,
+                      equal_direct_hits=bool(rows) and len(rows)==len(native["spell_damage"])==len(offline["spell_damage"])
+                          and all(row["same"] for row in rows),
+                      reasons=["Shared variates only for instrumented channels", "Native observations are not per-tick"])
+        return report
     save(out/"comparison.json", report)
     print("Accepted/rejected matches", sum(row["same_acceptance"] for row in decisions), "/", len(decisions))
     for row in decisions:
@@ -292,32 +397,36 @@ def compare(out, remote):
                 or row.get("rejection_reason_verified") is False):
             print(row)
     for row in actors:
-        print(row["guid"], "HP delta", row["hp_delta"], "XY error", round(row["xy_error"], 3))
+        print(row["guid"], "HP delta", row["hp_delta"], "power delta", row["power_delta"],
+              "final XY error", round(row["xy_error"], 3), "peak XY error", round(row["path"]["peak_yards"],3))
     for name, anomalies in timers.items():
         for row in anomalies:
             print(name, "unexpected spell timer", row)
-    print("Diagnostic only. Training remains disabled.")
+    print("Diagnostic only. Subset training does not certify native parity.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="op", required=True)
-    for name in ("capture", "join", "recover", "compare"):
+    for name in ("capture", "join", "recover", "compare", "audit-draws"):
         cmd = commands.add_parser(name)
         cmd.add_argument("out", type=Path)
         if name == "capture":
             cmd.add_argument("lab", type=Path)
+            cmd.add_argument("--timeline", type=Path)
         if name == "recover":
             cmd.add_argument("mailbox", type=Path)
-        if name == "compare":
+        if name in ("compare","audit-draws"):
             cmd.add_argument("remote", type=Path)
     args = parser.parse_args()
     base = Path(__file__).resolve().parent
     if args.op == "capture":
-        capture(args.lab, args.out, base/"gurubashi.json", base/"gurubashi_parity.json")
+        capture(args.lab, args.out, base/"gurubashi.json", args.timeline or base/"gurubashi_parity.json")
     if args.op == "recover":
         recover(args.out, args.mailbox)
-    if args.op == "compare":
+    if args.op == "audit-draws":
+        audit_draws(args.out,args.remote)
+    elif args.op == "compare":
         compare(args.out, args.remote)
     else:
         join(args.out)

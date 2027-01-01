@@ -17,14 +17,13 @@
  */
 
 #include "CombatManager.h"
+#include "CombatTimers.h"
 
 #include "Entities/Pet.h"
 #include "Maps/Map.h"
 #include "World/World.h"
 
-#define COMBAT_MANAGER_TICK 1200
-
-CombatManager::CombatManager(Unit* owner) : m_owner(owner), m_evadeTimer(0), m_evadeState(EVADE_NONE), m_combatTick(COMBAT_MANAGER_TICK), m_combatTimer(0), m_lastLeashExtension(nullptr), m_leashingDisabled(false), m_leashingCheck(nullptr)
+CombatManager::CombatManager(Unit* owner) : m_owner(owner), m_evadeTimer(0), m_evadeState(EVADE_NONE), m_combatTick(Combat::CombatCheckMs), m_combatTimer(0), m_lastLeashExtension(nullptr), m_leashingDisabled(false), m_leashingCheck(nullptr)
 {
 
 }
@@ -65,18 +64,13 @@ void CombatManager::Update(const uint32 diff)
             {
                 if (m_owner->IsPlayerControlled() || !m_owner->IsCrowdControlled())
                 {
-                    if (m_combatTimer <= diff)
-                        m_combatTimer = 0;
-                    else
-                        m_combatTimer -= diff;
+                    Combat::AdvanceCombatTimer(m_combatTimer, diff);
                 }
             }
         }
 
-        m_combatTick += diff;
-        if (m_combatTick >= COMBAT_MANAGER_TICK)
+        if (Combat::CombatCheckDue(m_combatTick, diff))
         {
-            m_combatTick -= COMBAT_MANAGER_TICK;
             if (!m_leashingDisabled)
             {
                 // disabled in instances except for players in BGs
@@ -188,7 +182,7 @@ void CombatManager::SetEvadeState(EvadeState state)
 
 void CombatManager::OnCombatStart()
 {
-    m_combatTick = COMBAT_MANAGER_TICK;
+    m_combatTick = Combat::CombatCheckMs;
 }
 
 void CombatManager::TriggerCombatTimer(Unit* target)
@@ -199,7 +193,7 @@ void CombatManager::TriggerCombatTimer(Unit* target)
 
 void CombatManager::TriggerCombatTimer(bool pvp)
 {
-    m_combatTimer = pvp ? 5000 : m_owner->GetPursuit();
+    m_combatTimer = pvp ? Combat::PvPCombatMs : m_owner->GetPursuit();
     m_lastRefreshPos = m_owner->GetPosition();
     UpdateLeashExtension();
 }

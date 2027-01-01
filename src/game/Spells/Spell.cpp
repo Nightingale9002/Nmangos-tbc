@@ -17,6 +17,10 @@
  */
 
 #include "Spells/CombatProjectile.h"
+#include "Spells/CombatSpellHit.h"
+#ifdef ENABLE_PLAYERBOTS
+#include "playerbot/PvPDuelControl.h"
+#endif
 #include "Spells/Spell.h"
 #include "Spells/BotCastTrace.h"
 #include <cstring>
@@ -4347,17 +4351,8 @@ void Spell::finish(bool ok)
     {
         for (TargetList::const_iterator ihit = m_UniqueTargetInfo.begin(); ihit != m_UniqueTargetInfo.end(); ++ihit)
         {
-            switch (ihit->missCondition)
-            {
-                case SPELL_MISS_MISS:
-                case SPELL_MISS_DODGE:
-                case SPELL_MISS_PARRY:
-                case SPELL_MISS_DEFLECT:
-                    m_caster->ModifyPower(Powers(m_spellInfo->powerType), int32(float(m_powerCost) * 0.8f));
-                    break;
-                default:
-                    break;
-            }
+            if (int32 refund=Combat::MissRefund(SpellMissInfo(ihit->missCondition),m_powerCost))
+                m_caster->ModifyPower(Powers(m_spellInfo->powerType),refund);
         }
     }
 
@@ -8313,7 +8308,13 @@ void Spell::ProcSpellAuraTriggers()
                 int32 auraBasePoints = targetTrigger->GetBasePoints();
                 // Calculate chance at that moment (can be depend for example from combo points)
                 int32 chance = m_caster->CalculateSpellEffectValue(target, auraSpellInfo, auraSpellIdx, &auraBasePoints);
-                if (roll_chance_i(chance))
+                int32 targetRoll=irand(0,99);
+#ifdef ENABLE_PLAYERBOTS
+                if (procid==12494 && pvp_duel_control::peer.load(std::memory_order_relaxed) && m_caster->IsPlayer() && target->IsPlayer())
+                    pvp_duel_control::damage.Observe({m_caster->GetGUIDLow(),target->GetGUIDLow(),m_spellInfo->Id,
+                        "target",int(auraSpellInfo->Id),0,99,double(targetRoll)});
+#endif
+                if (chance>targetRoll)
                 {
                     Spell* spell = new Spell(m_caster, sSpellTemplate.LookupEntry<SpellEntry>(procid), TRIGGERED_OLD_TRIGGERED, ObjectGuid(), nullptr);
                     SpellCastTargets targets;

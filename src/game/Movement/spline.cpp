@@ -17,6 +17,7 @@
  */
 
 #include "spline.h"
+#include "LinearSegment.h"
 #include <sstream>
 #include <G3D/Matrix4.h>
 
@@ -116,7 +117,7 @@ namespace Movement
     void SplineBase::EvaluateLinear(index_type index, float u, Vector3& result) const
     {
         MANGOS_ASSERT(index >= index_lo && index < index_hi);
-        result = points[index] + (points[index + 1] - points[index]) * u;
+        result = LinearPoint(points[index], points[index + 1], u);
     }
 
     void SplineBase::EvaluateCatmullRom(index_type index, float t, Vector3& result) const

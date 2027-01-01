@@ -29,6 +29,7 @@
 #include "Entities/Player.h"
 #include "Entities/Unit.h"
 #include "Spells/Spell.h"
+#include "Spells/CombatFrozen.h"
 #include "Entities/DynamicObject.h"
 #include "Groups/Group.h"
 #include "Entities/UpdateData.h"
@@ -6916,7 +6917,7 @@ void Aura::PeriodicTick()
             uint32 pdamage;
 
             if (m_modifier.m_auraname == SPELL_AURA_OBS_MOD_HEALTH)
-                pdamage = uint32(target->GetMaxHealth() * amount / 100);
+                pdamage = Combat::PeriodicHealthPercent(target->GetMaxHealth(), amount);
             else
                 pdamage = amount;
 
@@ -7217,7 +7218,7 @@ void Aura::PeriodicTick()
             // amount = 1+ 16 = 17 = 3,4*5 = 10,2*5/3
             // so 17 is rounded amount for 5 sec tick grow ~ 1 range grow in 3 sec
             if (powerType == POWER_RAGE && target->IsInCombat())
-                target->ModifyPower(powerType, m_modifier.m_amount * 3 / 5);
+                target->ModifyPower(powerType, Combat::AngerManagementTick(m_modifier.m_amount));
             break;
         }
         // Here tick dummy auras

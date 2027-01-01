@@ -23,7 +23,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def roster(runtime):
+def roster(runtime, *, duel=False):
     import pymysql
     text=(runtime/"mangosd.conf").read_text(encoding="utf-8")
     conns={}
@@ -44,17 +44,24 @@ def roster(runtime):
     require(len(accounts)==1,"Dedicated local fixture account missing")
     rows=query("Character","SELECT guid,race,class FROM characters WHERE account=%s ORDER BY guid",(accounts[0][0],))
     pin=runtime/"native_roster.json"
+    if duel and len(rows)==2 and not pin.is_file():
+        # The parity lab has no teammates. Reuse the class/race requirements
+        # of the current native fixture, independent of character GUID order.
+        pair={(c,r):g for g,r,c in rows}
+        require(set(pair)=={(8,5),(1,2)}, "Unexpected isolated duel fixtures")
+        return [pair[8,5],pair[1,2]]
     if pin.is_file():
         ids=json.loads(pin.read_text(encoding="utf-8"))["guids"]
         have={g:(c,r) for g,r,c in rows}
         require(isinstance(ids,list) and len(ids)==len(set(ids))==4 and
                 [have.get(g) for g in ids]==[(8,5),(5,5),(1,2),(5,5)],
                 "Pinned roster no longer matches dedicated-account fixtures")
-        return ids
+        return [ids[0],ids[2]] if duel else ids
     require(len(rows)==4,"Expected exactly four dedicated local fixture characters")
     groups={(c,r):[g for g,rr,cc in rows if c==cc and r==rr] for c,r in ((8,5),(5,5),(1,2))}
     require(len(groups[8,5])==len(groups[1,2])==1 and len(groups[5,5])==2,"Unexpected local fixture classes")
-    return [groups[8,5][0],groups[5,5][0],groups[1,2][0],groups[5,5][1]]
+    ids=[groups[8,5][0],groups[5,5][0],groups[1,2][0],groups[5,5][1]]
+    return [ids[0],ids[2]] if duel else ids
 
 
 class Mailbox:

@@ -33,7 +33,7 @@ def one(cur, query, *args):
     return result
 
 
-def export(runtime, scenario):
+def export(runtime, scenario, live=None):
     conf = (check_runtime(runtime) / 'mangosd.conf').read_text(encoding='utf8')
     data = Path(re.search(r'^DataDir\s*=\s*"([^"]+)"', conf, re.M)[1])
     def dbc(name):
@@ -61,9 +61,21 @@ def export(runtime, scenario):
             required = set(actor['actions'])
             if 'stanceSpell' in actor:
                 required.add(actor['stanceSpell'])
+            roots.update(actor.get('stanceOptions', []))
             if not required <= known:
                 raise ValueError(('Not learned', required - known))
-            actor['talents'] = sorted(known & {s for r in talents for s in r[4:9]})
+            talent_ids = {s for r in talents for s in r[4:9] if s}
+            native = live[guid] if live is not None else None
+            if native and 'talents' in native:
+                if not set(native['talents']) <= talent_ids:
+                    raise ValueError(('Unknown live talent', guid))
+                known = (known - talent_ids) | set(native['talents'])
+                if 'controlProc' in native:
+                    roots.add(native['controlProc']['spell'])
+                roots.update(aura['id'] for aura in native.get('shields', []))
+                if 'chill' in native:
+                    roots.update([native['chill']['armor'],native['chill']['spell']])
+            actor['talents'] = sorted(known & talent_ids)
             actor['passives'] = sorted(r['Id'] for r in rows(w,
                 'SELECT Id FROM spell_template WHERE Id IN %s AND Attributes & 64', tuple(sorted(known))))
             roots.update(required | set(actor['talents']) | set(actor['passives']))
@@ -74,19 +86,24 @@ def export(runtime, scenario):
             for pet in actor['pets']:
                 pet['spells'] = rows(c, 'SELECT spell,active FROM pet_spell WHERE guid=%s ORDER BY spell', pet['id'])
                 roots.update(r['spell'] for r in pet['spells'])
+            selected = set(actor['items']) | set(actor.get('reserveItems', []))
             actor['gear'] = rows(c, 'SELECT v.bag,v.slot,i.guid,i.itemEntry,i.count,i.enchantments,'
                 'i.randomPropertyId,i.durability,i.charges FROM character_inventory v JOIN item_instance i '
                 'ON i.guid=v.item WHERE v.guid=%s AND ((v.bag=0 AND v.slot<19) OR '
                 '((v.bag<>0 OR v.slot BETWEEN 23 AND 38) AND i.itemEntry IN %s)) ORDER BY v.bag,v.slot',
-                guid, tuple(actor['items'] or [0]))
+                guid, tuple(sorted(selected) or [0]))
             ids = {r['itemEntry'] for r in actor['gear']}
-            if not set(actor['items']) <= ids:
+            if native:
+                ids.update(i for i in selected if native.get('items', {}).get(str(i), {}).get('requires_item') is False)
+            if not selected <= ids:
                 raise ValueError('Missing scripted item')
             for row in actor['gear']:
                 enchant_ids.update(map(int, row['enchantments'].split()[::3]))
             for entry in sorted(ids):
                 item = one(w, 'SELECT * FROM item_template WHERE entry=%s', entry)
                 fixture['items'][entry] = item
+                if item['RequiredSkill'] and actor['skills'].get(item['RequiredSkill'], 0) < item['RequiredSkillRank']:
+                    raise ValueError(('Item skill missing', guid, entry))
                 roots.update(item[f'spellid_{i}'] for i in range(1, 6) if item[f'spellid_{i}'] > 0)
 
         for r in dbc('SpellItemEnchantment'):
@@ -132,6 +149,11 @@ def export(runtime, scenario):
             fixture['skillLines'].setdefault(r[2], r[1])
     for a in actors:
         used = {fixture['skillLines'].get(s) for s in a['actions']}
+        used.update(a.get('requiredSkills', []))
+        if not set(a.get('requiredSkills', [])) <= a['skills'].keys():
+            raise ValueError(('Missing combat proficiency', a['guid']))
+        if 202 in used and a['skills'][202] < 375:
+            raise ValueError(('Engineering below 375', a['guid']))
         a['skills'] = {k: v for k, v in a['skills'].items() if k in used}
         if abs(a['position_x']+13202) > 40 or abs(a['position_y']-277) > 40:
             raise ValueError('Actor outside the arena floor')

@@ -31,6 +31,28 @@ enum DiminishingLevels
 
 namespace Combat
 {
+constexpr std::uint32_t ManaUseWindowMs = 5000;
+
+inline bool RecentManaUse(std::uint32_t remaining)
+{
+    return remaining != 0 && remaining != ManaUseWindowMs;
+}
+
+inline float ManaRegeneration(float perSecond, float rate, std::uint32_t elapsed)
+{
+    return perSecond * rate * std::uint32_t(float(elapsed) / 1000);
+}
+
+inline std::int32_t AngerManagementTick(std::int32_t amount)
+{
+    return amount * 3 / 5;
+}
+
+inline std::int32_t SchoolAbsorb(std::int32_t remaining, std::int32_t capacity)
+{
+    return remaining < capacity ? remaining : capacity;
+}
+
 template<class Random>
 inline float RollEffect(float basePoints, std::int32_t baseDice, std::int32_t randomPoints, float basePointsPerLevel,
                         float randomPointsPerLevel, std::int32_t level, std::int32_t maxLevel, std::int32_t baseLevel,

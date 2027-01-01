@@ -20,6 +20,7 @@
 #define MANGOSSERVER_MOVEPLINE_H
 
 #include "spline.h"
+#include "Movement/LinearSegment.h"
 #include "Movement/MoveSplineInitArgs.h"
 
 namespace Movement
@@ -174,13 +175,7 @@ namespace Movement
             {
                 // [2026-12-10 站长口径] Keep a route-independent timer: replanning resets
                 //   time_passed, but must not postpone the 500ms client position correction.
-                if (!playerMovement || diff >= 500 || playerMovementSyncTime + diff >= 500)
-                {
-                    playerMovementSyncTime = 0;
-                    return playerMovement;
-                }
-                playerMovementSyncTime += diff;
-                return false;
+                return PlayerSyncDue(playerMovement, playerMovementSyncTime, diff);
             }
             void ResetPlayerMovementSyncTimer()
             {
