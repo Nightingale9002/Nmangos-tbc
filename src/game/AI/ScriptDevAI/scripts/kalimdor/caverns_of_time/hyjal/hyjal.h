@@ -190,6 +190,7 @@ class instance_mount_hyjal : public ScriptedInstance
         void StartEvent(HyjalEvents eventId);
         void FailEvent();
         GuidVector GetOverrunSpawns(uint32 baseId) { return m_overrunSpawns[baseId]; }
+        GuidVector const& GetWaveSpawns() const { return m_waveSpawns; }
 
         void ShowChatCommands(ChatHandler* handler) override;
         void ExecuteChatCommand(ChatHandler* handler, char* args) override;
