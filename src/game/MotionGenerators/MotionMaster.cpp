@@ -431,6 +431,19 @@ void MotionMaster::UpdateMotion(uint32 diff)
         && !(m_owner->movespline->Finalized() && IsBotKnockback()))
         return;
 
+    // Before a generator can replace the completed prefix, recheck the
+    // landing against current collision and use the ordinary fall generator.
+    if (m_owner->movespline->GetTerminationReason() == Movement::MoveSpline::TerminationReason::PrefixEnd &&
+        m_owner->movespline->HasNavmeshPath() && Movement::GroundBotMaySettle(*m_owner) &&
+        !m_owner->IsNonMeleeSpellCasted(false))
+    {
+        float floor;
+        float const z = m_owner->GetPositionZ();
+        if (Movement::GroundBotFloorZ(*m_owner, m_owner->GetPositionX(), m_owner->GetPositionY(), z, 2.f, floor) &&
+            Movement::GroundPrefixDrop(*m_owner, z, floor) && MoveFall())
+            return;
+    }
+
     // [DOOR-DIAG] 2026-10-02: a non-alive creature should sit on its idle generator (set by
     // Unit::SetDeathState -> MoveIdle). Anything else means a path started movement on a corpse.
     // [DIAG 2026-10-03] FALL_MOTION_TYPE is whitelisted: Unit::SetDeathState itself calls MoveFall() so a

@@ -97,10 +97,105 @@ namespace Movement
         }
     }
 
+    // Leave a raised approach at the last point near the landing height.
+    // Test both sides through the native pathfinder, then validate the actual
+    // support under each leg. Mesh clearance alone can miss a second lip.
+    static bool BypassGroundDrop(Unit& unit, MoveSplineInitArgs& args, size_t first, size_t last)
+    {
+        auto& path = args.path;
+        auto const end = path[last];
+        size_t anchor = first;
+        while (anchor && std::fabs(path[anchor].z - end.z) > MinFallDistance)
+        {
+            --anchor;
+            if ((path[anchor] - path[first]).squaredLength() > 64.f)
+                return false;
+        }
+        if (!anchor || anchor == first)
+            return false;
+
+        auto const start = path[anchor];
+        auto along = path[last - 1] - start;
+        along.z = 0.f;
+        if (along.squaredLength() < 1.f || along.squaredLength() > 144.f)
+            return false;
+        along = along / std::sqrt(along.squaredLength());
+        Vector3 side(-along.y, along.x, 0.f);
+        if (side.dot(start - path[anchor - 1]) < 0.f)
+            side = -side;
+
+        float const height = unit.GetCollisionHeight();
+        for (float sign : {1.f, -1.f})
+        {
+            Vector3 const offset = side * (sign * height * 2.5f);
+            Vector3 exit = start + offset - along * height;
+            Vector3 landing = path[last - 1] + offset;
+            exit.z = landing.z = end.z;
+            PointsArray candidate{start};
+            unsigned budget = 192;
+            auto leg = [&](Vector3 const& goal)
+            {
+                PathFinder finder(&unit);
+                if (!finder.calculate(candidate.back(), goal) || !finder.IsPathComplete())
+                    return false;
+                auto const& route = finder.getPath();
+                for (size_t k = 1; k < route.size(); ++k)
+                {
+                    auto const from = candidate.back();
+                    auto const delta = route[k] - from;
+                    unsigned const steps = std::max(1u, unsigned(std::ceil(std::hypot(delta.x, delta.y) * 5.f)));
+                    if (steps > budget)
+                        return false;
+                    budget -= steps;
+                    size_t const base = candidate.size();
+                    for (unsigned j = 1; j <= steps; ++j)
+                    {
+                        auto point = from + delta * (float(j) / steps);
+                        float floor;
+                        if (!GroundBotSupportZ(unit, point.x, point.y, candidate.back().z, floor) ||
+                            std::fabs(floor - candidate.back().z) > MinFallDistance ||
+                            std::fabs(floor - end.z) > height || unit.GetTerrain()->IsInWater(point.x, point.y, floor))
+                            return false;
+                        point.z = floor;
+                        if (!MovementSegmentClear(unit, candidate.back(), point))
+                            return false;
+                        if (candidate.size() > base)
+                        {
+                            auto const& prev = candidate[candidate.size() - 2];
+                            float const span = std::hypot(point.x - prev.x, point.y - prev.y);
+                            auto const mid = span > 0.f ? point + (prev - point) *
+                                (std::hypot(delta.x, delta.y) / steps / span) : point;
+                            if (std::fabs(mid.z - candidate.back().z) < 0.01f &&
+                                MovementSegmentClear(unit, prev, point))
+                                candidate.pop_back();
+                        }
+                        candidate.push_back(point);
+                    }
+                }
+                return (candidate.back() - goal).squaredLength() < 0.01f;
+            };
+            if (!leg(exit) || !leg(landing) || !leg(end) ||
+                !MovementSegmentClear(unit, candidate[candidate.size() - 2], end))
+                continue;
+            MoveSplineInitArgs checked = args;
+            auto& route = checked.path;
+            route.erase(route.begin() + anchor + 1, route.begin() + last);
+            route.insert(route.begin() + anchor + 1, candidate.begin() + 1, candidate.end() - 1);
+            // XY changes must pass the same bot hazard policy as the original route.
+            auto const planner = MoveSplineInit::BotGroundRoutePlannerProvider();
+            if ((planner && !planner(unit, checked)) || !checked.Validate(&unit))
+                continue;
+            args = std::move(checked);
+            return true;
+        }
+        return false;
+    }
+
     // Refit only the vertical profile of a short, dry, grounded corridor.
     // Mesh smoothing can start a ramp early or extend a lip past its edge.
-    static void FitGroundCorner(Unit& unit, PointsArray& path, size_t first, size_t last)
+    static bool FitGroundCorner(Unit& unit, MoveSplineInitArgs& args, size_t first, size_t last)
     {
+        auto& path = args.path;
         auto const& start = path[first];
         auto const& end = path[last];
         auto const body = GetMovementBodySize(unit);
@@ -114,7 +209,7 @@ namespace Movement
             float const length = std::hypot(b.x - a.x, b.y - a.y);
             unsigned const steps = std::max(1u, unsigned(std::ceil(length * 16.f)));
             if (steps > budget)
-                return;
+                return false;
             budget -= steps;
             size_t const anchor = fitted.size() - 1;
             for (unsigned j = i == first + 1 ? 0 : 1; j <= steps; ++j)
@@ -124,11 +219,11 @@ namespace Movement
                 if (!GroundBotSupportZ(unit, point.x, point.y, point.z, floor) ||
                     unit.GetTerrain()->IsInWater(point.x, point.y, floor) ||
                     unit.GetTerrain()->IsInWater(point.x, point.y, point.z))
-                    return;
+                    return false;
                 if (!j || (i == last && j == steps))
                 {
                     if (std::fabs(floor - point.z) > 0.02f)
-                        return;
+                        return false;
                     if (!j)
                         continue;
                 }
@@ -139,14 +234,30 @@ namespace Movement
                 float const rise = point.z - fitted.back().z;
                 if (rise * direction < -MinFallDistance || rise > MinFallDistance ||
                     -rise >= body.height || (point.z - end.z) * direction > MinFallDistance)
-                    return;
+                    return false;
                 // At a descending edge leave room for the body to clear the lip.
                 if (!MovementSegmentClear(unit, fitted.back(), point))
                 {
                     if (j == steps || rise >= -MinFallDistance ||
                         std::hypot(point.x - fitted.back().x, point.y - fitted.back().y) > body.width)
-                        return;
+                        return false;
                     continue;
+                }
+                if (rise < -MinFallDistance)
+                {
+                    if (BypassGroundDrop(unit, args, first, last))
+                        return true;
+                    // Publish only the verified prefix. MotionMaster starts
+                    // the native fall after the feet have cleared the lip.
+                    Vector3 edge(point.x, point.y, fitted.back().z);
+                    if (!MovementSegmentClear(unit, fitted.back(), edge) ||
+                        !MovementSegmentClear(unit, edge, point))
+                        return false;
+                    fitted.push_back(edge);
+                    path.resize(first);
+                    path.insert(path.end(), fitted.begin(), fitted.end());
+                    args.pathComplete = false;
+                    return true;
                 }
                 // Coalesce collinear samples without cutting any XY corners.
                 if (fitted.size() > anchor + 1)
@@ -164,6 +275,7 @@ namespace Movement
         }
         path.erase(path.begin() + first + 1, path.begin() + last);
         path.insert(path.begin() + first + 1, fitted.begin() + 1, fitted.end() - 1);
+        return false;
     }
 
     int32 MoveSplineInit::Launch()
@@ -669,7 +781,10 @@ namespace Movement
             {
                 auto point = args.path[i];
                 bool elevated = false;
-                if (!GroundBotFootZ(unit, point.x, point.y, point.z, &elevated))
+                std::optional<float> adjacentZ;
+                if (i + 1 < args.path.size())
+                    adjacentZ = (args.path[i - 1].z + args.path[i + 1].z) * 0.5f;
+                if (!GroundBotFootZ(unit, point.x, point.y, point.z, &elevated, adjacentZ))
                 {
                     if (elevated)
                         above.push_back(i);
@@ -697,8 +812,8 @@ namespace Movement
                     first = above.back() - 1;
                     above.pop_back();
                 } while (!above.empty() && above.back() == first);
-                if (last < args.path.size())
-                    FitGroundCorner(unit, args.path, first, last);
+                if (last < args.path.size() && FitGroundCorner(unit, args, first, last))
+                    break;
             }
         }
 

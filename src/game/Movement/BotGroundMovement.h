@@ -95,11 +95,22 @@ namespace Movement
 
     // Only correct mesh rounding on a dry walking surface. Larger drops
     // belong to falling, and the first spline vertex is the live position.
-    inline bool GroundBotFootZ(Unit& unit, float x, float y, float& z, bool* above = nullptr)
+    inline bool GroundBotFootZ(Unit& unit, float x, float y, float& z, bool* above = nullptr,
+        std::optional<float> adjacentZ = std::nullopt)
     {
         float floor;
         if (!GroundBotSupportZ(unit, x, y, z, floor))
-            return false;
+        {
+            // A smoothed turn can put the probe below an ascending tread.
+            // Only an interior walking point has a neighbouring height reference.
+            if (!adjacentZ || *adjacentZ <= z || *adjacentZ - z > 2.f * MinFallDistance ||
+                !GroundBotSupportZ(unit, x, y, *adjacentZ, floor) || floor <= z ||
+                std::fabs(floor - *adjacentZ) > MinFallDistance || floor - z > 2.f * MinFallDistance ||
+                unit.GetTerrain()->IsInWater(x, y, z) || unit.GetTerrain()->IsInWater(x, y, floor))
+                return false;
+            z = floor;
+            return true;
+        }
         if (above)
             *above = z - floor > MinFallDistance;
         if (std::fabs(floor - z) > MinFallDistance ||
@@ -110,6 +121,13 @@ namespace Movement
         return true;
     }
 
+    inline bool GroundPrefixDrop(Unit& unit, float z, float floor)
+    {
+        return unit.movespline->HasNavmeshPath() &&
+            unit.movespline->GetTerminationReason() == MoveSpline::TerminationReason::PrefixEnd &&
+            z - floor > MinFallDistance && z - floor < unit.GetCollisionHeight();
+    }
+
     inline bool GroundBotStopZ(Unit& unit, float x, float y, float& z)
     {
         if (!GroundBotMaySettle(unit) || unit.GetTerrain()->IsInWater(x, y, z))
@@ -117,6 +135,9 @@ namespace Movement
         float floor;
         if ((!GroundBotFloorZ(unit, x, y, z, 2.0f, floor)
             && !GroundBotRaisedFloorZ(unit, x, y, z, floor)) || std::fabs(z - floor) <= 0.01f)
+            return false;
+        // Leave a partial route over a ledge for MotionMaster::MoveFall.
+        if (GroundPrefixDrop(unit, z, floor))
             return false;
         z = floor;
         return true;
