@@ -190,7 +190,9 @@ namespace Movement
                 // The requested line must follow the connected surface. Detour's
                 // baked climb, rather than a world-space floor sweep, admits steps.
                 float const climb = std::min(header->walkableClimb, nextHeader->walkableClimb);
-                if (!surfacePath && std::fabs(surface - next[1]) > climb)
+                // A surface-following detour can bend over stairs, but its
+                // last polygon must still support the requested corridor height.
+                if ((!surfacePath || i == count) && std::fabs(surface - next[1]) > climb)
                     return false;
                 if (surfacePath)
                     next[1] = surface;

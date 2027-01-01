@@ -289,6 +289,16 @@ namespace Movement
                         // 注意：下面的 z 修正对**所有**水深仍然生效（那段浅水夹取逻辑本来就是为浅滩写的）。
                         if ((waterLevel - groundZ) > unit.GetCollisionHeight())
                             sawUnderwater = true;
+                        // Wading bots stand on the bottom. The swimmer's
+                        // clearance would lift their feet half a yard.
+                        if (unit.IsPlayer() && groundZ > INVALID_HEIGHT &&
+                            waterLevel - groundZ <= (unit.m_movementInfo.HasMovementFlag(MOVEFLAG_SWIMMING)
+                                ? unit.GetSwimStartDepth() : unit.GetCollisionHeight()) &&
+                            std::fabs(p.z - groundZ) <= MinFallDistance)
+                        {
+                            p.z = groundZ;
+                            continue;
+                        }
                         // fully-submerged band requires enough depth (bottom+0.5 <
                         // surface-1.5). In a shallow pocket (e.g. waterline at 18.27,
                         // floor 18.20) max(groundZ+0.5, min(p.z, surface-1.5)) used to

@@ -1513,15 +1513,35 @@ void PathFinder::ConstrainGroundPath()
             continue;
         }
 
-        // The known obstruction changes expansion/connection selection. Search
-        // from the last accepted vertex, retaining the already executable prefix.
+        // A local search cannot replace a staircase by a straight
+        // connection to the same XY on another floor. Rejoin beyond
+        // the blocked leg, then keep validating the original corridor.
+        size_t const last = m_pathPoints.size() - 1;
+        size_t goal = last;
+        dtMeshTile const* tile = nullptr;
+        dtPoly const* poly = nullptr;
+        if (dtStatusSucceed(m_navMesh->getTileAndPolyByRef(cursor.ref, &tile, &poly)) &&
+            std::fabs(cursor.point[1] - m_pathPoints.back().z) > tile->header->walkableClimb)
+        {
+            goal = std::min(i + 1, last);
+            // A smoothed switchback may double back toward the cursor.
+            // Don't aim the detour back into the obstructed approach.
+            if (goal < last && dist3DSqr(constrained.back(), m_pathPoints[goal]) <
+                               dist3DSqr(constrained.back(), m_pathPoints[i]))
+                ++goal;
+        }
         std::vector<Query::Vertex> alternate;
-        complete = !query.BudgetWasSpent() && query.FindRoute(cursor, detour(m_pathPoints.back()), alternate);
+        complete = !query.BudgetWasSpent() && query.FindRoute(cursor, detour(m_pathPoints[goal]), alternate);
         for (size_t j = 1; j < alternate.size(); ++j)
             constrained.push_back(world(alternate[j].point));
-        if (constrained.size() == 1 && dtVdistSqr(cursor.point.data(), end.point.data()) > 1e-8f)
-            constrained.push_back(world(end.point));
-        break;
+        if (!complete)
+        {
+            if (constrained.size() == 1 && dtVdistSqr(cursor.point.data(), end.point.data()) > 1e-8f)
+                constrained.push_back(world(end.point));
+            break;
+        }
+        cursor = alternate.back();
+        i = goal;
     }
     if (query.BudgetWasSpent())
     {
