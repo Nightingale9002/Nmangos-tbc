@@ -1426,29 +1426,22 @@ namespace MMAP
         // 实测 553 的 5533231（同 tile 119 个面）：新数据平均高 **0.205 码**、
         // 旧线上数据高 0.301 码 ⇒ 这是 Recast 固有偏差，不是本轮改动引入的。
         //
-        // navZShiftCells 以 ch 为单位，0 = 不改（默认，保持线上口径）：
-        //   0.5 ⇒ 下移约半格（0.089 码）   1.0 ⇒ 下移整格（0.178 码）
-        // ⚠️ polyMesh 与 detailMesh 的顶点**都要移**，否则查询高度和贴地高度会打架。
-        if (iv.polyMesh && iv.polyMeshDetail)
+        // Quantized vertex heights are uint16 offsets. Translate the
+        // origin instead of subtracting from offsets near zero. Keep the
+        // auto-link mesh, Detour bounds and world-space detail vertices aligned.
+        float const zShiftCells = getTileConfig(mapID, tileX, tileY).value("navZShiftCells", 0.0f);
+        long const shiftCells = lroundf(zShiftCells);
+        float const dz = -float(shiftCells) * config.ch;
+        if (shiftCells != 0 && iv.polyMesh && iv.polyMeshDetail)
         {
-            const float zShiftCells = getTileConfig(mapID, tileX, tileY).value("navZShiftCells", 0.0f);
-            const int shiftCells = (int)lroundf(zShiftCells);
-            if (shiftCells != 0)
-            {
-                // ⚠️ ⚠️ `rcPolyMesh::verts` 是 **unsigned short**（以格为单位的量化坐标），
-                //    `verts[...] += -0.3556f` 会被截断成 **-1 格** —— 写 2.0 和写 4.0
-                //    效果完全一样（实测都是 −0.1778 码）。所以这里必须**按整格减**。
-                //    detailMesh 的 verts 是 float（世界坐标），按同一位移量扣。
-                const float dz = -float(shiftCells) * MMAP::CELL_HEIGHT;
-                for (int i = 0; i < iv.polyMesh->nverts; ++i)
-                    iv.polyMesh->verts[i * 3 + 1] -= (unsigned short)shiftCells;
-                for (int i = 0; i < iv.polyMeshDetail->nverts; ++i)
-                    iv.polyMeshDetail->verts[i * 3 + 1] += dz;
-                if (std::getenv("MMAP_DEBUG_ZSHIFT"))
-                    printf("%s [ZSHIFT] %.2f -> %d cells = %.4f yd  polyVerts=%d detailVerts=%d\n",
-                           tileString, zShiftCells, shiftCells, dz, iv.polyMesh->nverts,
-                           iv.polyMeshDetail->nverts);
-            }
+            iv.polyMesh->bmin[1] += dz;
+            iv.polyMesh->bmax[1] += dz;
+            for (int i = 0; i < iv.polyMeshDetail->nverts; ++i)
+                iv.polyMeshDetail->verts[i * 3 + 1] += dz;
+            if (std::getenv("MMAP_DEBUG_ZSHIFT"))
+                printf("%s [ZSHIFT] %.2f -> %ld cells = %.4f yd  polyVerts=%d detailVerts=%d\n",
+                       tileString, zShiftCells, shiftCells, dz, iv.polyMesh->nverts,
+                       iv.polyMeshDetail->nverts);
         }
 
         // set polygons as walkable
@@ -1529,6 +1522,8 @@ namespace MMAP
         params.tileY = (((bmin[2] + bmax[2]) / 2) - navMesh->getParams()->orig[2]) / GRID_SIZE;
         rcVcopy(params.bmin, bmin);
         rcVcopy(params.bmax, bmax);
+        params.bmin[1] += dz;
+        params.bmax[1] += dz;
         params.cs = config.cs;
         params.ch = config.ch;
         params.tileLayer = 0;
@@ -2521,7 +2516,7 @@ namespace MMAP
             //
             // 【2026-11-11 定 2.0】—— 之前写 1.0/2.0/4.0 效果完全相同，根因是
             // rcPolyMesh::verts 是 unsigned short，`+= -0.3556f` 被截断成 -1 格。
-            // 改成按整格减之后重新标定（map 553，400 个采样点，对比 vmap 真实地面）：
+            // 改成按整格平移之后重新标定（map 553，400 个采样点，对比 vmap 真实地面）：
             //     shift=0 → 中位 +0.367 码
             //     shift=2 → 中位 +0.042 码   ✓ 贴合
             //     shift=3 → 中位 -0.121 码   （偏低）

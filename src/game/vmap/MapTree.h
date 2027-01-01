@@ -26,6 +26,7 @@
 
 namespace VMAP
 {
+    struct CapsuleSweep;
     class ModelInstance;
     class GroupModel;
     class VMapManager2;
