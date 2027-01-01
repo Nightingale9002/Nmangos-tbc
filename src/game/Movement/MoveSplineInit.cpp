@@ -578,6 +578,31 @@ namespace Movement
             }
         }
 
+        // The route planner may replace the entire corridor. Settle only
+        // its final dry vertices, preserving both adjacent capsule sweeps.
+        if (!pathEmpty && args.pathOrigin == PathOrigin::Navmesh && !args.flags.isSmooth() &&
+            !args.flags.flying && !args.flags.falling && args.knockbackTimes.empty() &&
+            GroundBotMaySettle(unit) && !unit.GetMotionMaster()->IsBotKnockback())
+        {
+            for (size_t i = 1; i < args.path.size(); ++i)
+            {
+                auto point = args.path[i];
+                if (!GroundBotFootZ(unit, point.x, point.y, point.z))
+                    continue;
+                if (!MovementSegmentClear(unit, args.path[i - 1], point) ||
+                    (i + 1 < args.path.size() && !MovementSegmentClear(unit, point, args.path[i + 1])))
+                    continue;
+                if (args.flags.cyclic)
+                {
+                    size_t const first = args.flags.enter_cycle ? 1 : 0;
+                    if ((i == first && !MovementSegmentClear(unit, args.path.back(), point)) ||
+                        (i + 1 == args.path.size() && !MovementSegmentClear(unit, point, args.path[first])))
+                        continue;
+                }
+                args.path[i] = point;
+            }
+        }
+
         // Non-ground direct routes retain their original collision semantics.
         char const* rejectedRoute = nullptr;
         // The water pass can change point heights after path admission.

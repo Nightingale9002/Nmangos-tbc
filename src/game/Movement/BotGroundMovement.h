@@ -69,7 +69,7 @@ namespace Movement
         return std::isfinite(floor) && floor > INVALID_HEIGHT && floor <= z && z - floor <= maxDrop;
     }
 
-    inline bool GroundBotRaisedFloorZ(Unit& unit, float x, float y, float z, float& floor)
+    inline bool GroundBotSupportZ(Unit& unit, float x, float y, float z, float& floor)
     {
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
             return false;
@@ -77,9 +77,31 @@ namespace Movement
             unit.GetTerrain()->GetHeightStatic(x, y, z, false), unit.GetCollisionHeight(),
             [&unit](float fromX, float fromY, float fromZ, float& endX, float& endY, float& endZ)
             { return unit.GetMap()->GetHitPosition(fromX, fromY, fromZ, endX, endY, endZ, 0.0f); });
-        if (!support || *support - z <= 0.01f)
+        if (!support)
             return false;
         floor = *support;
+        return true;
+    }
+
+    inline bool GroundBotRaisedFloorZ(Unit& unit, float x, float y, float z, float& floor)
+    {
+        float support;
+        if (!GroundBotSupportZ(unit, x, y, z, support) || support - z <= 0.01f)
+            return false;
+        floor = support;
+        return true;
+    }
+
+    // Only correct mesh rounding on a dry walking surface. Larger drops
+    // belong to falling, and the first spline vertex is the live position.
+    inline bool GroundBotFootZ(Unit& unit, float x, float y, float& z)
+    {
+        float floor;
+        if (!GroundBotSupportZ(unit, x, y, z, floor) || std::fabs(floor - z) > MinFallDistance ||
+            std::fabs(floor - z) <= 0.01f || unit.GetTerrain()->IsInWater(x, y, z) ||
+            unit.GetTerrain()->IsInWater(x, y, floor))
+            return false;
+        z = floor;
         return true;
     }
 
