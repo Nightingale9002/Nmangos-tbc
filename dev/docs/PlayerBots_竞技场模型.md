@@ -58,3 +58,31 @@ ArenaModel.cpp → Decode() 保留 nagrand-candidate-1 双策略包。nagrand-ca
 ArenaModelBot.cpp → Update() 复用 BotMovement.h → Face() 面向客户端已知且存活的对手。宠物技能检查存活、技能和冷却，水元素冰冻走原生地面施法，其他命令走宠物指令处理。徽章检查两个已装备饰品的使用技能。原服不导入实验角色，不刷天赋、宠物、装备，不修改原服时钟，不连接训练机。需要已有装备和宠物才能使用相应动作。
 
 tools/arena_model_test.cpp 可在原四个参数后附加六角色文件验证新旧策略切换。离线格式检查与正式服实战效果分别记录，未取得验证过的候选前保持关闭。
+
+## 同步候选权重
+
+在训练机上将 tools/arena_export.py、tools/arena_model.py 放在一起。使用同一份冻结权重的已结束评估目录，合计覆盖六个专精。假设评估目录为 evalA、evalB，在训练根目录执行
+
+```text
+python arena_export.py out f9arena/phase38/evalA f9arena/phase38/evalB
+```
+
+导出器只读评估记录和对应原生服回执，校验权重、阵容覆盖、双方换边、比赛结果、作用域和地形。输出目录按权重库摘要命名。将其中的 candidate.zip 和 terrain.txt 一起复制到发布机。训练中的 bank、证据归档、旧一轮评估与新一轮权重混合的输入均不能替代评估。格式验收不判定对战强度。
+
+在发布机上使用已配好 SSH 的账号。下面的主机别名、目录和正式机器人 GUID 需要按实际环境替换。服务端目录必须是 ArenaModel.File 指向的 active.json 所在目录，已有初始文件。preview 不联网。
+
+```powershell
+$tool = 'tools/arena_sync.py'
+$dest = @('--host', 'game-server', '--directory', '/path/to/arena-model')
+python $tool preview candidate.zip terrain.txt --bots 10001 10002
+$before = python $tool @dest status | ConvertFrom-Json
+$shadow = python $tool @dest shadow candidate.zip terrain.txt --bots 10001 10002 | ConvertFrom-Json
+# 确认影子版本后单独执行
+python $tool @dest activate $shadow.file
+# 需要回退时单独执行
+if ($before.file -eq 'off') { python $tool @dest off } else { python $tool @dest rollback $before.file }
+```
+
+以上命令按需分开执行。shadow 保留原 AI，确认新局日志中出现对应版本的 [ARENA-MODEL] shadow 后再决定是否 activate。activate 只改变当前影子版本的运行模式，白名单和权重不变。file 是含模式的版本摘要，weights 是权重摘要。要恢复原先接管的策略，请保留切到 shadow 前的 file 值。原来是 off 时直接使用 off。
+
+发布器通过标准输入发送模型，远端在同一目录内加锁、检查原版本、校验临时文件、留存版本并原子替换，随后读回。并发冲突会拒绝写入。status 只表示磁盘状态，实际加载以新局日志为准。正在进行的对局继续使用开局锁定的版本。无需重新编译或重启游戏服。
