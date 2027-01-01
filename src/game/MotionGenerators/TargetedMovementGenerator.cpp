@@ -927,6 +927,33 @@ bool ChaseMovementGenerator::DispatchSplineToPosition(Unit& owner, float x, floa
         return rejected("empty-cut-path");
     }
 
+    // A land chaser can reach the shore but not the swimming target.
+    // Keep checking for a new route, without restarting the same prefix
+    // every distance check or launching a vertical-only spline at its end.
+    if (target && cutPath && (ownerInWater || targetInWater) &&
+        owner.IsCreature() && owner.CanWalk() && !owner.CanSwim() && !owner.CanFly() &&
+        !owner.GetTransport() && !owner.GetTransportInfo() &&
+        (i_path->getPathType() & PATHFIND_INCOMPLETE))
+    {
+        auto const& end = path.back();
+        auto sameEndpoint = [&](float px, float py)
+        {
+            return std::hypot(end.x - px, end.y - py) < 0.05f;
+        };
+        if (!owner.movespline->Finalized() && !owner.movespline->IsPathComplete() && !i_speedChanged)
+        {
+            auto const current = owner.movespline->FinalDestination();
+            if (sameEndpoint(current.x, current.y))
+                return true; // the existing approach is still in progress
+        }
+        if (owner.movespline->Finalized() && sameEndpoint(owner.GetPositionX(), owner.GetPositionY()))
+        {
+            _clearUnitStateMove(owner);
+            m_reachable = false;
+            return rejected("shore-no-progress");
+        }
+    }
+
     if (checkReachable && this->i_path->IsPathComplete())
     {
         auto& lastPoint = path[path.size() - 1];

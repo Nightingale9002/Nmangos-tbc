@@ -428,16 +428,20 @@ namespace Movement
             //       crossing a bridge/shore rock must not be pulled down by a
             //       GetHeight that fell through a WMO seam, e.g. Magisters' Terrace
             //       seabed z=-92.4 below a floor at -20).
-            // [PERF-GUARD] Land-only units (cannot swim AND not currently in water)
-            // skip all per-point terrain queries -> no extra cost vs the old
-            // unit.IsInWater() gate. Amphibious / water units get per-point handling.
-            if (unit.IsInWater() || canSwim)
+            // A land-only chase can start dry and end in shallow water.
+            // Keep ordinary dry routes out of the per-point liquid loop.
+            bool const startedWet = unit.IsInWater();
+            bool const walker = unit.IsCreature() && unit.CanWalk() && !unit.CanFly() &&
+                !walkInWater && !args.flags.isSmooth();
+            auto const& end = args.path.back();
+            bool const wading = walker && !canSwim && (startedWet ||
+                (!args.pathComplete && unit.GetTerrain()->IsInWater(end.x, end.y, end.z)));
+            if (startedWet || canSwim || wading)
             {
-                bool const amphibious = unit.IsCreature() && canSwim && unit.CanWalk() &&
-                    !unit.CanFly() && !walkInWater && !args.flags.isSmooth();
+                bool const amphibious = walker && canSwim;
                 // The swim-to-walk speed change can rebuild the last leg after the
                 // creature is already dry. Keep generated ground paths on support too.
-                bool const settlePath = amphibious && (args.pathOrigin == PathOrigin::Navmesh || unit.IsInWater());
+                bool const settlePath = wading || (amphibious && (args.pathOrigin == PathOrigin::Navmesh || startedWet));
                 bool sawUnderwater = false;
                 Map const* map = unit.GetMap();
                 auto terrain = map->GetTerrain();
@@ -467,7 +471,7 @@ namespace Movement
                     // under its feet. Reject distant layers at bridges and WMO seams.
                     if ((settlePath || (amphibious && sawUnderwater)) &&
                         std::fabs(p.z - support) <= 1.5f &&
-                        (waterLevel <= INVALID_HEIGHT || waterLevel - support <= unit.GetSwimStartDepth()))
+                        (waterLevel <= INVALID_HEIGHT || waterLevel - support <= (wading ? unit.GetCollisionHeight() : unit.GetSwimStartDepth())))
                     {
                         p.z = support;
                         continue;
