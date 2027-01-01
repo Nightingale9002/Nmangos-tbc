@@ -31,6 +31,7 @@
 #include "Movement/MoveSpline.h"
 #include "Movement/MoveSplineInit.h"
 #include "Movement/BotGroundMovement.h"
+#include "Movement/GroundDropResume.h"
 #include "Maps/GridDefines.h"
 #include "Maps/Map.h"
 #include "AI/CreatureAISelector.h"
@@ -440,8 +441,18 @@ void MotionMaster::UpdateMotion(uint32 diff)
         float floor;
         float const z = m_owner->GetPositionZ();
         if (Movement::GroundBotFloorZ(*m_owner, m_owner->GetPositionX(), m_owner->GetPositionY(), z, 2.f, floor) &&
-            Movement::GroundPrefixDrop(*m_owner, z, floor) && MoveFall())
-            return;
+            Movement::GroundPrefixDrop(*m_owner, z, floor))
+        {
+            uint32 const prefix = m_owner->movespline->GetId();
+            bool const direct = GetCurrentMovementGeneratorType() == IDLE_MOTION_TYPE;
+            if (MoveFall())
+            {
+                // Point generators already replan through Reset on landing.
+                if (direct && m_owner->movespline->IsFalling())
+                    Movement::GroundDropResume::BindFall(*m_owner, prefix);
+                return;
+            }
+        }
     }
 
     // [DOOR-DIAG] 2026-10-02: a non-alive creature should sit on its idle generator (set by

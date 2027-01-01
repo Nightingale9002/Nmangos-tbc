@@ -19,6 +19,7 @@
 #include "MoveSplineInit.h"
 #include "MoveSpline.h"
 #include "BotGroundMovement.h"
+#include "GroundDropResume.h"
 #include "MovementCollision.h"
 #include "packet_builder.h"
 #include "Entities/Unit.h"
@@ -193,7 +194,8 @@ namespace Movement
 
     // Refit only the vertical profile of a short, dry, grounded corridor.
     // Mesh smoothing can start a ramp early or extend a lip past its edge.
-    static bool FitGroundCorner(Unit& unit, MoveSplineInitArgs& args, size_t first, size_t last)
+    static bool FitGroundCorner(Unit& unit, MoveSplineInitArgs& args, size_t first, size_t last,
+        std::optional<Vector3>& resumeAfterFall)
     {
         auto& path = args.path;
         auto const& start = path[first];
@@ -254,6 +256,8 @@ namespace Movement
                         !MovementSegmentClear(unit, edge, point))
                         return false;
                     fitted.push_back(edge);
+                    if (args.pathComplete)
+                        resumeAfterFall = path.back();
                     path.resize(first);
                     path.insert(path.end(), fitted.begin(), fitted.end());
                     args.pathComplete = false;
@@ -769,6 +773,7 @@ namespace Movement
             }
         }
 
+        std::optional<Vector3> resumeAfterFall;
         // The route planner may replace the entire corridor. Settle only
         // its final dry vertices, preserving both adjacent capsule sweeps.
         if (!pathEmpty && args.pathOrigin == PathOrigin::Navmesh && !args.flags.isSmooth() &&
@@ -812,7 +817,7 @@ namespace Movement
                     first = above.back() - 1;
                     above.pop_back();
                 } while (!above.empty() && above.back() == first);
-                if (last < args.path.size() && FitGroundCorner(unit, args, first, last))
+                if (last < args.path.size() && FitGroundCorner(unit, args, first, last, resumeAfterFall))
                     break;
             }
         }
@@ -875,6 +880,9 @@ namespace Movement
         }
         unit.m_movementInfo.SetMovementFlags(MovementFlags(moveFlags));
         move_spline.Initialize(args);
+        if (resumeAfterFall && unit.GetMotionMaster()->GetCurrentMovementGeneratorType() == IDLE_MOTION_TYPE)
+            unit.m_events.AddEvent(new GroundDropResume(unit, *resumeAfterFall, args.flags.runmode),
+                unit.m_events.CalculateTime(move_spline.Duration()));
         trace("initialized");
 
         if (args.playerMovement)
