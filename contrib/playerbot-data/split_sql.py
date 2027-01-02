@@ -6,9 +6,9 @@ CHAR = 'tbccharacters'
 CUSTOM = 'ai_playerbot_custom_strategy'
 ARENA = 'ai_playerbot_boss_arena'
 PUBLIC = sorted(t for t, role in layout().items() if role != 'characters')
-# These five tables are materialized from checked rows before prepare().
+# These four tables are materialized from checked rows before prepare().
 # boss_point stays writable throughout the transition.
-STAGED = sorted('ai_playerbot_boss' + suffix for suffix in ('', '_group', '_rule', '_hazard', '_position'))
+STAGED = sorted('ai_playerbot_boss' + suffix for suffix in ('', '_rule', '_hazard', '_position'))
 BRIDGE = sorted(set(PUBLIC) - set(STAGED))
 PRIVATE = sorted(t for t, role in layout().items() if role != 'world')
 

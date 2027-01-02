@@ -3,7 +3,7 @@
 > 2026-12-06 站长确认。适用于 `Nmangos-tbc/src/modules/PlayerBots/playerbot` 下所有副本/首领行为。
 > 2027-01-02 站长更新。新增或收回到 C++ 的 Boss 专属策略按每个 Boss 一对 encounters/<boss>/<boss>.h 和 .cpp 归属。已有目录直接复用。此条替代下文“参数不写文件、只有状态机建目录”的旧条件。公共机制继续共享，通用默认无需空目录。
 >
-> 2027-01-02 规则合并更新。以下六表替代原独立规则表和 EncounterSpreadPolicy.h 内嵌的六组静态数组。圣女、卡加斯通过各自 Room() 引用场地参数，克里丹通过 FireNovaRules() 读取两条 25 码规则。伊奇斯沿用 ikiss.cpp → Tick() 专属躲柱。通用选点、危险判断和移动执行仍由公共模块负责。
+> 2027-01-02 规则合并更新。以下五表替代原独立规则表和 EncounterSpreadPolicy.h 内嵌的六组静态数组。圣女、卡加斯通过各自 Room() 引用场地参数，克里丹通过 FireNovaRules() 读取两条 25 码规则。伊奇斯沿用 ikiss.cpp → Tick() 专属躲柱。通用选点、危险判断和移动执行仍由公共模块负责。
 
 ## 世界库 Boss 规则
 
@@ -15,8 +15,9 @@
 | boss_rule | trigger、ability、combat、interrupt、movement_lock、block_heal、heal_aura、recovery、dispel_ignore、add_range、cooldown、threat、exempt。GM 的 dpsx 只修改 exempt。 |
 | boss_hazard | aura、ground、cast 分别表示点名光环、地面危险源、读条避让。 |
 | boss_position | spread、position、tactics、room、cone。共享锥形配置用 map=0、entry=profile_id。 |
-| boss_group | 分组、目标和职业配额，沿用原 encounter_group 字段。 |
 | boss_point | 保留 pullhere 的实时读写点位。 |
+
+2027-01-02 莫加尔分组更新，替代此前 boss_group 配置。encounters/maulgar/maulgar.cpp → Groups() 固定四组的集合点、击杀顺序和治疗名额（主坦 2、法师坦 2、双术士组 1、大团 2）。BuildReadyDuties() 按实际职责选择熊坦、法师坦、两名术士和误导猎人，再按实到团员记录职业构成。开怪后沿用已锁定的方案。EncounterGroupPlan.h → BuildAssigned() 继续供各遭遇共享。原按职业配额自动分组器和数据库缓存已移除，旧表只在离线归档中保留，不能通过加表启用。
 
 三张分类表的主键均为 kind、map、entry、rule_key。enabled 控制启用，note 记录说明，params 存该类参数。全局规则可用 map=0 或 entry=0，实际作用域由消费方决定。BossRules.cpp → EncounterPolicies() 在进程首次使用时载入 ability、combat、interrupt、movement_lock、block_heal、position、room、cast，修改后随正常重启生效。其他规则继续走原有缓存周期。不得使用 .reload。
 

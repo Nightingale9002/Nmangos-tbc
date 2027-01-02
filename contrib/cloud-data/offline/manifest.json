@@ -94,6 +94,27 @@
     "sha256": "bb7b49070997f691e06b5e9774b672959725b97831a98d5d838d0d6d779ce6b8",
     "file_sha256": "ad30b19c4130053979d1b978be4e6028249aa23ea78dd9ae56b97c9118e7b1b4"
   },
+  "ai_playerbot_boss_group": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_group` (\n  `map` smallint unsigned NOT NULL,\n  `encounter_entry` int unsigned NOT NULL COMMENT 'leader/primary boss of the encounter, e.g. Maulgar 18831',\n  `group_index` tinyint unsigned NOT NULL,\n  `name` varchar(32) NOT NULL COMMENT 'group name, e.g. maintank',\n  `point_x` float NOT NULL COMMENT 'gather point, no formation is derived from it',\n  `point_y` float NOT NULL,\n  `point_z` float NOT NULL,\n  `targets` varchar(64) NOT NULL COMMENT 'boss entries this group owns, in kill order, comma separated',\n  `composition` varchar(128) NOT NULL COMMENT 'required classes as class_id:count, comma separated',\n  `healers` tinyint unsigned NOT NULL COMMENT 'how many of those members must be healers',\n  PRIMARY KEY (`map`,`encounter_entry`,`group_index`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
+    "columns": [
+      "map",
+      "encounter_entry",
+      "group_index",
+      "name",
+      "point_x",
+      "point_y",
+      "point_z",
+      "targets",
+      "composition",
+      "healers"
+    ],
+    "policy": "replace",
+    "source": "world",
+    "file": "ai_playerbot_boss_group.jsonl.gz",
+    "rows": 4,
+    "sha256": "cc819f925f056754bd32dcfa9c475fee33d0a2aa1e1f7794bdf40d69056ad9b4",
+    "file_sha256": "1ea69e2b03a19f42434d4b51842a17453b2fbc077a437305edbe03fe1c9e258f"
+  },
   "ai_playerbot_boss_position_legacy": {
     "ddl": "CREATE TABLE `ai_playerbot_boss_position` (\n  `entry` int unsigned NOT NULL COMMENT 'BOSS 的 creature entry',\n  `map` int unsigned NOT NULL DEFAULT '0' COMMENT '地图 id（0 = 不限地图）',\n  `bot_role` varchar(16) NOT NULL COMMENT 'tank / healer / melee / ranged',\n  `x` float NOT NULL DEFAULT '0' COMMENT '站位 世界X',\n  `y` float NOT NULL DEFAULT '0' COMMENT '站位 世界Y',\n  `z` float NOT NULL DEFAULT '0' COMMENT '站位 高度',\n  `radius` float NOT NULL DEFAULT '8' COMMENT '战场半径/到点容差（码），超出就回来',\n  PRIMARY KEY (`entry`,`bot_role`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='每个 BOSS 的角色站位（playerbot，`.bot bosspos` 维护）'",
     "columns": [

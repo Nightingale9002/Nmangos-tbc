@@ -2,7 +2,6 @@
   "active": {
     "ai_playerbot_arena_team_names": "characters",
     "ai_playerbot_boss": "world",
-    "ai_playerbot_boss_group": "world",
     "ai_playerbot_boss_hazard": "world",
     "ai_playerbot_boss_point": "world",
     "ai_playerbot_boss_position": "world",
@@ -49,6 +48,7 @@
     "ai_playerbot_bis_gear",
     "ai_playerbot_boss_ability",
     "ai_playerbot_boss_arena",
+    "ai_playerbot_boss_group",
     "ai_playerbot_boss_position_legacy",
     "ai_playerbot_boss_require",
     "ai_playerbot_boss_spawn",

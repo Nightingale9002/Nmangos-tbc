@@ -33,27 +33,6 @@
       "sha256": "7cd2cddd8eb7b31ef70f343e022a7ee60df761a4f0b08ccf38b34c2244a6464e",
       "file_sha256": "b1600b72d666027e7badd9bc08c52c2985e8ab012ca578efab6baed35fe91125"
     },
-    "ai_playerbot_boss_group": {
-      "ddl": "CREATE TABLE `ai_playerbot_boss_group` (\n  `map` smallint unsigned NOT NULL,\n  `encounter_entry` int unsigned NOT NULL COMMENT 'leader/primary boss of the encounter, e.g. Maulgar 18831',\n  `group_index` tinyint unsigned NOT NULL,\n  `name` varchar(32) NOT NULL COMMENT 'group name, e.g. maintank',\n  `point_x` float NOT NULL COMMENT 'gather point, no formation is derived from it',\n  `point_y` float NOT NULL,\n  `point_z` float NOT NULL,\n  `targets` varchar(64) NOT NULL COMMENT 'boss entries this group owns, in kill order, comma separated',\n  `composition` varchar(128) NOT NULL COMMENT 'required classes as class_id:count, comma separated',\n  `healers` tinyint unsigned NOT NULL COMMENT 'how many of those members must be healers',\n  PRIMARY KEY (`map`,`encounter_entry`,`group_index`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
-      "columns": [
-        "map",
-        "encounter_entry",
-        "group_index",
-        "name",
-        "point_x",
-        "point_y",
-        "point_z",
-        "targets",
-        "composition",
-        "healers"
-      ],
-      "policy": "replace",
-      "source": "world",
-      "file": "ai_playerbot_boss_group.jsonl.gz",
-      "rows": 4,
-      "sha256": "cc819f925f056754bd32dcfa9c475fee33d0a2aa1e1f7794bdf40d69056ad9b4",
-      "file_sha256": "1ea69e2b03a19f42434d4b51842a17453b2fbc077a437305edbe03fe1c9e258f"
-    },
     "ai_playerbot_boss_hazard": {
       "ddl": "CREATE TABLE `ai_playerbot_boss_hazard` (\n  `kind` varchar(32) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,\n  `map` int unsigned NOT NULL,\n  `entry` int unsigned NOT NULL,\n  `rule_key` varchar(160) COLLATE utf8mb4_bin NOT NULL DEFAULT '',\n  `enabled` tinyint unsigned NOT NULL DEFAULT '1',\n  `note` varchar(1024) COLLATE utf8mb4_bin NOT NULL DEFAULT '',\n  `params` json NOT NULL,\n  PRIMARY KEY (`kind`,`map`,`entry`,`rule_key`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
       "columns": [
