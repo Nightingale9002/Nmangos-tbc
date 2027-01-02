@@ -4,7 +4,8 @@
 import json, re, subprocess
 GUIDE = r"D:\Game\cmangos\Nmangos-tbc\dev\tbc五人本攻略.md"
 JSONF = r"D:\Game\cmangos\_agent_tmp\boss_abilities.json"
-OUT = r"D:\Game\cmangos\Nmangos-tbc\dev\200_boss_avoid_sectors_seed.sql"
+from pathlib import Path
+OUT = Path(__file__).resolve().parents[3] / '_agent_tmp' / 'seed_boss_avoid.offline.sql'
 FRONT_KW = ("正面", "锥形", "顺劈", "前方", "扫射", "正面锥")
 BACK_KW = ("甩尾", "尾巴", "尾部", "尾击", "身后", "背后")
 def mysql(sql):

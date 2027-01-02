@@ -36,10 +36,9 @@ def snapshot(out):
         healthy(db)
         world = sorted(t for t in sources if not t.startswith(pb.PREFIX))
         bots = set(sources) - set(world)
-        if any(sources[t] != WORLD for t in world) or any(sources[t] != CHAR for t in bots):
-            raise ValueError('Update export routing before migrating tables')
-        if pb.tables(db, CHAR) != bots or pb.tables(db, WORLD) - bots:
-            raise ValueError('Review changed bot inventory')
+        plan = pb.resolve_sources(db, WORLD, CHAR)
+        if set(plan) != bots or any(sources[t] != plan[t][0] for t in bots):
+            raise ValueError('Unexpected bot inventory')
         for t in world:
             pb.ident(t)
         cmd = [os.getenv('MYSQLDUMP', 'mysqldump'), '--no-defaults', '-h127.0.0.1', '-P3307',
@@ -64,13 +63,11 @@ def snapshot(out):
                 f.write((header if name == world[0] else b'') + chunk)
         del data, chunks
         pb.query(db, 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY')
-        # Navigation marks can contain private player names and GUIDs.
-        pb.RUNTIME.add('nav_trans')
         pb.export_package(db, out / 'bots', WORLD, CHAR)
         db.rollback()
         healthy(db)
     entries = pb.load_package(out / 'bots')['tables']
-    if set(entries) != bots or any(e['source'] != 'characters' for e in entries.values()):
+    if set(entries) != bots or any(e['source'] != plan[t][1] for t, e in entries.items()):
         raise ValueError('Unexpected bot source')
     checks = {}
     for f in sorted(out.glob('world/*.gz')):

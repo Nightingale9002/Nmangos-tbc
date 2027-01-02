@@ -14,7 +14,7 @@
 
 分析内容：
   * 每个 (map, instance_id) 的**实际拉怪顺序**（按 seq）：ord / 目标 / 结果 / 用时 / 剩余 / 死亡
-  * 与路线表顺序对比（--route-csv：SELECT map,ord,COUNT(*) FROM ai_playerbot_dungeon_route WHERE ord>0 GROUP BY map,ord）：
+  * 与路线表顺序对比（--route-csv archive）：
       - 实际顺序是否"ord 单调递增"（不递增 = 引擎跳波/回头打）
       - 哪些 ord 从来没被拉过（漏波 / 被跳过）
       - 同一 ord 被拉了几次（一波没打完又拉）
@@ -100,6 +100,9 @@ def load_route(path):
     res = defaultdict(list)
     if not path:
         return res
+    if path == "archive":
+        from bot_archive import route_orders
+        return route_orders()
     with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
         sample = fh.read(4096)
         fh.seek(0)
@@ -127,7 +130,7 @@ def fmt_run(run):
 def main():
     ap = argparse.ArgumentParser(description="按拉怪日志分析副本波次顺序")
     ap.add_argument("--csv", help="拉怪日志 TSV/CSV（列见文件头注释）")
-    ap.add_argument("--route-csv", help="路线表顺序导出（map,ord[,...]），用于对比漏波/乱序")
+    ap.add_argument("--route-csv", help="archive 读取 Git 离线数据，或传路线表顺序导出（map,ord[,...]），用于对比漏波/乱序")
     ap.add_argument("--map", type=int, default=None)
     ap.add_argument("--instance", type=int, default=None)
     ap.add_argument("--json", default=None, help="把分析结果写成 JSON")

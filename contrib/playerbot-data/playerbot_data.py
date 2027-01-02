@@ -85,42 +85,27 @@ def policy_for(table):
     suffix=table[len(PREFIX):]
     return 'preserve' if suffix in RUNTIME or suffix.endswith(('_log','_obs','_cache')) else 'seed' if suffix in SEEDS else 'replace'
 
+def layout():
+    path=Path(__file__).resolve().parent.parent/'cloud-data'/'layout.json'
+    return json.loads(path.read_text(encoding='utf8'))['active']
+
 def resolve_sources(c,world,characters):
-    """One source per bot table. Characters is authoritative; world is compatibility only.
-
-    The old order let the world loop overwrite the characters owner, so a stale world copy
-    silently replaced the authoritative characters table. A table that characters has is now
-    never read from world, even when the world copy has more rows or a different schema.
-    """
-    primary=tables(c,characters);legacy=tables(c,world)
+    if world==characters: raise ValueError('World and characters must differ')
     plan={}
-    for t in sorted(primary|legacy):
-        if '_bak' in t: continue
-        plan[t]=(characters,'characters') if t in primary else (world,'world')
+    for t,kind in layout().items():
+        if kind not in ('public','world','characters'): raise ValueError(t)
+        plan[t]=(characters,'characters') if kind=='characters' else (world,'world')
+    for db in [world,characters]:
+        expected={t for t,(src,_) in plan.items() if src==db}
+        if db==characters: expected.add(PREFIX+'custom_strategy')
+        actual={t for t in tables(c,db) if '_bak' not in t}
+        if actual!=expected: raise ValueError(f'{db} inventory mismatch: {sorted(actual ^ expected)}')
     return plan
-
-def ambiguity_hints(c,world,characters,plan):
-    """Report duplicate tables whose world copy the old source order would have exported."""
-    legacy=tables(c,world);hints=[]
-    for t,(db,source) in sorted(plan.items()):
-        if source!='characters' or t not in legacy: continue
-        own=columns(c,characters,t);other=columns(c,world,t)
-        if own!=other:
-            hints.append(f'{t}: characters {len(own)} columns used, world copy has {len(other)} columns; legacy copy ignored')
-            continue
-        policy=policy_for(t)
-        if policy!='preserve':
-            mine=count(c,characters,t,policy);theirs=count(c,world,t,policy)
-            if mine!=theirs:
-                hints.append(f'{t}: characters {mine} rows used, world copy has {theirs} rows; no fallback to world')
-    return hints
 
 def export_package(c,out,world,characters,dry_run=False):
     plan=resolve_sources(c,world,characters)
-    for hint in ambiguity_hints(c,world,characters,plan):
-        print('warn',hint,flush=True)
     if not dry_run: out.mkdir(parents=True,exist_ok=True)
-    manifest={'format':1,'target':'characters','tables':{}}
+    manifest={'format':1,'target':'split','tables':{}}
     for t,(db,source) in sorted(plan.items()):
         policy=policy_for(t)
         entry={'ddl':schema(c,db,t),'columns':columns(c,db,t),'policy':policy,'source':source}
@@ -134,19 +119,12 @@ def export_package(c,out,world,characters,dry_run=False):
                 rows=len(rows)
         manifest['tables'][t]=entry
         print('plan' if dry_run else 'export',t,policy,source,'schema only' if rows is None else rows,flush=True)
-    # This optional GM policy has a reader but was missing from the old installation chain.
-    t=PREFIX+'dps_exempt'
-    if t not in manifest['tables']:
-        print('plan' if dry_run else 'export',t,'replace','synthetic',0,flush=True)
-        if not dry_run:
-            file=t+'.jsonl.gz';write_gzip(out/file,[])
-            manifest['tables'][t]={'ddl':"CREATE TABLE `ai_playerbot_dps_exempt` (`map` int unsigned NOT NULL, `entry` int unsigned NOT NULL, `note` varchar(255) NOT NULL DEFAULT '', PRIMARY KEY (`map`,`entry`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",'columns':['map','entry','note'],'policy':'replace','source':'synthetic','file':file,'rows':0,'sha256':digest([]),'file_sha256':hashlib.sha256((out/file).read_bytes()).hexdigest()}
     if not dry_run: (out/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     return manifest
 
 def load_package(path):
     m=json.loads((path/'manifest.json').read_text(encoding='utf8'))
-    if m.get('format')!=1 or m.get('target')!='characters': raise ValueError('Unsupported package')
+    if m.get('format')!=1 or m.get('target') not in ('characters','split'): raise ValueError('Unsupported package')
     for t,e in m['tables'].items():
         ident(t)
         if not t.startswith(PREFIX) or '_bak' in t: raise ValueError('Non-bot table in package')
@@ -170,111 +148,57 @@ def backup(c,db,t,out):
     (out/(stem+'.schema.json')).write_text(json.dumps({'ddl':ddl,'columns':columns(c,db,t),'rows':len(rows),'sha256':digest(rows)},ensure_ascii=False,indent=2),encoding='utf8')
     write_gzip(out/(stem+'.jsonl.gz'),rows)
 
-def install(c,path,world,target,apply,backup_dir):
-    m=load_package(path);current=tables(c,target);legacy=tables(c,world)
-    if target==world: raise ValueError('Character and world databases must differ')
-    if apply and not backup_dir: raise ValueError('--backup-dir required for apply')
-    for t,e in m['tables'].items():
-        if t in current and not schema_compatible(c,target,t,e):
-            raise ValueError('Existing schema differs; explicit schema migration required: '+t)
-        if t not in current and t in legacy and e['policy'] in {'preserve','seed'} and not schema_compatible(c,world,t,e):
-            raise ValueError('Legacy runtime schema differs; explicit schema migration required before copying: '+t)
-    for t,e in m['tables'].items():
-        policy=e['policy'];exists=t in current
-        print('import',t,policy,'existing' if exists else 'create',flush=True)
-        if not apply: continue
-        if exists and policy in {'preserve','seed'}: continue
-        if t in legacy and policy in {'preserve','seed'}:
-            backup(c,world,t,backup_dir)
-            query(c,f'CREATE TABLE {ident(target)}.{ident(t)} LIKE {ident(world)}.{ident(t)}')
-            query(c,f'INSERT INTO {ident(target)}.{ident(t)} SELECT * FROM {ident(world)}.{ident(t)}')
-            current.add(t);continue
-        if exists:
-            backup(c,target,t,backup_dir)
-            if columns(c,target,t)!=e['columns']:
-                raise ValueError('Existing schema differs; explicit schema migration required: '+t)
-            if policy=='replace' and 'ENGINE=InnoDB' not in schema(c,target,t):
-                query(c,f'ALTER TABLE {ident(target)}.{ident(t)} ENGINE=InnoDB')
-        if not exists:
-            ddl=e['ddl'].replace('CREATE TABLE '+ident(t),'CREATE TABLE '+ident(target)+'.'+ident(t),1)
-            ddl=re.sub(r'ENGINE=\w+','ENGINE=InnoDB',ddl)
-            ddl=re.sub(r' ROW_FORMAT=\w+','',ddl)
-            query(c,ddl)
-        if 'file' in e:
-            rows=read_gzip(path/e['file'])
-            insert_columns=e['columns']
-            if t==PREFIX+'custom_strategy':
-                id_index=e['columns'].index('id')
-                insert_columns=[v for v in e['columns'] if v!='id']
-                rows=[tuple(v for i,v in enumerate(r) if i!=id_index) for r in rows]
-            cols=','.join(ident(x) for x in insert_columns)
-            try:
-                c.begin()
-                if t==PREFIX+'custom_strategy':
-                    if t in legacy:
-                        private=query(c,f'SELECT * FROM {ident(world)}.{ident(t)} WHERE owner<>0')
-                        if private:
-                            keys=[e['columns'].index(k) for k in ('name','owner','idx')]
-                            existing={tuple(r[k] for k in keys):r for r in query(c,f'SELECT * FROM {ident(target)}.{ident(t)} WHERE owner<>0')}
-                            missing=[]
-                            for r in private:
-                                key=tuple(r[k] for k in keys)
-                                if key in existing and tuple(v for i,v in enumerate(existing[key]) if i!=id_index)!=tuple(v for i,v in enumerate(r) if i!=id_index): raise ValueError('Conflicting private strategy: '+str(key))
-                                if key not in existing:
-                                    missing.append(tuple(v for i,v in enumerate(r) if i!=id_index))
-                                    existing[key]=r
-                            if missing:
-                                with c.cursor() as x: x.executemany(f'INSERT INTO {ident(target)}.{ident(t)} ({cols}) VALUES ('+','.join(['%s']*len(insert_columns))+')',missing)
-                    query(c,f'DELETE FROM {ident(target)}.{ident(t)} WHERE owner=0')
-                else:query(c,f'DELETE FROM {ident(target)}.{ident(t)}')
-                if rows:
-                    sql=f'INSERT INTO {ident(target)}.{ident(t)} ({cols}) VALUES ('+','.join(['%s']*len(insert_columns))+')'
-                    with c.cursor() as x:
-                        for start in range(0,len(rows),500): x.executemany(sql,rows[start:start+500])
-                c.commit()
-            except Exception:
-                c.rollback();raise
-        current.add(t)
-    if apply: verify(c,path,target)
-
-def verify(c,path,target):
-    m=load_package(path);current=tables(c,target);errors=[]
-    for t,e in m['tables'].items():
-        if t not in current: errors.append(t+': missing');continue
-        if not schema_compatible(c,target,t,e): errors.append(t+': schema differs');continue
-        if e['policy']=='replace':
-            rows=selected(c,target,t,e['policy'])
-            if digest(rows)!=e['sha256'] or len(rows)!=e['rows']: errors.append(t+': content differs')
-    if errors: raise ValueError('\n'.join(errors))
-    print('verified',len(m['tables']),'tables; all replace rows match package')
-
-def retire(c,path,world,target,apply,backup_dir):
-    verify(c,path,target);m=load_package(path)
-    source=sorted(tables(c,world))
-    for t in source:
-        if t not in m['tables']: raise ValueError('Unclassified world bot table: '+t)
+def destinations(m,world,characters):
+    if world==characters or m['target']!='split' or set(m['tables'])!=set(layout()):
+        raise ValueError('Use the current split snapshot with separate databases')
+    for t,kind in layout().items():
         e=m['tables'][t]
-        if e['policy'] in {'preserve','seed'}:
-            if digest(query(c,f'SELECT * FROM {ident(world)}.{ident(t)}'))!=digest(query(c,f'SELECT * FROM {ident(target)}.{ident(t)}')):
-                raise ValueError('Refuse to lose runtime/seed rows: '+t)
+        expected='characters' if kind=='characters' else 'world'
+        if e['source']!=expected or e['policy']!=policy_for(t):
+            raise ValueError('Unexpected ownership or policy: '+t)
+        if ('file' in e)!=(e['policy']!='preserve'):
+            raise ValueError('Unexpected data scope: '+t)
+        if kind=='public':
+            yield characters,t,e,False
+        yield (characters if kind=='characters' else world),t,e,True
+
+def install(c,path,world,characters,apply):
+    # Initialisation only. Never overwrite existing data, including live priorities.
+    jobs=list(destinations(load_package(path),world,characters))
+    if tables(c,world) or tables(c,characters):
+        raise ValueError('Initial import requires both schemas free of bot tables')
+    for db,t,e,include_rows in jobs:
+        print('create',db,t)
+        if not apply:continue
+        ddl=e['ddl']
+        if not ddl.startswith('CREATE TABLE '+ident(t)+' '):raise ValueError(t)
+        query(c,ddl.replace(ident(t),ident(db)+'.'+ident(t),1))
+        if not include_rows or 'file' not in e:continue
+        rows=read_gzip(path/e['file'])
+        cols=e['columns']
         if t==PREFIX+'custom_strategy':
-            cols='name,idx,owner,action_line'
-            wanted=set(query(c,f'SELECT {cols} FROM {ident(world)}.{ident(t)} WHERE owner<>0'))
-            actual=set(query(c,f'SELECT {cols} FROM {ident(target)}.{ident(t)} WHERE owner<>0'))
-            if not wanted.issubset(actual):raise ValueError('Unmigrated private strategies: '+t)
-    for t in source:
-        print('retire world table',t,flush=True)
-        if apply:
-            if not backup_dir: raise ValueError('--backup-dir required')
-            backup(c,world,t,backup_dir);query(c,f'DROP TABLE {ident(world)}.{ident(t)}')
+            if any(r[cols.index('owner')]!=0 for r in rows):raise ValueError('Private rows in snapshot')
+            rows=[tuple(v for k,v in zip(cols,r) if k!='id') for r in rows]
+            cols=[k for k in cols if k!='id']
+        sql=f'INSERT INTO {ident(db)}.{ident(t)} ('+','.join(map(ident,cols))+') VALUES ('+','.join(['%s']*len(cols))+')'
+        with c.cursor() as cur:
+            for start in range(0,len(rows),500):cur.executemany(sql,rows[start:start+500])
+    if apply:verify(c,path,world,characters)
+
+def verify(c,path,world,characters):
+    resolve_sources(c,world,characters)
+    for db,t,e,include_rows in destinations(load_package(path),world,characters):
+        if not schema_compatible(c,db,t,e):raise ValueError('Schema differs: '+db+'.'+t)
+        if include_rows and e['policy']=='replace':
+            if digest(selected(c,db,t,e['policy']))!=e['sha256']:raise ValueError('Content differs: '+t)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=['export','check','import','verify','retire-world'])
+    p.add_argument('action',choices=['export','check','import','verify'])
     p.add_argument('--package',type=Path,required=True)
     p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=3306)
     p.add_argument('--user',default='root');p.add_argument('--world',default='tbcmangos');p.add_argument('--characters',default='tbccharacters')
-    p.add_argument('--apply',action='store_true');p.add_argument('--backup-dir',type=Path)
+    p.add_argument('--apply',action='store_true')
     p.add_argument('--dry-run',action='store_true',help='export only: print chosen source per table and write nothing')
     args=p.parse_args()
     if args.dry_run and args.action!='export': raise ValueError('--dry-run applies to export only')
@@ -285,9 +209,8 @@ def main():
     c=pymysql.connect(host=args.host,port=args.port,user=args.user,password=password,charset='utf8mb4',autocommit=True,read_timeout=120)
     try:
         if args.action=='export':export_package(c,args.package,args.world,args.characters,args.dry_run)
-        elif args.action=='import':install(c,args.package,args.world,args.characters,args.apply,args.backup_dir)
-        elif args.action=='verify':verify(c,args.package,args.characters)
-        else:retire(c,args.package,args.world,args.characters,args.apply,args.backup_dir)
+        elif args.action=='import':install(c,args.package,args.world,args.characters,args.apply)
+        elif args.action=='verify':verify(c,args.package,args.world,args.characters)
     finally:c.close()
 if __name__=='__main__':
     try:main()

@@ -6,7 +6,8 @@ import json, re, subprocess
 
 GUIDE = r"D:\Game\cmangos\Nmangos-tbc\dev\tbc五人本攻略.md"
 JSONF = r"D:\Game\cmangos\_agent_tmp\boss_abilities.json"
-OUT = r"D:\Game\cmangos\Nmangos-tbc\dev\198_boss_ability_position_seed.sql"
+from pathlib import Path
+OUT = Path(__file__).resolve().parents[3] / '_agent_tmp' / 'seed_boss_position.offline.sql'
 
 CATEGORY_GENERIC = {
     "los": "跑位:卡视野",
@@ -60,13 +61,7 @@ def load_names():
     return exact, normd
 
 
-def load_maps():
-    spawn = {}
-    for line in mysql("SELECT DISTINCT map, entry FROM ai_playerbot_boss_spawn;").strip().split("\n"):
-        if "\t" in line:
-            m, e = line.split("\t")[:2]
-            spawn.setdefault(int(e), set()).add(int(m))
-    return spawn
+from bot_archive import spawn_maps as load_maps
 
 
 def maps_for(entry, spawn):

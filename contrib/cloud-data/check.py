@@ -15,11 +15,21 @@ def read(name):
 
 
 sources = read('source.json')
-bots = pb.load_package(root / 'bots')['tables']
+manifest = pb.load_package(root / 'bots')
+bots = manifest['tables']
 checks = read('world/sha256.json')
-expected = {t + '.sql.gz' for t, db in sources.items() if db == 'tbcmangos'}
-if set(checks) != expected or set(bots) != set(read('proposed.json')) or set(bots) != set(sources) - {f[:-7] for f in expected}:
+expected = {t + '.sql.gz' for t, db in sources.items() if db == 'tbcmangos' and not t.startswith(pb.PREFIX)}
+if set(checks) != expected or set(bots) != set(pb.layout()) or set(bots) != set(sources) - {f[:-7] for f in expected}:
     raise ValueError('Inventory mismatch')
+for db, name, entry, include_rows in pb.destinations(manifest, 'tbcmangos', 'tbccharacters'):
+    if include_rows and sources[name] != db:
+        raise ValueError('Wrong source for ' + name)
+if set(read('offline/manifest.json')) - set(read('layout.json')['archived']):
+    raise ValueError('Unclassified offline data')
+for table, entry in read('offline/manifest.json').items():
+    data = root / 'offline' / entry['file']
+    if hashlib.sha256(data.read_bytes()).hexdigest() != entry['file_sha256']:
+        raise ValueError(table)
 for name, digest in checks.items():
     raw = (root / 'world' / name).read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest:

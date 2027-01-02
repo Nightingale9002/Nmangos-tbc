@@ -1148,6 +1148,9 @@ def emit(plan, as_json):
 def main(argv=None):
     configure_output()
     args = parse_args(argv)
+    if args.apply:
+        print("Retired character-only migration. Use the split world baseline.", file=sys.stderr)
+        return 2
     try:
         validate_args(args)
         validate_seeds()

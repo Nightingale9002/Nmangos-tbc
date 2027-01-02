@@ -4,7 +4,8 @@
 import subprocess, re
 
 GUIDE = r"D:\Game\cmangos\Nmangos-tbc\dev\tbc五人本攻略.md"
-OUT = r"D:\Game\cmangos\Nmangos-tbc\dev\196_boss_ability_los_seed.sql"
+from pathlib import Path
+OUT = Path(__file__).resolve().parents[3] / '_agent_tmp' / 'seed_boss_los.offline.sql'
 
 
 def mysql(sql):
@@ -41,11 +42,8 @@ for line in open(GUIDE, encoding="utf-8"):
         prose[(dungeon, boss)] += line.strip() + "\n"
 
 SKIP = ("重点小怪", "索引", "前言", "注意事项", "副本原则", "更新纪录", "引用")
-spawn = {}
-for line in mysql("SELECT DISTINCT map, entry FROM ai_playerbot_boss_spawn;").strip().split("\n"):
-    if "\t" in line:
-        m, e = line.split("\t")[:2]
-        spawn.setdefault(int(e), set()).add(int(m))
+from bot_archive import spawn_maps
+spawn = spawn_maps()
 
 hits, miss, out, seen = [], [], [], set()
 for key in order:

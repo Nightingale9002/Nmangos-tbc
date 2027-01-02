@@ -1,0 +1,492 @@
+{
+  "ai_playerbot_avoid_mob": {
+    "ddl": "CREATE TABLE `ai_playerbot_avoid_mob` (\n  `map` smallint unsigned NOT NULL,\n  `entry` int unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '0',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "entry",
+      "radius",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_avoid_mob.jsonl.gz",
+    "rows": 4,
+    "sha256": "7eaefe06416207cf111fa0d198ac09f7b4203c2e4f366809af0f6b3568d2cf16",
+    "file_sha256": "e6cb041851dd540ad3833372a1c006a441e92d150aeb2411e89c985dffa43a50"
+  },
+  "ai_playerbot_bis_gear": {
+    "ddl": "CREATE TABLE `ai_playerbot_bis_gear` (\n  `cls` tinyint unsigned NOT NULL,\n  `spec` varchar(24) NOT NULL,\n  `slot` tinyint unsigned NOT NULL,\n  `item_id` int unsigned NOT NULL,\n  `item_name` varchar(255) NOT NULL DEFAULT '',\n  `ilvl` int unsigned NOT NULL DEFAULT '0',\n  `hit` int NOT NULL DEFAULT '0',\n  `phase` tinyint NOT NULL DEFAULT '0',\n  PRIMARY KEY (`cls`,`spec`,`phase`,`slot`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "cls",
+      "spec",
+      "slot",
+      "item_id",
+      "item_name",
+      "ilvl",
+      "hit",
+      "phase"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_bis_gear.jsonl.gz",
+    "rows": 1098,
+    "sha256": "d27bdb0326f7e7190d2e9b838fe357dca03f5308eb6f363025de599043bfcbdf",
+    "file_sha256": "63091c18cecf800174ce9f792013bd7eb833a839e363e1c37f2ce9b5b1c439c1"
+  },
+  "ai_playerbot_boss_ability": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_ability` (\n  `map` smallint unsigned NOT NULL COMMENT '地图/副本 id',\n  `boss_entry` int unsigned NOT NULL COMMENT 'BOSS 本体 entry（召唤物的行也填它所属的 boss）',\n  `owner_entry` int unsigned NOT NULL DEFAULT '0' COMMENT '实际施法单位 entry：boss 本体=boss_entry；召唤物/图腾=它自己的 entry',\n  `spell_id` int unsigned NOT NULL COMMENT 'spell_template.Id（未匹配到 = 0，靠 note 保留攻略名字）',\n  `category` varchar(24) NOT NULL DEFAULT 'other' COMMENT 'heal/control/interrupt/dispel/aoe/move/summon/buff/damage/other',\n  `interruptible` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '是否可打断（0/1）',\n  `dispellable` varchar(16) NOT NULL DEFAULT '' COMMENT '可驱散类型：magic/disease/curse/poison（空=不可驱散/未知）',\n  `avoid_sectors` varchar(32) NOT NULL DEFAULT '' COMMENT '禁站扇区：front/right/back/left（60° 一档，逗号分隔）',\n  `facing_mode` varchar(24) NOT NULL DEFAULT 'away_group' COMMENT '朝向模式：away_group/fixed/open/wall',\n  `facing_deg` smallint NOT NULL DEFAULT '0' COMMENT 'fixed 模式下的目标朝向（度）',\n  `generic_handling` varchar(32) NOT NULL DEFAULT '' COMMENT '交给哪条通用链路（空 = 通用处理不了）',\n  `needs_special` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '1 = 需要单独策略',\n  `source` enum('guide','db','observed') NOT NULL DEFAULT 'guide' COMMENT '数据来源',\n  `note` varchar(255) NOT NULL DEFAULT '' COMMENT '攻略原文/补充说明',\n  PRIMARY KEY (`map`,`boss_entry`,`owner_entry`,`spell_id`,`category`),\n  KEY `idx_needs_special` (`needs_special`),\n  KEY `idx_category` (`category`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='副本 BOSS/召唤物技能与效果，决定\"通用处理 or 单独策略\"'",
+    "columns": [
+      "map",
+      "boss_entry",
+      "owner_entry",
+      "spell_id",
+      "category",
+      "interruptible",
+      "dispellable",
+      "avoid_sectors",
+      "facing_mode",
+      "facing_deg",
+      "generic_handling",
+      "needs_special",
+      "source",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_ability.jsonl.gz",
+    "rows": 50,
+    "sha256": "9935a1bd03d7f1017f947db90710ea553a805ea304beb6f012563c302eb1ef27",
+    "file_sha256": "50259953759d6fa1007ccb0fe01e142bf3f16534633da6c5eda97c3ea984a638"
+  },
+  "ai_playerbot_boss_position": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_position` (\n  `entry` int unsigned NOT NULL COMMENT 'BOSS 的 creature entry',\n  `map` int unsigned NOT NULL DEFAULT '0' COMMENT '地图 id（0 = 不限地图）',\n  `bot_role` varchar(16) NOT NULL COMMENT 'tank / healer / melee / ranged',\n  `x` float NOT NULL DEFAULT '0' COMMENT '站位 世界X',\n  `y` float NOT NULL DEFAULT '0' COMMENT '站位 世界Y',\n  `z` float NOT NULL DEFAULT '0' COMMENT '站位 高度',\n  `radius` float NOT NULL DEFAULT '8' COMMENT '战场半径/到点容差（码），超出就回来',\n  PRIMARY KEY (`entry`,`bot_role`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='每个 BOSS 的角色站位（playerbot，`.bot bosspos` 维护）'",
+    "columns": [
+      "entry",
+      "map",
+      "bot_role",
+      "x",
+      "y",
+      "z",
+      "radius"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_position.jsonl.gz",
+    "rows": 4,
+    "sha256": "c3fd92fa313a86a3a6bf7d71cdf84bcf53b052d94a2695aa6cf6a202d0b55ff2",
+    "file_sha256": "fab16b45238c94318e92fc17a63ee9474aa055455dac17c1b07baf7f8cda764a"
+  },
+  "ai_playerbot_boss_require": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_require` (\n  `map` smallint unsigned NOT NULL,\n  `boss_entry` int unsigned NOT NULL,\n  `req_entry` int unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '40',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`boss_entry`,`req_entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "boss_entry",
+      "req_entry",
+      "radius",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_require.jsonl.gz",
+    "rows": 13,
+    "sha256": "994bfcae55da1186a7068ee91245fc78788ea810bf0dc71d72aba27b8d89475d",
+    "file_sha256": "8b4039e77ef6cd06ffddbeffef7f7e7d626bd83e57d70f7e0dc0f3fec1bccdb0"
+  },
+  "ai_playerbot_boss_spawn": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_spawn` (\n  `map` smallint unsigned NOT NULL COMMENT '地图/副本 id',\n  `entry` int unsigned NOT NULL COMMENT 'creature entry',\n  `x` float NOT NULL COMMENT '落点 世界X（静态 boss = 离入口最近的刷点；多刷点只留一行）',\n  `y` float NOT NULL COMMENT '落点 世界Y',\n  `z` float NOT NULL COMMENT '落点 高度',\n  `ord` smallint unsigned NOT NULL DEFAULT '0' COMMENT '该 boss 落在第几波之后（= P 的最大 ord + 1）；运行时用它判定\"这条路是否走完\"',\n  `source` varchar(64) NOT NULL DEFAULT '' COMMENT '来源：loot/script/rank3（可叠加，`#N` = 本图刷点数）/ 脚本常量名（触发召唤 boss）/ 手工',\n  `verified` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '1 = 该图已通过 L3 实测，允许运行时按 ord 驱动；0 = 未验证',\n  PRIMARY KEY (`map`,`entry`),\n  KEY `idx_map_ord` (`map`,`ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='本图 boss 落点（静态 + 触发/召唤；离线生成，勿手改）'",
+    "columns": [
+      "map",
+      "entry",
+      "x",
+      "y",
+      "z",
+      "ord",
+      "source",
+      "verified"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_spawn.jsonl.gz",
+    "rows": 234,
+    "sha256": "d43ffe7ba2b60bdcfc707663b13952cb8a25243376cd7f77fedbdd59ec313b3b",
+    "file_sha256": "ad362ca49f4f69f1481633370b99c4d7042b1522a2e6bb4a5086304a9604b17a"
+  },
+  "ai_playerbot_boss_switch": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_switch` (\n  `map` smallint unsigned NOT NULL,\n  `boss_entry` int unsigned NOT NULL,\n  `go_guid` int unsigned NOT NULL,\n  `go_entry` int unsigned NOT NULL DEFAULT '0',\n  `x` float NOT NULL DEFAULT '0',\n  `y` float NOT NULL DEFAULT '0',\n  `z` float NOT NULL DEFAULT '0',\n  `kind` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '0=boss 战后点开关',\n  `note` varchar(96) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`go_guid`),\n  KEY `idx_boss` (`boss_entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "boss_entry",
+      "go_guid",
+      "go_entry",
+      "x",
+      "y",
+      "z",
+      "kind",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_switch.jsonl.gz",
+    "rows": 6,
+    "sha256": "7e60350e698655081e23c60780ad6dedbb3cf32899bb4fb18c716737e6011e6c",
+    "file_sha256": "eadde76df2fe4bfeffa6543483fe3703e8dafec997c488412c1a74600781dfab"
+  },
+  "ai_playerbot_cover_spot": {
+    "ddl": "CREATE TABLE `ai_playerbot_cover_spot` (\n  `map` smallint unsigned NOT NULL,\n  `x` float NOT NULL,\n  `y` float NOT NULL,\n  `z` float NOT NULL,\n  `wall_dist` float NOT NULL DEFAULT '0' COMMENT '离墙距离（码），越小越贴墙',\n  `block_rays` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '1.2 码半径内 16 条射线被挡住的条数（>=8 即 180 度）',\n  `seen_max_ord` smallint unsigned NOT NULL DEFAULT '0' COMMENT '能看到这个点的最大波次；0=谁都看不见，9999=巡逻怪看得见',\n  `seen_count` smallint unsigned NOT NULL DEFAULT '0' COMMENT '能看到这个点的路线怪数量',\n  PRIMARY KEY (`map`,`x`,`y`),\n  KEY `idx_map_seen` (`map`,`seen_max_ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='离线预筛的卡视野点库（.rndbot sim spots 生成）'",
+    "columns": [
+      "map",
+      "x",
+      "y",
+      "z",
+      "wall_dist",
+      "block_rays",
+      "seen_max_ord",
+      "seen_count"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_cover_spot.jsonl.gz",
+    "rows": 6318,
+    "sha256": "8d6201cb385f336ebbd6b3165e7a6c9287660b08f86b1fe87298dfedc0d765c6",
+    "file_sha256": "96f0a47621573c8c0826c7bd0115ad8181bafff86a3032fbfc989ccf38c685c6"
+  },
+  "ai_playerbot_dungeon_route": {
+    "ddl": "CREATE TABLE `ai_playerbot_dungeon_route` (\n  `map` smallint unsigned NOT NULL COMMENT '地图/副本 id',\n  `guid` int unsigned NOT NULL COMMENT 'creature spawn guid',\n  `ord` smallint unsigned NOT NULL DEFAULT '0' COMMENT '波次序：沿细化路径的弧长序，越小越靠前；同组共享同一个值；0 = 未算（只有分组）',\n  `group_id` int unsigned NOT NULL DEFAULT '0' COMMENT '静态遭遇组 id（同组一起拉）；0 = 未分组',\n  `kind` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '0 = 静态怪；1 = 类型A巡逻怪（路线全在本组领地内，已并入本组）',\n  `verified` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '1 = 该图已通过 L3 实测，允许运行时按 ord 驱动；0 = 未验证（运行时完全回落原逻辑）',\n  PRIMARY KEY (`map`,`guid`),\n  KEY `idx_map_ord` (`map`,`ord`),\n  KEY `idx_map_grp` (`map`,`group_id`,`ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='副本推进路线：怪 -> 波次序 + 遭遇组（离线生成，勿手改）'",
+    "columns": [
+      "map",
+      "guid",
+      "ord",
+      "group_id",
+      "kind",
+      "verified"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_dungeon_route.jsonl.gz",
+    "rows": 12828,
+    "sha256": "7d81bb3219f317886c067aa295c662ab455b1d9da83439103e70d9a69e1be950",
+    "file_sha256": "86b5dc15f5873a7215a487ad5f0d5a8dee936b2090933110ab33e8e8695fe2c3"
+  },
+  "ai_playerbot_dungeon_stage": {
+    "ddl": "CREATE TABLE `ai_playerbot_dungeon_stage` (\n  `map` smallint unsigned NOT NULL,\n  `stage_ord` smallint unsigned NOT NULL,\n  `kind` varchar(16) NOT NULL,\n  `target_entry` int unsigned NOT NULL DEFAULT '0',\n  `anchor_x` float NOT NULL DEFAULT '0',\n  `anchor_y` float NOT NULL DEFAULT '0',\n  `radius` float NOT NULL DEFAULT '0',\n  `count_limit` int unsigned NOT NULL DEFAULT '0',\n  `keep_out` float NOT NULL DEFAULT '0',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  `wait_ms` int unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY (`map`,`stage_ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "stage_ord",
+      "kind",
+      "target_entry",
+      "anchor_x",
+      "anchor_y",
+      "radius",
+      "count_limit",
+      "keep_out",
+      "note",
+      "wait_ms"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_dungeon_stage.jsonl.gz",
+    "rows": 80,
+    "sha256": "a9d6669fda1fb12344d7414a9cea46a92d0328098ba43f67f504a92bd9c05e87",
+    "file_sha256": "8dd4f7edd4467bc6b0447d314d5b5475e9615acf83f4871b3330cf5f75ac4540"
+  },
+  "ai_playerbot_map_path": {
+    "ddl": "CREATE TABLE `ai_playerbot_map_path` (\n  `map` smallint unsigned NOT NULL,\n  `boss_guid` int unsigned NOT NULL,\n  `seq` int unsigned NOT NULL,\n  `x` float NOT NULL,\n  `y` float NOT NULL,\n  `z` float NOT NULL,\n  `stage_ord` smallint unsigned NOT NULL DEFAULT '0',\n  `verified` tinyint unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY (`map`,`seq`),\n  KEY `idx_map` (`map`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
+    "columns": [
+      "map",
+      "boss_guid",
+      "seq",
+      "x",
+      "y",
+      "z",
+      "stage_ord",
+      "verified"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_map_path.jsonl.gz",
+    "rows": 552,
+    "sha256": "a767b8884c0056d48ecfe3aba41e5cfa2b137228c0109a1174c1b54e3ae259c8",
+    "file_sha256": "c6eebdb810fffdf9a2f4535fee5429821a2affa478552351bb79ea9cc174d6ac"
+  },
+  "ai_playerbot_mob_count_weight": {
+    "ddl": "CREATE TABLE `ai_playerbot_mob_count_weight` (\n  `map` smallint unsigned NOT NULL,\n  `entry` int unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '25',\n  `engage_count` smallint unsigned NOT NULL DEFAULT '8',\n  `weight_per_count` float NOT NULL DEFAULT '0.15',\n  `note` varchar(128) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "entry",
+      "radius",
+      "engage_count",
+      "weight_per_count",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_mob_count_weight.jsonl.gz",
+    "rows": 2,
+    "sha256": "72e1e171539a3ff51cb1bb345467971011c4ed3d25b74048c739e85a1fb9c282",
+    "file_sha256": "a8c058769de2bccfaeffaa64577e699f8fa5b11d7ea254eae883e431bf7c5573"
+  },
+  "ai_playerbot_nav_block": {
+    "ddl": "CREATE TABLE `ai_playerbot_nav_block` (\n  `map` smallint unsigned NOT NULL COMMENT '地图/副本 id',\n  `gx` smallint NOT NULL COMMENT '粗格 X = floor(世界X / 4)',\n  `gy` smallint NOT NULL COMMENT '粗格 Y = floor(世界Y / 4)',\n  `block` int unsigned NOT NULL COMMENT '连通块号（同一块内只能走路到达）',\n  PRIMARY KEY (`map`,`gx`,`gy`),\n  KEY `idx_map_block` (`map`,`block`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='导航连通块粗格表（nav_blocks.py 生成，勿手改）'",
+    "columns": [
+      "map",
+      "gx",
+      "gy",
+      "block"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_nav_block.jsonl.gz",
+    "rows": 32349,
+    "sha256": "dc80358cc8a90d2ff4dfb1bbe9d2f386087360d8acd9d009740f08d6f5343dab",
+    "file_sha256": "1cf414bdfdcba6d31085aaa052fc9e8284585def87ebf092b93eb21185dc2820"
+  },
+  "ai_playerbot_patrol": {
+    "ddl": "CREATE TABLE `ai_playerbot_patrol` (\n  `map` smallint unsigned NOT NULL COMMENT '地图/副本 id',\n  `guid` int unsigned NOT NULL COMMENT 'creature spawn guid',\n  `entry` int unsigned NOT NULL COMMENT 'creature entry',\n  `point` smallint unsigned NOT NULL COMMENT '路线点序号，从 0 起',\n  `x` float NOT NULL COMMENT '路线点 世界X',\n  `y` float NOT NULL COMMENT '路线点 世界Y',\n  `z` float NOT NULL COMMENT '路线点 高度',\n  `detection` float NOT NULL DEFAULT '18' COMMENT '该怪侦测距离（战斗点安全距离用）',\n  `patrol_type` char(1) NOT NULL DEFAULT 'B' COMMENT 'A = 单组巡逻（仅诊断，正常应并入 ①）；B = 跨组/无组巡逻，运行时动态避让，不占 ord',\n  PRIMARY KEY (`map`,`guid`,`point`),\n  KEY `idx_map_guid` (`map`,`guid`),\n  KEY `idx_map_type` (`map`,`patrol_type`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='巡逻怪及其路线点（离线生成，勿手改）'",
+    "columns": [
+      "map",
+      "guid",
+      "entry",
+      "point",
+      "x",
+      "y",
+      "z",
+      "detection",
+      "patrol_type"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_patrol.jsonl.gz",
+    "rows": 28945,
+    "sha256": "1fc8b39a13557d3bf0a2c37e905046b9dbe267c4ea690fcc6cb19d9d16a5562a",
+    "file_sha256": "467b2d6fef8d46d065f7f618d4aef7e96a472dbd66848849127df516c934eb4b"
+  },
+  "ai_playerbot_patrol_wave": {
+    "ddl": "CREATE TABLE `ai_playerbot_patrol_wave` (\n  `map` smallint unsigned NOT NULL COMMENT '地图/副本 id',\n  `guid` int unsigned NOT NULL COMMENT '巡逻怪 spawn guid',\n  `ord` smallint unsigned NOT NULL COMMENT '会被它撞上的波次（= dungeon_route.ord）',\n  `clearance` float NOT NULL DEFAULT '0' COMMENT '路线到该波仇恨圈的最小净距（码）；< 0 = 穿过，越负越深',\n  PRIMARY KEY (`map`,`guid`,`ord`),\n  KEY `idx_map_ord` (`map`,`ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='类型B 巡逻怪会撞上哪些波（route_v2.py 生成，勿手改）'",
+    "columns": [
+      "map",
+      "guid",
+      "ord",
+      "clearance"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_patrol_wave.jsonl.gz",
+    "rows": 1404,
+    "sha256": "e336f08ff24b7064e22a3510ee138d28ad6c5c301b39fd7861dd1a50f989335a",
+    "file_sha256": "1c07d9e98405bb429e9c9290bb14b4d91e6b8eee7bae948c0bbdad28f64e79f0"
+  },
+  "ai_playerbot_patrol_window": {
+    "ddl": "CREATE TABLE `ai_playerbot_patrol_window` (\n  `map` smallint unsigned NOT NULL,\n  `group_key` int unsigned NOT NULL,\n  `ord` smallint unsigned NOT NULL,\n  `phase_ms` int unsigned NOT NULL,\n  `cycle_ms` int unsigned NOT NULL,\n  `min_dist` float NOT NULL,\n  `safe_static` tinyint unsigned NOT NULL DEFAULT '0',\n  `near_waves_static` smallint unsigned NOT NULL DEFAULT '0',\n  `linked_waves_total` smallint unsigned NOT NULL DEFAULT '0',\n  `linked_ord_list` varchar(96) NOT NULL DEFAULT '',\n  `source` varchar(32) NOT NULL DEFAULT 'offline-path',\n  `calc_at` datetime NOT NULL,\n  PRIMARY KEY (`map`,`group_key`,`ord`,`phase_ms`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "group_key",
+      "ord",
+      "phase_ms",
+      "cycle_ms",
+      "min_dist",
+      "safe_static",
+      "near_waves_static",
+      "linked_waves_total",
+      "linked_ord_list",
+      "source",
+      "calc_at"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_patrol_window.jsonl.gz",
+    "rows": 1678,
+    "sha256": "e05cb17165488d04ebd89552bc32c626f0c781a53da37c3babbab7ae0ce70888",
+    "file_sha256": "a6370fa4e26c34e40a908253ec30b15caa55bef3ee0c3e37963a98f65e0354b3"
+  },
+  "ai_playerbot_pull_first": {
+    "ddl": "CREATE TABLE `ai_playerbot_pull_first` (\n  `map` smallint unsigned NOT NULL,\n  `entry` int unsigned NOT NULL,\n  `max_dist` float NOT NULL DEFAULT '30',\n  `max_adds` int unsigned NOT NULL DEFAULT '2',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "entry",
+      "max_dist",
+      "max_adds",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_pull_first.jsonl.gz",
+    "rows": 1,
+    "sha256": "c353177362b8828e142ef001ce8456e6f206545c34416356499e30bef3bebdad",
+    "file_sha256": "180bfd0ad2e3213c2ce93b9379f44dadc03849a555ea8946a360837839d0a6fd"
+  },
+  "ai_playerbot_pull_order": {
+    "ddl": "CREATE TABLE `ai_playerbot_pull_order` (\n  `map` smallint unsigned NOT NULL,\n  `new_ord` smallint unsigned NOT NULL,\n  `old_ord` smallint unsigned NOT NULL,\n  `pred_adds` smallint unsigned NOT NULL DEFAULT '0',\n  `calc_at` datetime NOT NULL,\n  `source` varchar(32) NOT NULL DEFAULT 'peel',\n  PRIMARY KEY (`map`,`new_ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "new_ord",
+      "old_ord",
+      "pred_adds",
+      "calc_at",
+      "source"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_pull_order.jsonl.gz",
+    "rows": 423,
+    "sha256": "cd2d68f9b26899d620bb5776a9d717fee0e02f7590892d1b74f841c179177d04",
+    "file_sha256": "d6f1d351c10af76de0c8f384fa78b1e43d1a470d0abb49fa22d624b013fcfb1f"
+  },
+  "ai_playerbot_pull_timing": {
+    "ddl": "CREATE TABLE `ai_playerbot_pull_timing` (\n  `map` smallint unsigned NOT NULL,\n  `ord` smallint unsigned NOT NULL,\n  `best_cost` smallint unsigned NOT NULL DEFAULT '0',\n  `best_phase_ms` int unsigned NOT NULL DEFAULT '0',\n  `cycle_ms` int unsigned NOT NULL DEFAULT '0',\n  `calc_at` datetime NOT NULL,\n  `source` varchar(32) NOT NULL DEFAULT 'offline-path',\n  PRIMARY KEY (`map`,`ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "ord",
+      "best_cost",
+      "best_phase_ms",
+      "cycle_ms",
+      "calc_at",
+      "source"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_pull_timing.jsonl.gz",
+    "rows": 1672,
+    "sha256": "9878057b3bf400d4425d9f7b277792f564714e95b8c11f4abdcb73c271654bfb",
+    "file_sha256": "ef0ac3cd49b64e3bfe14d6433aaa65f614e00682f176a96560d06372ba337d40"
+  },
+  "ai_playerbot_pull_wait": {
+    "ddl": "CREATE TABLE `ai_playerbot_pull_wait` (\n  `map` smallint unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '40',\n  `max_assist` int unsigned NOT NULL DEFAULT '1',\n  `wait_enemy_fight` tinyint unsigned NOT NULL DEFAULT '1',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "radius",
+      "max_assist",
+      "wait_enemy_fight",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_pull_wait.jsonl.gz",
+    "rows": 1,
+    "sha256": "bcc4502a144f9984ddc4f13904401af9e532eac3d09ed2c6483f865413967892",
+    "file_sha256": "e2feac2a661c77f4a3c63b3e4ec80e8d48565893bd274340d120934a424c410d"
+  },
+  "ai_playerbot_pullback": {
+    "ddl": "CREATE TABLE `ai_playerbot_pullback` (\n  `map` smallint unsigned NOT NULL,\n  `entry` int unsigned NOT NULL,\n  `dist` float NOT NULL DEFAULT '40',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "entry",
+      "dist",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_pullback.jsonl.gz",
+    "rows": 8,
+    "sha256": "254fd8ff3da4c9a1f61da57332e8f1da8dc9b159d9767dd7f94e9100af973446",
+    "file_sha256": "43b015c91c746f45d4dc23b4532481e23a63b1acb13216743a85ed9096cf73dd"
+  },
+  "ai_playerbot_route_link": {
+    "ddl": "CREATE TABLE `ai_playerbot_route_link` (\n  `map` smallint unsigned NOT NULL,\n  `src_x` float NOT NULL,\n  `src_y` float NOT NULL,\n  `src_z` float NOT NULL,\n  `dst_x` float NOT NULL,\n  `dst_y` float NOT NULL,\n  `dst_z` float NOT NULL,\n  `kind` tinyint unsigned NOT NULL DEFAULT '0' COMMENT '0=跳点 1=升降台/传送点',\n  `note` varchar(64) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`src_x`,`src_y`,`src_z`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "src_x",
+      "src_y",
+      "src_z",
+      "dst_x",
+      "dst_y",
+      "dst_z",
+      "kind",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_route_link.jsonl.gz",
+    "rows": 55,
+    "sha256": "da80b86cda70e3803bf3984c47f98214ef446bbde78d648f18e662086e4b9fac",
+    "file_sha256": "7eb7aa034458316b602f40bce081b7222630e55d4d0c8d6cc81246771fc445d6"
+  },
+  "ai_playerbot_skip_entry": {
+    "ddl": "CREATE TABLE `ai_playerbot_skip_entry` (\n  `map` smallint unsigned NOT NULL,\n  `entry` int unsigned NOT NULL,\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`entry`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "entry",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_skip_entry.jsonl.gz",
+    "rows": 1,
+    "sha256": "08a70f94800e52bef791cbdb4d6832de8afc757e11a33e56f4eb526bc43681ad",
+    "file_sha256": "dc040c9f1b73d16b0339f47971778fad92ab6f4b4fda7fe86591403b73b834e3"
+  },
+  "ai_playerbot_unreachable": {
+    "ddl": "CREATE TABLE `ai_playerbot_unreachable` (\n  `map` smallint unsigned NOT NULL,\n  `guid` int unsigned NOT NULL,\n  `reason` varchar(32) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`guid`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "guid",
+      "reason"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_unreachable.jsonl.gz",
+    "rows": 179,
+    "sha256": "4e772dd32801d85044aaf945d1ed5bc6249f2fbac24ebde428fcda6b4d92ed56",
+    "file_sha256": "22ef670a2f282a703b5f69320810042e1f8c5e3a4af715671c68a4f033c759a3"
+  },
+  "ai_playerbot_wave_anchor": {
+    "ddl": "CREATE TABLE `ai_playerbot_wave_anchor` (\n  `map` smallint unsigned NOT NULL,\n  `ord` smallint unsigned NOT NULL,\n  `group_id` int unsigned NOT NULL DEFAULT '0',\n  `pull_x` float NOT NULL,\n  `pull_y` float NOT NULL,\n  `pull_z` float NOT NULL,\n  `combat_x` float NOT NULL,\n  `combat_y` float NOT NULL,\n  `combat_z` float NOT NULL,\n  `blocked_ratio` float NOT NULL DEFAULT '0',\n  `score` float NOT NULL DEFAULT '0',\n  `needs_corner` tinyint unsigned NOT NULL DEFAULT '0',\n  `ranged_n` smallint unsigned NOT NULL DEFAULT '0',\n  `verified` tinyint unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY (`map`,`ord`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
+    "columns": [
+      "map",
+      "ord",
+      "group_id",
+      "pull_x",
+      "pull_y",
+      "pull_z",
+      "combat_x",
+      "combat_y",
+      "combat_z",
+      "blocked_ratio",
+      "score",
+      "needs_corner",
+      "ranged_n",
+      "verified"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_wave_anchor.jsonl.gz",
+    "rows": 817,
+    "sha256": "b0656ada58dfca14f888641e0efd908451e44790ba065987cc01f9e1316ba74a",
+    "file_sha256": "83cdf14c367540f7dea210764abcba6de0ff3034c06fd384322a4cc4b5ba42c3"
+  },
+  "ai_playerbot_boss_arena": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_arena` (\n  `map` smallint unsigned NOT NULL,\n  `boss_entry` int unsigned NOT NULL,\n  `kind` enum('hold','spread','bounds') NOT NULL,\n  `role` enum('tank','dps','heal','all') NOT NULL,\n  `idx` tinyint unsigned NOT NULL,\n  `x` float NOT NULL,\n  `y` float NOT NULL,\n  `z` float NOT NULL,\n  `tol` float NOT NULL DEFAULT '3',\n  `note` varchar(128) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`boss_entry`,`kind`,`role`,`idx`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
+    "columns": [
+      "map",
+      "boss_entry",
+      "kind",
+      "role",
+      "idx",
+      "x",
+      "y",
+      "z",
+      "tol",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_arena.jsonl.gz",
+    "rows": 4,
+    "sha256": "bb7b49070997f691e06b5e9774b672959725b97831a98d5d838d0d6d779ce6b8",
+    "file_sha256": "ad30b19c4130053979d1b978be4e6028249aa23ea78dd9ae56b97c9118e7b1b4"
+  },
+  "ai_playerbot_avoid_spell": {
+    "ddl": "CREATE TABLE `ai_playerbot_avoid_spell` (\n  `map` smallint unsigned NOT NULL,\n  `spell_id` int unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '25',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`spell_id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "spell_id",
+      "radius",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_avoid_spell.jsonl.gz",
+    "rows": 2,
+    "sha256": "315f469036a4c400092a8ed42d17249dfd4f95d4ab518cad31bef56f8036d69a",
+    "file_sha256": "0846eafd89b91ccff7c3a8ee3993c73bcf17c273ef0820afcb5182786df82e64"
+  }
+}
