@@ -122,7 +122,35 @@ def export_package(c,out,world,characters,dry_run=False):
     if not dry_run: (out/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     return manifest
 
+def check_boss_rows(table, columns, rows, profiles, bindings):
+    """Verify the references and action format consumed by the C++ readers."""
+    for row in rows:
+        item = dict(zip(columns, row))
+        if not item['enabled']:
+            continue
+        if table == PREFIX + 'boss':
+            if item['profile_id']:
+                bindings.add(item['profile_id'])
+            continue
+        params = json.loads(item['params'])
+        key = (table, item['kind'], item['map'], item['entry'], item['rule_key'])
+        if not isinstance(params, dict):
+            raise ValueError(f'Expected object for {key}')
+        if table == PREFIX + 'boss_position' and item['kind'] == 'cone' and not item['map']:
+            profiles.add(item['entry'])
+        if table == PREFIX + 'boss_rule' and item['kind'] == 'trigger':
+            match = re.fullmatch(r'boss_(common|[0-9]+)(?:_.+)?', params.get('name', ''))
+            if not match or item['entry'] != (0 if match[1] == 'common' else int(match[1])):
+                raise ValueError(f'Invalid trigger target for {key}')
+            if not isinstance(params.get('idx'), int) or not params.get('condition') or not params.get('actions'):
+                raise ValueError(f'Incomplete trigger for {key}')
+            for action in params['actions']:
+                if not action.get('name') or type(action.get('priority')) not in (int, float):
+                    raise ValueError(f'Invalid trigger action for {key}')
+
+
 def load_package(path):
+    profiles, bindings = set(), set()
     m=json.loads((path/'manifest.json').read_text(encoding='utf8'))
     if m.get('format')!=1 or m.get('target') not in ('characters','split'): raise ValueError('Unsupported package')
     for t,e in m['tables'].items():
@@ -136,6 +164,12 @@ def load_package(path):
             rows=read_gzip(f)
             if len(rows)!=e['rows'] or digest(rows)!=e['sha256']: raise ValueError('Corrupt data: '+t)
             if any(len(r)!=len(e['columns']) for r in rows): raise ValueError('Wrong column count: '+t)
+            if t == PREFIX + 'custom_strategy' and any(row[e['columns'].index('owner')] != 0 for row in rows):
+                raise ValueError('Private rows in snapshot')
+            if t in (PREFIX+'boss', PREFIX+'boss_rule', PREFIX+'boss_position', PREFIX+'boss_hazard'):
+                check_boss_rows(t, e['columns'], rows, profiles, bindings)
+    if bindings - profiles:
+        raise ValueError('Missing active cone profiles: ' + str(sorted(bindings - profiles)))
     return m
 
 def backup(c,db,t,out):
@@ -177,7 +211,6 @@ def install(c,path,world,characters,apply):
         rows=read_gzip(path/e['file'])
         cols=e['columns']
         if t==PREFIX+'custom_strategy':
-            if any(r[cols.index('owner')]!=0 for r in rows):raise ValueError('Private rows in snapshot')
             rows=[tuple(v for k,v in zip(cols,r) if k!='id') for r in rows]
             cols=[k for k in cols if k!='id']
         sql=f'INSERT INTO {ident(db)}.{ident(t)} ('+','.join(map(ident,cols))+') VALUES ('+','.join(['%s']*len(cols))+')'

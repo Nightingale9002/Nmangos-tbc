@@ -24,7 +24,10 @@ if set(checks) != expected or set(bots) != set(pb.layout()) or set(bots) != set(
 for db, name, entry, include_rows in pb.destinations(manifest, 'tbcmangos', 'tbccharacters'):
     if include_rows and sources[name] != db:
         raise ValueError('Wrong source for ' + name)
-if set(read('offline/manifest.json')) - set(read('layout.json')['archived']):
+archived = set(read('layout.json')['archived'])
+if archived & set(bots):
+    raise ValueError('Active table also listed as retired')
+if set(read('offline/manifest.json')) - archived:
     raise ValueError('Unclassified offline data')
 for table, entry in read('offline/manifest.json').items():
     data = root / 'offline' / entry['file']

@@ -14,6 +14,21 @@
     "sha256": "7eaefe06416207cf111fa0d198ac09f7b4203c2e4f366809af0f6b3568d2cf16",
     "file_sha256": "e6cb041851dd540ad3833372a1c006a441e92d150aeb2411e89c985dffa43a50"
   },
+  "ai_playerbot_avoid_spell": {
+    "ddl": "CREATE TABLE `ai_playerbot_avoid_spell` (\n  `map` smallint unsigned NOT NULL,\n  `spell_id` int unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '25',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`spell_id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "columns": [
+      "map",
+      "spell_id",
+      "radius",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_avoid_spell.jsonl.gz",
+    "rows": 2,
+    "sha256": "315f469036a4c400092a8ed42d17249dfd4f95d4ab518cad31bef56f8036d69a",
+    "file_sha256": "0846eafd89b91ccff7c3a8ee3993c73bcf17c273ef0820afcb5182786df82e64"
+  },
   "ai_playerbot_bis_gear": {
     "ddl": "CREATE TABLE `ai_playerbot_bis_gear` (\n  `cls` tinyint unsigned NOT NULL,\n  `spec` varchar(24) NOT NULL,\n  `slot` tinyint unsigned NOT NULL,\n  `item_id` int unsigned NOT NULL,\n  `item_name` varchar(255) NOT NULL DEFAULT '',\n  `ilvl` int unsigned NOT NULL DEFAULT '0',\n  `hit` int NOT NULL DEFAULT '0',\n  `phase` tinyint NOT NULL DEFAULT '0',\n  PRIMARY KEY (`cls`,`spec`,`phase`,`slot`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
     "columns": [
@@ -58,7 +73,28 @@
     "sha256": "9935a1bd03d7f1017f947db90710ea553a805ea304beb6f012563c302eb1ef27",
     "file_sha256": "50259953759d6fa1007ccb0fe01e142bf3f16534633da6c5eda97c3ea984a638"
   },
-  "ai_playerbot_boss_position": {
+  "ai_playerbot_boss_arena": {
+    "ddl": "CREATE TABLE `ai_playerbot_boss_arena` (\n  `map` smallint unsigned NOT NULL,\n  `boss_entry` int unsigned NOT NULL,\n  `kind` enum('hold','spread','bounds') NOT NULL,\n  `role` enum('tank','dps','heal','all') NOT NULL,\n  `idx` tinyint unsigned NOT NULL,\n  `x` float NOT NULL,\n  `y` float NOT NULL,\n  `z` float NOT NULL,\n  `tol` float NOT NULL DEFAULT '3',\n  `note` varchar(128) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`boss_entry`,`kind`,`role`,`idx`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
+    "columns": [
+      "map",
+      "boss_entry",
+      "kind",
+      "role",
+      "idx",
+      "x",
+      "y",
+      "z",
+      "tol",
+      "note"
+    ],
+    "policy": "replace",
+    "source": "characters",
+    "file": "ai_playerbot_boss_arena.jsonl.gz",
+    "rows": 4,
+    "sha256": "bb7b49070997f691e06b5e9774b672959725b97831a98d5d838d0d6d779ce6b8",
+    "file_sha256": "ad30b19c4130053979d1b978be4e6028249aa23ea78dd9ae56b97c9118e7b1b4"
+  },
+  "ai_playerbot_boss_position_legacy": {
     "ddl": "CREATE TABLE `ai_playerbot_boss_position` (\n  `entry` int unsigned NOT NULL COMMENT 'BOSS 的 creature entry',\n  `map` int unsigned NOT NULL DEFAULT '0' COMMENT '地图 id（0 = 不限地图）',\n  `bot_role` varchar(16) NOT NULL COMMENT 'tank / healer / melee / ranged',\n  `x` float NOT NULL DEFAULT '0' COMMENT '站位 世界X',\n  `y` float NOT NULL DEFAULT '0' COMMENT '站位 世界Y',\n  `z` float NOT NULL DEFAULT '0' COMMENT '站位 高度',\n  `radius` float NOT NULL DEFAULT '8' COMMENT '战场半径/到点容差（码），超出就回来',\n  PRIMARY KEY (`entry`,`bot_role`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COMMENT='每个 BOSS 的角色站位（playerbot，`.bot bosspos` 维护）'",
     "columns": [
       "entry",
@@ -71,7 +107,7 @@
     ],
     "policy": "replace",
     "source": "characters",
-    "file": "ai_playerbot_boss_position.jsonl.gz",
+    "file": "ai_playerbot_boss_position_legacy.jsonl.gz",
     "rows": 4,
     "sha256": "c3fd92fa313a86a3a6bf7d71cdf84bcf53b052d94a2695aa6cf6a202d0b55ff2",
     "file_sha256": "fab16b45238c94318e92fc17a63ee9474aa055455dac17c1b07baf7f8cda764a"
@@ -452,41 +488,5 @@
     "rows": 817,
     "sha256": "b0656ada58dfca14f888641e0efd908451e44790ba065987cc01f9e1316ba74a",
     "file_sha256": "83cdf14c367540f7dea210764abcba6de0ff3034c06fd384322a4cc4b5ba42c3"
-  },
-  "ai_playerbot_boss_arena": {
-    "ddl": "CREATE TABLE `ai_playerbot_boss_arena` (\n  `map` smallint unsigned NOT NULL,\n  `boss_entry` int unsigned NOT NULL,\n  `kind` enum('hold','spread','bounds') NOT NULL,\n  `role` enum('tank','dps','heal','all') NOT NULL,\n  `idx` tinyint unsigned NOT NULL,\n  `x` float NOT NULL,\n  `y` float NOT NULL,\n  `z` float NOT NULL,\n  `tol` float NOT NULL DEFAULT '3',\n  `note` varchar(128) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`boss_entry`,`kind`,`role`,`idx`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3",
-    "columns": [
-      "map",
-      "boss_entry",
-      "kind",
-      "role",
-      "idx",
-      "x",
-      "y",
-      "z",
-      "tol",
-      "note"
-    ],
-    "policy": "replace",
-    "source": "characters",
-    "file": "ai_playerbot_boss_arena.jsonl.gz",
-    "rows": 4,
-    "sha256": "bb7b49070997f691e06b5e9774b672959725b97831a98d5d838d0d6d779ce6b8",
-    "file_sha256": "ad30b19c4130053979d1b978be4e6028249aa23ea78dd9ae56b97c9118e7b1b4"
-  },
-  "ai_playerbot_avoid_spell": {
-    "ddl": "CREATE TABLE `ai_playerbot_avoid_spell` (\n  `map` smallint unsigned NOT NULL,\n  `spell_id` int unsigned NOT NULL,\n  `radius` float NOT NULL DEFAULT '25',\n  `note` varchar(160) NOT NULL DEFAULT '',\n  PRIMARY KEY (`map`,`spell_id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
-    "columns": [
-      "map",
-      "spell_id",
-      "radius",
-      "note"
-    ],
-    "policy": "replace",
-    "source": "characters",
-    "file": "ai_playerbot_avoid_spell.jsonl.gz",
-    "rows": 2,
-    "sha256": "315f469036a4c400092a8ed42d17249dfd4f95d4ab518cad31bef56f8036d69a",
-    "file_sha256": "0846eafd89b91ccff7c3a8ee3993c73bcf17c273ef0820afcb5182786df82e64"
   }
 }

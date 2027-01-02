@@ -3,7 +3,26 @@
 > 2026-12-06 站长确认。适用于 `Nmangos-tbc/src/modules/PlayerBots/playerbot` 下所有副本/首领行为。
 > 2027-01-02 站长更新。新增或收回到 C++ 的 Boss 专属策略按每个 Boss 一对 encounters/<boss>/<boss>.h 和 .cpp 归属。已有目录直接复用。此条替代下文“参数不写文件、只有状态机建目录”的旧条件。公共机制继续共享，通用默认无需空目录。
 >
-> 本轮圣女、卡加斯通过各自 Room() 提供场地参数，克里丹通过 FireNovaRules() 提供两条 25 码规则，伊奇斯沿用 ikiss.cpp → Tick() 专属躲柱。通用选点、危险判断和移动执行仍由公共模块负责。
+> 2027-01-02 规则合并更新。以下六表替代原独立规则表和 EncounterSpreadPolicy.h 内嵌的六组静态数组。圣女、卡加斯通过各自 Room() 引用场地参数，克里丹通过 FireNovaRules() 读取两条 25 码规则。伊奇斯沿用 ikiss.cpp → Tick() 专属躲柱。通用选点、危险判断和移动执行仍由公共模块负责。
+
+## 世界库 Boss 规则
+
+表名统一以 `ai_playerbot_` 开头。站位求解、寻路、施法判断和需要跨帧记忆的阶段行为继续写在 C++。
+
+| 表 | 作用 |
+|---|---|
+| boss | 按 map、entry 登记。registered 控制通用策略挂载，profile_id 关联锥形参数。仅绑定参数的 19894 不自动登记。 |
+| boss_rule | trigger、ability、combat、interrupt、movement_lock、block_heal、heal_aura、recovery、dispel_ignore、add_range、cooldown、threat、exempt。GM 的 dpsx 只修改 exempt。 |
+| boss_hazard | aura、ground、cast 分别表示点名光环、地面危险源、读条避让。 |
+| boss_position | spread、position、tactics、room、cone。共享锥形配置用 map=0、entry=profile_id。 |
+| boss_group | 分组、目标和职业配额，沿用原 encounter_group 字段。 |
+| boss_point | 保留 pullhere 的实时读写点位。 |
+
+三张分类表的主键均为 kind、map、entry、rule_key。enabled 控制启用，note 记录说明，params 存该类参数。全局规则可用 map=0 或 entry=0，实际作用域由消费方决定。BossRules.cpp → EncounterPolicies() 在进程首次使用时载入 ability、combat、interrupt、movement_lock、block_heal、position、room、cast，修改后随正常重启生效。其他规则继续走原有缓存周期。不得使用 .reload。
+
+BossStrategyHook.h → Load() 按启用的 trigger 规则挂载。params 中的 name 保留 boss_common 或 boss_编号及角色后缀，idx 控制同组顺序，condition 为触发条件，actions 按顺序保存动作名 name 和数值优先级 priority。CustomStrategy.cpp → LoadActionLines() 优先读取角色自己的同名策略。原 53 条单 Boss 规则中归档 17879 与通用规则重复的一条、18473 的通用逃跑一条，其余 51 条与 3 条通用规则继续生效。原始行保存在分库前备份和 Git 历史中。
+
+治疗和恢复采用本地设置。莱欧瑟拉斯 37641、37676 优先治疗，37641 从 1 层起允许圣盾、冰箱、保护祝福。维萨鲁斯 44335 从 3 层起允许圣盾、冰箱。云端保留维萨鲁斯 11 码分散，本地站位不变。
 
 ## 一、四级递进（按顺序升级，不跳级）
 
@@ -12,8 +31,7 @@
    默认档必须能正常打完；没有专属代码不等于“不支持”。
 
 2. **参数表**
-   boss 只需要一点参数（内圈半径、固定点、扇区、分散形状、音爆余量等）时，在
-   `EncounterSpreadPolicy.h → PositionRules()` / `Profiles()` / `AbilityRules()` 加一行数据，不写代码。
+   boss 只需要一点参数（内圈半径、固定点、扇区、分散形状、音爆余量等）时，在对应世界库规则表配置，复用现有执行器。
 
 3. **共享机制函数**
    多个 boss 共享同一行为（跑出光环、换位、集火分配）时，在 `EncounterPositioning.cpp → mechanics::`
