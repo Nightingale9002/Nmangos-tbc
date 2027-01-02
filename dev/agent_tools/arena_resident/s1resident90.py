@@ -3,7 +3,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import os,time,uuid,subprocess,sys
 from f9files import r,js,sha
-from f9meal23worker import publish
+from f9meal23worker import publish,retry
 from s1_port import lease
 from s1tx_opening_guard import failure_scope
 from s1_minibatch import validate_pair
@@ -36,7 +36,7 @@ class Resident:
  def read(self):
   f=self.d/f'result-{self.n}.json'
   if not f.is_file():return None
-  a=js(f);i=self.info;d=p/a['run'];seed=i['seed']+self.n
+  a=retry(lambda:js(f));i=self.info;d=p/a['run'];seed=i['seed']+self.n
   assert a['session']==self.name and d.name==self.name+'p'+str(self.n) and d.parent==p
   assert self.n<i['pairs'] and a['binary']==binary and a['row']==dict(i['row'],seed=seed)
   assert all(a[k]==i[k]for k in ('worker','port','map','epoch','index'))

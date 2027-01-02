@@ -13,7 +13,7 @@ for i in range(count):
  base=a['parent']
  model=snapshot(p,base)
  parent=js(p/base/'state.json')['initial']
- out=prev.compute(model,digest(model),parent,a['jobs'])
+ out=prev.compute(model,digest(model),parent,a['jobs'],js(d/'training.json')['pairs'])
  assert digest(out)==digest(snapshot(p,name))==a['sha']
  items[:0]=a['jobs']
  name=base

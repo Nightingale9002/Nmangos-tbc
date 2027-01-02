@@ -37,8 +37,8 @@ def rebase(base, current, candidate):
     return result
 
 
-def train_batch(current, pairs, update, check):
-    if len(pairs) != PAIRS:
+def train_batch(current, pairs, update, check, *, expected=PAIRS):
+    if expected not in (PAIRS, 2 * PAIRS) or len(pairs) != expected:
         raise ValueError("incomplete batch")
     changes, seeds, counts = [], set(), Counter()
     for source, row, samples in pairs:

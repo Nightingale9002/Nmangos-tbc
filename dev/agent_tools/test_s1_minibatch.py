@@ -22,6 +22,21 @@ class ArenaMiniBatch(unittest.TestCase):
         self.assertEqual(len(update.call_args.args[1]), 64)
         self.assertEqual(update.call_args.args[2], {"a", "b"})
 
+    def test_sixteen_pairs_are_one_update(self):
+        pairs = list(self.pairs)
+        for bank, row, samples in self.pairs:
+            seed = row['seed'] + PAIRS
+            pairs.append((bank, dict(row, seed=seed),
+                          [(k, w, [seed, *ticket[1:]]) for k, w, ticket in samples]))
+        update = Mock(return_value=dict(self.bank, version=4, trained={"a": 64, "b": 65}))
+        with self.assertRaises(ValueError):
+            train_batch(self.bank, pairs, update, lambda _: None)
+        with self.assertRaises(ValueError):
+            train_batch(self.bank, pairs[:-1], update, lambda _: None, expected=16)
+        train_batch(self.bank, pairs, update, lambda _: None, expected=16)
+        update.assert_called_once()
+        self.assertEqual(len(update.call_args.args[1]), 128)
+
     def test_reject_partial_duplicate_and_stale(self):
         bad = self.pairs[:-1]
         source, row, samples = self.pairs[-1]

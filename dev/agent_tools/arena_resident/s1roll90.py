@@ -1,7 +1,7 @@
 """Keep the native four-player world alive while its fixture is scheduled."""
 import os,sys
 from pathlib import Path
-import s1roll88 as base
+import s1adapter91 as base
 if not __debug__:raise RuntimeError('native checks required')
 assert sys.argv[1]=='--stream'
 s=base.s

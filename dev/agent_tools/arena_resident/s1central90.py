@@ -1,13 +1,16 @@
 """Continuous 2v2 sampling. The native process is bound to its map and roster."""
 from concurrent.futures import ThreadPoolExecutor
-import msvcrt,uuid,time,traceback
+import os,msvcrt,uuid,time,traceback
 import s1central89 as prev
 from s1central89 import p,js,publish,digest,stop,eligible,PAIRS,free
 from s1resident90 import Resident
 from s1_world import snapshot
 if not __debug__:raise RuntimeError('guards required')
 head=p/'central90.json'
-GROUPS=16
+GROUPS=32
+WORKERS=tuple(range(62,62+int(os.environ.get('S1_CONCURRENCY','2'))))
+assert 1<=len(WORKERS)<=8
+if len(WORKERS)>=5:PAIRS*=2
 
 def initialize():
  if head.exists():return js(head)
@@ -76,7 +79,11 @@ def run():
  prev.bank=lambda name:snapshot(p,name)
  state=initialize()
  model=snapshot(p,state['last'])
+ if state['groups_per_session']==16:
+  # The existing seed stride reserves 32 paired games per fixture.
+  state['groups_per_session']=GROUPS
  assert state['groups_per_session']==GROUPS and state['version']==model['version'] and digest(model)==state['sha']
+ for w in WORKERS:state['accepted'].setdefault(str(w),0)
  active={};future=None;status=None
  try:
   with ThreadPoolExecutor(max_workers=1)as pool:
@@ -93,11 +100,11 @@ def run():
       state['pending']=valid;publish(head,state)
      if len(valid)>=PAIRS:
       items=valid[:PAIRS]
-      future=pool.submit(prev.compute,model,state['sha'],state['parent_sha'],items)
+      future=pool.submit(prev.compute,model,state['sha'],state['parent_sha'],items,PAIRS)
     if stop():
      if not active and not future:return
     else:
-     for w in (62,63):
+     for w in WORKERS:
       if w not in active and free()>=(7.5 if active else 4.4):dispatch(w,state,active)
     change=(state['version'],len(state['pending']),tuple((x.name,x.n)for x in active.values()),bool(future))
     if change!=status:
