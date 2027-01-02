@@ -5,7 +5,7 @@ if not __debug__:raise RuntimeError('native guards required')
 adapter87=Path('s1auto87_game.py').read_text()
 split87=adapter87.index("if '--probe' in sys.argv:")
 exec(adapter87[:split87])
-assert 62<=worker<=70
+assert 62<=worker<=71
 if worker>=63:
  if worker==63:from s1worker63_auth import exclusive
  else:from s1extra_auth import exclusive

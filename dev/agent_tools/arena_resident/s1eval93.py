@@ -4,7 +4,7 @@ from pathlib import Path
 from s1_port import lease
 from s1spec93 import plan,evaluate_seats,specialty,label
 from s1weights93 import atomic,read,digest
-from s1reset_runtime import active_build,BUILD,PIN
+from s1reset_runtime import legacy_build as active_build,BUILD,PIN
 from s1_world import snapshot
 
 p=Path('f9arena/phaseS1-12')
