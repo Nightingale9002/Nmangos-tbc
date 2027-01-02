@@ -33,7 +33,7 @@ def select(row,seed,archive):
     # Rotate both the phase and the frozen side across lineups.
     n=seed%4096
     step=(n+7*row['index']+row['block'])%40
-    if step%2==0:return dict(mode='self',frozen=None)
+    if step%2==0:return dict(mode='self',frozen=None,rule=98)
     side=(step//2+step//20+row['index'])%2
     mode=('close','hard','close','close','hard','close','weak','close','hard','close')[step%20//2]
     teams=(row['left_specs'],row['right_specs'])
@@ -45,11 +45,16 @@ def select(row,seed,archive):
         direct=sum(s.get(k+'/'+o,0) for k in (a,b) for o in teams[1-side])
         strength=(s.get(a,0)+s.get(b,0)+direct/2)/(n+12)
         ranks.append((strength,name,n))
-    if not ranks:return dict(mode='self',frozen=None,missing=mode)
+    fallback=dict(mode='self',frozen=None,missing=mode,pool=archive['version'],rule=98)
+    if not ranks:return fallback
     ranks.sort()
-    pick={'hard':ranks[-1],'weak':ranks[0],'close':min(ranks,key=lambda r:(abs(r[0]),-r[2]))}[mode]
-    score,name,count=pick
-    return dict(mode=mode,frozen=side,archive=name,score=score,count=count,pool=archive['version'])
+    mid=min(ranks,key=lambda r:(abs(r[0]),-r[2],r[1]))
+    score,name,count={'hard':ranks[-1],'weak':ranks[0],'close':mid}[mode]
+    # Tied or one-sided pools must not label the neutral candidate a stronger/weaker opponent.
+    if mode=='hard' and score<=max(0,mid[0]):return fallback
+    if mode=='weak' and score>=min(0,mid[0]):return fallback
+    return dict(mode=mode,frozen=side,archive=name,score=score,count=count,
+                pool=archive['version'],neutral=mid[0],rule=98)
 
 def wrap(play,p,keys,plan):
     side=plan['frozen']
@@ -68,6 +73,10 @@ def wrap(play,p,keys,plan):
 def validate(p,job,samples):
     t=job.get('tier',{})
     f=t.get('frozen')
+    if t.get('rule')==98:
+        if (t['mode']=='self')!=(f is None):raise ValueError('tier side')
+        if t['mode']=='hard' and t['score']<=max(0,t['neutral']):raise ValueError('hard score')
+        if t['mode']=='weak' and t['score']>=min(0,t['neutral']):raise ValueError('weak score')
     if f is None:return job['row']
     assert f in (0,1) and t['mode'] in ('close','hard','weak')
     old=snapshot(p,t['archive'])

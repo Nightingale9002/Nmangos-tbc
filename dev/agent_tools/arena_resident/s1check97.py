@@ -13,8 +13,15 @@ def audit():
             c=Counter()
             for i in range(40):
                 t=select(r,i,pool)
-                c[t['mode'],t['frozen']]+=1
-            assert c=={('self',None):20,('close',0):6,('close',1):6,('hard',0):3,('hard',1):3,('weak',0):1,('weak',1):1}
+                c[t.get('missing',t['mode'])]+=1
+                if t['mode']=='hard':assert t['score']>max(t['neutral'],0)
+                if t['mode']=='weak':assert t['score']<min(t['neutral'],0)
+            assert c==dict(self=20,close=12,weak=2,hard=6)
+    for score in (-4,0,4):
+        one={k:score for k in reg['profiles']}
+        one.update({k+'#':4 for k in reg['profiles']})
+        ts=[select(r,i,dict(stats={'only':one},version=1)) for i in range(40)]
+        assert Counter(t.get('missing') for t in ts)=={None:32,'weak':2,'hard':6}
     arms={}
     for f in p.glob('Probe90w70x491003904*/result-0.json'):
         j=read(f)
