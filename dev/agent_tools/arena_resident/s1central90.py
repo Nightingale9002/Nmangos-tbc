@@ -4,6 +4,7 @@ import os,msvcrt,uuid,time,traceback
 import s1central89 as prev
 from s1central89 import p,js,publish,digest,stop,eligible,PAIRS,free
 from s1resident90 import Resident
+import s1quota93 as quota
 from s1_world import snapshot
 if not __debug__:raise RuntimeError('guards required')
 head=p/'central90.json'
@@ -29,6 +30,7 @@ def commit(state,items,nxt):
  publish(d/'training.json',dict(model=h,version=nxt['version'],pairs=PAIRS,trained=nxt['trained']))
  publish(d/'accepted.json',dict(parent=state['last'],sha=h,jobs=items,completed=time.time()))
  publish(d/'sealed.json',dict(sealed=True))
+ if 'spec93' in state:quota.settle(state,items)
  state.update(last=name,sha=h,version=nxt['version'],parent_sha=state['sha'],
               batches=state['batches']+1,pending=state['pending'][PAIRS:])
  publish(head,state)
@@ -44,18 +46,24 @@ def poll(q,state):
  while True:
   item=q.read()
   if not item:break
-  n=state['progress'].get(key,0)
-  assert n<GROUPS and item['row']['seed']==seed0(epoch,i)+n
+  progress=state['spec93']['attempts'] if 'spec93' in state else state['progress']
+  n=progress.get(key,0)
+  if 'spec93' in state:
+   assert item['row']['seed']==900000000+(36*epoch+i)*4096+n
+  else:assert n<GROUPS and item['row']['seed']==seed0(epoch,i)+n
   state['pending'].append(item)
-  state['progress'][key]=n+1
+  progress[key]=n+1
   state['accepted'][str(q.w)]+=1
   publish(head,state)
   print('pair',q.w,q.pid,key,n+1,round(item['completed']-item['start'],3),flush=True)
+  if not ended:break
  if not ended:return False
  scope=q.finish()
  state['sessions']+=1
  if scope:state['quarantined'].append(list(scope))
- if scope or state['progress'].get(key)==GROUPS:
+ if 'spec93' in state:
+  if not scope and not stop() and not q.n:raise RuntimeError('empty session')
+ elif scope or state['progress'].get(key)==GROUPS:
   assert epoch-state['epoch'] in (0,1)
   state['done' if epoch==state['epoch'] else 'ahead'].append(i)
   state['progress'].pop(key,None)
@@ -64,6 +72,10 @@ def poll(q,state):
  return True
 
 def dispatch(w,state,active):
+ if 'spec93' in state:
+  choice=quota.next_job(state,active,prev.reg,prev.excluded)
+  if choice:active[w]=Resident(w,*choice,head)
+  return
  taken={w:(q.info,) for w,q in active.items()}
  choice=prev.take(state,taken)
  if not choice:return
@@ -78,6 +90,10 @@ def run():
  prev.head=head
  prev.bank=lambda name:snapshot(p,name)
  state=initialize()
+ if (p/'spec93.enabled').exists() and 'spec93' not in state:
+  publish(p/'before-spec93.json',state)
+  quota.migrate(state)
+  publish(head,state)
  model=snapshot(p,state['last'])
  if state['groups_per_session']==16:
   # The existing seed stride reserves 32 paired games per fixture.

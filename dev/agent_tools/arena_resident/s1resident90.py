@@ -9,7 +9,8 @@ from s1tx_opening_guard import failure_scope
 from s1_minibatch import validate_pair
 from f9league42 import digest
 p=r/'f9arena/phaseS1-12'
-binary=js(p.parent/'phaseS1-auto87/status.json')['binary']
+from s1reset_runtime import active_build
+_,binary=active_build()
 class Resident:
  def __init__(self,w,epoch,index,row,seed,count,head,test=False):
   self.stack=ExitStack()

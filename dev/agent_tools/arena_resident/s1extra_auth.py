@@ -2,7 +2,7 @@ from pathlib import Path
 import configparser, pymysql, msvcrt
 import os
 worker=int(os.environ['S1_WORKER'])
-assert 64<=worker<=69
+assert 64<=worker<=70
 home=Path(__file__).resolve().parent/f'pvp-cross-{worker}'
 def auth63():
  cfg=configparser.ConfigParser(interpolation=None)

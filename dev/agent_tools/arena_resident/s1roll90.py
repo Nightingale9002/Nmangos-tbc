@@ -4,7 +4,18 @@ from pathlib import Path
 import s1adapter91 as base
 if not __debug__:raise RuntimeError('native checks required')
 assert sys.argv[1]=='--stream'
+from s1reset_runtime import active_build,adapt
 s=base.s
+s=adapt(s,active_build()[0])
+meta=base.js(base.root/(sys.argv[2]+'/dispatch.json'))
+if 'block' in meta['row']:
+ from s1spec93 import bind,plan
+ row=meta['row']
+ assert row==plan(base.reg,row['block'])[row['index']]
+ assert sys.argv[3:5]==[row['left'],row['right']]
+ overlay=bind(base.reg,row)
+ assert not set(overlay).intersection(base.league.teams)
+ base.league.teams={**base.league.teams,**overlay}
 i=s.index('  for j in range(n):')
 j=s.index(' finally:',i)
 s=s[:i]+"""  from f9league42 import contributions
