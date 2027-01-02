@@ -1,20 +1,20 @@
 """Single writer. Promote individual seats after a complete matched comparison."""
 from pathlib import Path
 import sys,time,subprocess,msvcrt
-from s1eval94 import p,reg,bank,draw,PIN
+from s1eval94 import p,reg,bank,draw,PIN,version
 from s1weights93 import read,atomic,load_one,save,digest
 from s1_world import snapshot
 root=p/'by-spec'
 base='U90v974xd117e1c989'
-initial='U90v1014xf173259d59'
-state=root/'champions94.json'
+initial='U90v1014xf173259d59' if version=='94' else read(p/'before96.json')['last']
+state=root/f'champions{version}.json'
 def pointer(name,key):
     folder=save(root,snapshot(p,name))
     row=load_one(folder,key)
     return dict(source=name,folder=folder.name,spec=key,sha=digest(row))
 def result(name,key,block):
     a,b=bank(name),bank(base)
-    d=p/('Eval94v%dx%db%d-focus-%s'%(a['version'],b['version'],block,key))
+    d=p/(f'Eval{version}v%dx%db%d-focus-%s'%(a['version'],b['version'],block,key))
     plan=read(d/'plan.json')
     assert plan==dict(candidate=a,baseline=b,block=block,focus=key,binary=PIN,holdout=draw(block,key))
     out=[]
@@ -45,10 +45,10 @@ def main():
         atomic(state,dict(baseline=base,best={k:pointer(initial,k) for k in reg['profiles']},block=0,done={}))
     h=read(state)
     assert h['baseline']==base
-    while not (root/'STOP94').exists():
+    while not (root/f'STOP{version}').exists():
         if 'candidate' not in h:
             latest=read(root/'current.json')
-            if latest['version']<=read(p/'before94.json')['version']:time.sleep(15);continue
+            if latest['version']<=read(p/f'before{version}.json')['version']:time.sleep(15);continue
             h['candidate']=latest['source'];atomic(state,h)
         # Interleave specializations and maps, reusing verified receipts after restart.
         turn=h.get('turn',0)
@@ -56,8 +56,8 @@ def main():
             if key in h['done']:continue
             old=h['best'][key]['source'];new=h['candidate']
             for name in [old,new]:
-                if (root/'STOP94').exists():return
-                dest=p/('Eval94v%dx%db%d-focus-%s'%(bank(name)['version'],bank(base)['version'],h['block'],key))
+                if (root/f'STOP{version}').exists():return
+                dest=p/(f'Eval{version}v%dx%db%d-focus-%s'%(bank(name)['version'],bank(base)['version'],h['block'],key))
                 i=(turn%3)*288+turn//3
                 if not (dest/f'pair-{i}.json').exists():
                     mid=draw(h['block'],key)[i]['map_id']
@@ -73,7 +73,7 @@ def main():
             atomic(state,h)
             continue
         h['turn']=0
-        atomic(root/('cycle94-%d.json'%h['block']),h)
+        atomic(root/(f'cycle{version}-%d.json'%h['block']),h)
         del h['candidate']
         h.update(block=h['block']+1,done={});atomic(state,h)
 if __name__=='__main__':main()

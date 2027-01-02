@@ -71,6 +71,11 @@ class Resident:
   if self.proc.returncode:
    t=self.info['row']
    scope=failure_scope(self.log.read_text(errors='replace'),js(self.d/'closed.json'),t['map_id'],t['left'],t['right'])
+   # This is a wall-clock RPC failure, never an arena draw or a sample.
+   if not scope and self.n and self.batch and self.log.read_text(errors='replace').rstrip().endswith('TimeoutError: mailbox: no final reply'):
+    publish(self.d/'interrupted.json',dict(reason='mailbox',pairs=self.n,retry=self.info['seed']+self.n))
+    print('interrupted',self.name,self.n,flush=True)
+    return None
    if not scope:raise RuntimeError(('inspect session',self.name))
   receipt=dict(pid=self.pid,pairs=self.n,scope=scope,elapsed=time.time()-self.info['start'])
   publish(self.d/'retired.json',receipt)
