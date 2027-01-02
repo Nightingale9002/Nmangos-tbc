@@ -2,7 +2,8 @@
 from pathlib import Path
 import os
 version=os.getenv("S1_EVAL_BUILD","94")
-if version not in ("94","96"):raise ValueError(version)
+if version not in ("94","96","97"):raise ValueError(version)
+if version=='97':os.environ['S1_SCORPID97']='1'
 src=Path('s1eval93.py').read_text(encoding='utf8')
 for old,new in [
  ('from s1reset_runtime import legacy_build as active_build,BUILD,PIN',f'from s1reset_runtime import verify{version} as active_build,BUILD{version} as BUILD,PIN{version} as PIN'),

@@ -6,7 +6,7 @@ from s1weights93 import read,atomic,load_one,save,digest
 from s1_world import snapshot
 root=p/'by-spec'
 base='U90v974xd117e1c989'
-initial='U90v1014xf173259d59' if version=='94' else read(p/'before96.json')['last']
+initial='U90v1014xf173259d59' if version=='94' else read(p/f'before{version}.json')['last']
 state=root/f'champions{version}.json'
 def pointer(name,key):
     folder=save(root,snapshot(p,name))

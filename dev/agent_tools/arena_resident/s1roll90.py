@@ -26,6 +26,9 @@ s=s[:i]+"""  from f9league42 import contributions
   assert schedule['row']['map_id']==int(os.environ['S1_MAP'])
   assert keys==tuple(schedule['row']['left_specs']+schedule['row']['right_specs']) or list(keys)==schedule['row']['left_specs']+schedule['row']['right_specs']
   pid=int((b/'server.pid').read_text())
+  from s1tier97 import select,wrap
+  tiers=(root/'tier97.enabled').exists() or (schedule['worker']==70 and os.getenv('S1_TIERS97')=='1')
+  archive=js(root/'pool97.json') if tiers else None
   active=None
   for j in range(n):
    if any((root/f).exists() for f in ('MAPS-STOP','OVERNIGHT-STOP')) or (d/'STOP').exists() or free()<3.5:break
@@ -41,11 +44,12 @@ s=s[:i]+"""  from f9league42 import contributions
    sub.mkdir()
    contributions.clear()
    series=Series(sub,registry,match,bank,policy)
-   rows=series.pair(ticket,play)
+   tier=select(schedule['row'],ticket,archive) if tiers else dict(mode='self',frozen=None)
+   rows=series.pair(ticket,wrap(play,root,keys,tier))
    assert series.model is bank and series.used=={ticket} and sv.poll() is None
    validate_pair(dict(schedule['row'],seed=ticket),contributions)
    publish(sub/'samples.json',contributions)
-   event=dict(run=sub.name,session=name,worker=schedule['worker'],port=schedule['port'],map=schedule['row']['map_id'],
+   event=dict(tier=tier,run=sub.name,session=name,worker=schedule['worker'],port=schedule['port'],map=schedule['row']['map_id'],
               index=schedule['index'],epoch=schedule['epoch'],row=dict(schedule['row'],seed=ticket),previous=h['last'],
               source=active,start=started,completed=time.time(),samples=sha(sub/'samples.json'),pid=pid,
               batch=b.name,binary=sha(w.folder/'arena.exe') if not j else binary90)

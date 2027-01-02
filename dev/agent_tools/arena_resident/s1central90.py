@@ -34,6 +34,9 @@ def commit(state,items,nxt):
  state.update(last=name,sha=h,version=nxt['version'],parent_sha=state['sha'],
               batches=state['batches']+1,pending=state['pending'][PAIRS:])
  publish(head,state)
+ if (p/'tier97.enabled').exists() and state['version']%16==0:
+  from s1tier97 import pool
+  pool(p,state)
  print('published',nxt['version'],name,'lag1',sum(a['source']!=state['parent_sha']for a in items),flush=True)
 
 def slot(epoch,i):return f'{epoch}-{i}'

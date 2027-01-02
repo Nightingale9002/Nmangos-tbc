@@ -23,8 +23,23 @@ def verify96():
         raise RuntimeError('reset96 artifact mismatch')
     return BUILD96,PIN96
 
+BUILD97='phaseS1-reset97'
+PIN97='f9a140d44a7d7da14c38dbfd16b1dbf880b668a0202fd4c7720fd4666dc7ae70'
+def verify97():
+    folder=r/'f9arena'/BUILD97
+    info=json.loads((folder/'status.json').read_bytes())
+    if not (info['state']=='built' and info['binary']==PIN97==(folder/'binary.sha').read_text().strip()==sha(folder/'arena.exe')):
+        raise RuntimeError('reset97 artifact mismatch')
+    return BUILD97,PIN97
+
 def active_build():
     import os
+    if os.getenv('S1_HUNTER97')=='1' and os.getenv('S1_WORKER')=='70':return verify97()
+    marker=r/'f9arena/phaseS1-12/reset97.enabled'
+    if marker.exists():
+        if marker.read_text().strip()!=PIN97:raise RuntimeError('wrong reset97 marker')
+        os.environ['S1_SCORPID97']='1'
+        return verify97()
     marker=r/'f9arena/phaseS1-12/reset96.enabled'
     if marker.exists():
         if marker.read_text().strip()!=PIN96:raise RuntimeError('wrong reset96 marker')
@@ -56,7 +71,7 @@ def strict_opening(expected, live):
     return differences
 
 def adapt(source,name,training=True):
-    if name==BUILD96 and training:
+    if name in (BUILD96,BUILD97) and training:
         from s1joint96 import adapt96
         source=adapt96(source)
     if name==BUILD94 and training:
@@ -66,7 +81,7 @@ def adapt(source,name,training=True):
         return source
     marker = "w.folder=r/'f9arena/phaseS1-auto87'"
     guard = 'from s1tx_opening_guard import inspect_opening'
-    if name not in (BUILD,BUILD94,BUILD96) or source.count(marker)!=1 or source.count(guard)!=1:
+    if name not in (BUILD,BUILD94,BUILD96,BUILD97) or source.count(marker)!=1 or source.count(guard)!=1:
         raise ValueError('unexpected arena adapter')
     return source.replace(marker, f"w.folder=r/'f9arena/{name}'").replace(
         guard, 'from s1reset_runtime import strict_opening as inspect_opening')

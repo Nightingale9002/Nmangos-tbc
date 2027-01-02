@@ -73,7 +73,9 @@ def compute(model,current,parent,items,expected=PAIRS):
    assert digest(cached[source])==source
   f=p/a['run']/'samples.json'
   assert sha(f)==a['samples']
-  pairs.append((cached[source],a['row'],js(f)))
+  from s1tier97 import validate
+  samples=js(f)
+  pairs.append((cached[source],validate(p,a,samples),samples))
  return train_batch(model,pairs,update,check,expected=expected)
 
 def commit(state,items,nxt):
